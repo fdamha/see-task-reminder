@@ -5,7 +5,7 @@ interface QuickAddProps {
   projects: Project[];
   selectedProjectId: string;
   onSelectProject: (projectId: string) => void;
-  onAddTask: (projectId: string, title: string) => Promise<void>;
+  onAddTask: (projectId: string, title: string) => Promise<boolean>;
   disabled?: boolean;
 }
 
@@ -33,8 +33,10 @@ export function QuickAdd({
 
     setIsSubmitting(true);
     try {
-      await onAddTask(effectiveProjectId, trimmed);
-      setTitle("");
+      const saved = await onAddTask(effectiveProjectId, trimmed);
+      if (saved) {
+        setTitle("");
+      }
     } finally {
       setIsSubmitting(false);
     }

@@ -1,11 +1,15 @@
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use crate::models::{AppCache, OfflineOp};
 
 const APP_DIR_NAME: &str = "SeeTaskReminder";
 const CACHE_FILE_NAME: &str = "cache.json";
 const CACHE_TMP_FILE_NAME: &str = "cache.json.tmp";
+
+static CACHE_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn app_data_dir() -> Result<PathBuf, String> {
     let base = std::env::var_os("APPDATA")
@@ -15,15 +19,26 @@ pub fn app_data_dir() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-pub fn load_cache_from_dir(dir: &Path) -> AppCache {
+pub fn load_cache_from_dir(dir: &Path) -> Result<AppCache, String> {
     let path = dir.join(CACHE_FILE_NAME);
-    let Ok(contents) = fs::read_to_string(&path) else {
-        return AppCache::default();
+    let contents = match fs::read_to_string(&path) {
+        Ok(c) => c,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(AppCache::default()),
+        Err(e) => return Err(format!("Failed to read cache: {e}")),
     };
-    serde_json::from_str(&contents).unwrap_or_default()
+    match serde_json::from_str(&contents) {
+        Ok(cache) => Ok(cache),
+        Err(e) => {
+            eprintln!("storage: corrupt cache.json, falling back to default: {e}");
+            Ok(AppCache::default())
+        }
+    }
 }
 
 pub fn save_cache_to_dir(dir: &Path, cache: &AppCache) -> Result<(), String> {
+    let _guard = CACHE_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     fs::create_dir_all(dir).map_err(|e| format!("Failed to create cache dir: {e}"))?;
     let json = serde_json::to_string_pretty(cache)
         .map_err(|e| format!("Failed to serialize cache: {e}"))?;
@@ -77,7 +92,7 @@ pub fn enqueue_complete(queue: &mut Vec<OfflineOp>, project_id: String, task_id:
 #[tauri::command]
 pub fn load_cache() -> Result<AppCache, String> {
     let dir = app_data_dir()?;
-    Ok(load_cache_from_dir(&dir))
+    load_cache_from_dir(&dir)
 }
 
 #[tauri::command]
@@ -142,14 +157,14 @@ mod tests {
 
         save_cache_to_dir(&dir, &initial).expect("initial save");
         assert!(!dir.join(CACHE_TMP_FILE_NAME).exists());
-        assert_eq!(load_cache_from_dir(&dir), initial);
+        assert_eq!(load_cache_from_dir(&dir).expect("load initial"), initial);
 
         let mut updated = initial.clone();
         updated.auth_expired = true;
         updated.tasks[0].completed = true;
         save_cache_to_dir(&dir, &updated).expect("overwrite save");
         assert!(!dir.join(CACHE_TMP_FILE_NAME).exists());
-        assert_eq!(load_cache_from_dir(&dir), updated);
+        assert_eq!(load_cache_from_dir(&dir).expect("load updated"), updated);
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -157,10 +172,25 @@ mod tests {
     #[test]
     fn missing_and_corrupt_cache_fall_back_to_default() {
         let dir = make_temp_dir("fallback");
-        assert_eq!(load_cache_from_dir(&dir), AppCache::default());
+        assert_eq!(
+            load_cache_from_dir(&dir).expect("missing cache returns default"),
+            AppCache::default()
+        );
 
         fs::write(dir.join(CACHE_FILE_NAME), "{ not valid json").expect("write corrupt file");
-        assert_eq!(load_cache_from_dir(&dir), AppCache::default());
+        assert_eq!(
+            load_cache_from_dir(&dir).expect("corrupt cache returns default"),
+            AppCache::default()
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn non_not_found_io_error_propagates() {
+        let dir = make_temp_dir("io_err");
+        fs::create_dir(dir.join(CACHE_FILE_NAME)).expect("create blocking dir");
+        assert!(load_cache_from_dir(&dir).is_err());
 
         let _ = fs::remove_dir_all(&dir);
     }

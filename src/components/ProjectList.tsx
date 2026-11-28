@@ -7,7 +7,7 @@ interface ProjectListProps {
   tasks: TaskItem[];
   expandedProjects: Record<string, boolean>;
   onToggleProject: (projectId: string) => void;
-  onCompleteTask: (taskId: string) => void;
+  onCompleteTask: (taskId: string) => void | Promise<void>;
 }
 
 const COMPLETE_FEEDBACK_MS = 950;
@@ -102,11 +102,16 @@ export function ProjectList({
   const [expandedNotes, setExpandedNotes] = useState<Record<string, boolean>>({});
   const [completingIds, setCompletingIds] = useState<Record<string, boolean>>({});
   const timersRef = useRef<Map<string, number>>(new Map());
+  const onCompleteRef = useRef(onCompleteTask);
+  onCompleteRef.current = onCompleteTask;
 
   useEffect(() => {
     const timers = timersRef.current;
     return () => {
-      timers.forEach((timerId) => window.clearTimeout(timerId));
+      timers.forEach((timerId, taskId) => {
+        window.clearTimeout(timerId);
+        void onCompleteRef.current(taskId);
+      });
       timers.clear();
     };
   }, []);
@@ -122,12 +127,16 @@ export function ProjectList({
     setCompletingIds((prev) => ({ ...prev, [taskId]: true }));
     const timerId = window.setTimeout(() => {
       timersRef.current.delete(taskId);
-      setCompletingIds((prev) => {
-        const next = { ...prev };
-        delete next[taskId];
-        return next;
+      void Promise.resolve(onCompleteRef.current(taskId)).finally(() => {
+        setCompletingIds((prev) => {
+          if (!prev[taskId]) {
+            return prev;
+          }
+          const next = { ...prev };
+          delete next[taskId];
+          return next;
+        });
       });
-      onCompleteTask(taskId);
     }, COMPLETE_FEEDBACK_MS);
 
     timersRef.current.set(taskId, timerId);

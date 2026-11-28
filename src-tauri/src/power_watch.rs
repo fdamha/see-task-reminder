@@ -13,11 +13,14 @@ const WAKE_DEDUP_WINDOW: Duration = Duration::from_secs(2);
 const WM_POWERBROADCAST_ID: u32 = 0x0218;
 const PBT_APMSUSPEND_ID: usize = 0x0004;
 const PBT_APMRESUMESUSPEND_ID: usize = 0x0007;
-const PBT_APMRESUMEAUTOMATIC_ID: usize = 0x0012;
 
 const WM_WTSSESSION_CHANGE_ID: u32 = 0x02B1;
 const WTS_SESSION_LOCK_ID: usize = 0x0007;
 const WTS_SESSION_UNLOCK_ID: usize = 0x0008;
+
+const WM_SETTINGCHANGE_ID: u32 = 0x001A;
+const SPI_SETWORKAREA_ID: usize = 0x002F;
+const WM_DISPLAYCHANGE_ID: u32 = 0x007E;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PowerSignal {
@@ -28,13 +31,18 @@ pub enum PowerSignal {
 pub fn classify_power_message(msg: u32, wparam: usize) -> Option<PowerSignal> {
     match (msg, wparam) {
         (WM_POWERBROADCAST_ID, PBT_APMSUSPEND_ID) => Some(PowerSignal::Pause),
-        (WM_POWERBROADCAST_ID, PBT_APMRESUMEAUTOMATIC_ID | PBT_APMRESUMESUSPEND_ID) => {
-            Some(PowerSignal::Resume)
-        }
+        (WM_POWERBROADCAST_ID, PBT_APMRESUMESUSPEND_ID) => Some(PowerSignal::Resume),
         (WM_WTSSESSION_CHANGE_ID, WTS_SESSION_LOCK_ID) => Some(PowerSignal::Pause),
         (WM_WTSSESSION_CHANGE_ID, WTS_SESSION_UNLOCK_ID) => Some(PowerSignal::Resume),
         _ => None,
     }
+}
+
+pub fn is_display_or_workarea_change(msg: u32, wparam: usize) -> bool {
+    matches!(
+        (msg, wparam),
+        (WM_DISPLAYCHANGE_ID, _) | (WM_SETTINGCHANGE_ID, SPI_SETWORKAREA_ID)
+    )
 }
 
 pub struct WakeDeduplicator {
@@ -111,7 +119,11 @@ mod win32 {
         TranslateMessage, MSG, WM_DESTROY, WNDCLASSW, WS_OVERLAPPED,
     };
 
-    use super::{classify_power_message, handle_signal, WakeDeduplicator, WAKE_DEDUP_WINDOW};
+    use super::{
+        classify_power_message, handle_signal, is_display_or_workarea_change, WakeDeduplicator,
+        WAKE_DEDUP_WINDOW,
+    };
+    use crate::window_ctrl;
 
     struct WatchContext {
         app: AppHandle,
@@ -206,7 +218,13 @@ mod win32 {
             return 0;
         }
 
-        if let Some(signal) = classify_power_message(msg, wparam) {
+        if is_display_or_workarea_change(msg, wparam) {
+            WATCH_CTX.with(|slot| {
+                if let Some(ctx) = slot.borrow().as_ref() {
+                    window_ctrl::redock_current(&ctx.app);
+                }
+            });
+        } else if let Some(signal) = classify_power_message(msg, wparam) {
             WATCH_CTX.with(|slot| {
                 if let Some(ctx) = slot.borrow_mut().as_mut() {
                     handle_signal(&ctx.app, &mut ctx.dedup, signal, Instant::now());
@@ -224,13 +242,15 @@ mod tests {
 
     #[test]
     fn classifies_power_and_session_messages() {
+        const PBT_APMRESUMEAUTOMATIC_ID: usize = 0x0012;
+
         assert_eq!(
             classify_power_message(WM_POWERBROADCAST_ID, PBT_APMSUSPEND_ID),
             Some(PowerSignal::Pause)
         );
         assert_eq!(
             classify_power_message(WM_POWERBROADCAST_ID, PBT_APMRESUMEAUTOMATIC_ID),
-            Some(PowerSignal::Resume)
+            None
         );
         assert_eq!(
             classify_power_message(WM_POWERBROADCAST_ID, PBT_APMRESUMESUSPEND_ID),
@@ -244,6 +264,21 @@ mod tests {
             classify_power_message(WM_WTSSESSION_CHANGE_ID, WTS_SESSION_UNLOCK_ID),
             Some(PowerSignal::Resume)
         );
+    }
+
+    #[test]
+    fn classifies_display_and_workarea_changes() {
+        assert!(is_display_or_workarea_change(WM_DISPLAYCHANGE_ID, 0));
+        assert!(is_display_or_workarea_change(WM_DISPLAYCHANGE_ID, 32));
+        assert!(is_display_or_workarea_change(
+            WM_SETTINGCHANGE_ID,
+            SPI_SETWORKAREA_ID
+        ));
+        assert!(!is_display_or_workarea_change(WM_SETTINGCHANGE_ID, 0));
+        assert!(!is_display_or_workarea_change(
+            WM_POWERBROADCAST_ID,
+            SPI_SETWORKAREA_ID
+        ));
     }
 
     #[test]
@@ -278,16 +313,19 @@ mod tests {
     #[test]
     fn win32_message_constants_match_windows_sys() {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, WM_POWERBROADCAST,
-            WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+            PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, SPI_SETWORKAREA, WM_DISPLAYCHANGE,
+            WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK,
+            WTS_SESSION_UNLOCK,
         };
 
         assert_eq!(WM_POWERBROADCAST_ID, WM_POWERBROADCAST);
         assert_eq!(PBT_APMSUSPEND_ID, PBT_APMSUSPEND as usize);
         assert_eq!(PBT_APMRESUMESUSPEND_ID, PBT_APMRESUMESUSPEND as usize);
-        assert_eq!(PBT_APMRESUMEAUTOMATIC_ID, PBT_APMRESUMEAUTOMATIC as usize);
         assert_eq!(WM_WTSSESSION_CHANGE_ID, WM_WTSSESSION_CHANGE);
         assert_eq!(WTS_SESSION_LOCK_ID, WTS_SESSION_LOCK as usize);
         assert_eq!(WTS_SESSION_UNLOCK_ID, WTS_SESSION_UNLOCK as usize);
+        assert_eq!(WM_DISPLAYCHANGE_ID, WM_DISPLAYCHANGE);
+        assert_eq!(WM_SETTINGCHANGE_ID, WM_SETTINGCHANGE);
+        assert_eq!(SPI_SETWORKAREA_ID, SPI_SETWORKAREA as usize);
     }
 }

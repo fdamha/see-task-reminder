@@ -4,21 +4,20 @@ import { ProjectList } from "./components/ProjectList";
 import { QuickAdd } from "./components/QuickAdd";
 import { StatusBar } from "./components/StatusBar";
 import {
-  addTask,
   collapseSidebar,
-  completeTask,
   expandSidebar,
   fetchInitialData,
+  getLocalDateString,
   getSidebarOpen,
+  loadCache,
   onPowerAutoPopup,
+  onPowerSyncResume,
   onSidebarStateChanged,
   onTrayReloginGoogle,
   onTraySyncNow,
-  reloginGoogle,
-  syncNow,
-  toggleProjectExpanded,
+  saveCache,
 } from "./lib/tauriApi";
-import type { AppCache } from "./types";
+import type { AppCache, TaskItem } from "./types";
 import "./App.css";
 
 const HOVER_EXPAND_DELAY_MS = 300;
@@ -48,6 +47,7 @@ function App() {
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
 
   const cacheRef = useRef<AppCache | null>(null);
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const hoverTimerRef = useRef<number | null>(null);
   const autoPopupTimerRef = useRef<number | null>(null);
   const autoPopupRemainingMsRef = useRef<number>(0);
@@ -85,86 +85,131 @@ function App() {
     }
   }, [applyCache]);
 
+  const enqueueSave = useCallback((next: AppCache): Promise<void> => {
+    const task = saveQueueRef.current.catch(() => {}).then(() => saveCache(next));
+    saveQueueRef.current = task.catch(() => {});
+    return task;
+  }, []);
+
+  const commitCache = useCallback(
+    async (
+      prev: AppCache,
+      next: AppCache,
+      errorPrefix: string
+    ): Promise<boolean> => {
+      setErrorMessage(null);
+      applyCache(next);
+      try {
+        await enqueueSave(next);
+        return true;
+      } catch (err) {
+        setErrorMessage(`${errorPrefix}: ${String(err)}`);
+        if (cacheRef.current === next) {
+          applyCache(prev);
+        } else {
+          loadCache().then(applyCache).catch(() => {});
+        }
+        return false;
+      }
+    },
+    [applyCache, enqueueSave]
+  );
+
   const handleRefresh = useCallback(async () => {
-    const current = cacheRef.current;
-    if (!current) {
+    const prev = cacheRef.current;
+    if (!prev) {
       await loadInitial();
       return;
     }
     setIsSyncing(true);
-    setErrorMessage(null);
     try {
-      const updated = await syncNow(current);
-      applyCache(updated);
-    } catch (err) {
-      setErrorMessage(`Gagal menyinkronkan data: ${String(err)}`);
+      const next: AppCache = {
+        ...prev,
+        lastSyncedAt: new Date().toISOString(),
+      };
+      await commitCache(prev, next, "Gagal menyinkronkan data");
     } finally {
       setIsSyncing(false);
     }
-  }, [applyCache, loadInitial]);
+  }, [commitCache, loadInitial]);
 
   const handleRelogin = useCallback(async () => {
-    const current = cacheRef.current;
-    if (!current) {
+    const prev = cacheRef.current;
+    if (!prev) {
       return;
     }
-    setErrorMessage(null);
-    try {
-      const updated = await reloginGoogle(current);
-      applyCache(updated);
-    } catch (err) {
-      setErrorMessage(`Gagal login ulang Google: ${String(err)}`);
-    }
-  }, [applyCache]);
+    const next: AppCache = {
+      ...prev,
+      authExpired: false,
+      lastSyncedAt: new Date().toISOString(),
+    };
+    await commitCache(prev, next, "Gagal login ulang Google");
+  }, [commitCache]);
 
   const handleAddTask = useCallback(
-    async (projectId: string, title: string) => {
-      const current = cacheRef.current;
-      if (!current) {
-        return;
+    async (projectId: string, rawTitle: string): Promise<boolean> => {
+      const prev = cacheRef.current;
+      const title = rawTitle.trim();
+      if (!prev || !title) {
+        return false;
       }
-      setErrorMessage(null);
-      try {
-        const updated = await addTask(current, projectId, title);
-        applyCache(updated);
-      } catch (err) {
-        setErrorMessage(`Gagal menyimpan tugas baru: ${String(err)}`);
-      }
+      const newTask: TaskItem = {
+        id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        projectId,
+        title,
+        notes: null,
+        dueDate: getLocalDateString(0),
+        parentId: null,
+        completed: false,
+      };
+      const next: AppCache = {
+        ...prev,
+        tasks: [...prev.tasks, newTask],
+        lastUsedProjectId: projectId,
+        expandedProjects: {
+          ...prev.expandedProjects,
+          [projectId]: true,
+        },
+      };
+      return commitCache(prev, next, "Gagal menyimpan tugas baru");
     },
-    [applyCache]
+    [commitCache]
   );
 
   const handleCompleteTask = useCallback(
     async (taskId: string) => {
-      const current = cacheRef.current;
-      if (!current) {
+      const prev = cacheRef.current;
+      if (!prev) {
         return;
       }
-      setErrorMessage(null);
-      try {
-        const updated = await completeTask(current, taskId);
-        applyCache(updated);
-      } catch (err) {
-        setErrorMessage(`Gagal menandai tugas selesai: ${String(err)}`);
-      }
+      const next: AppCache = {
+        ...prev,
+        tasks: prev.tasks.map((task) =>
+          task.id === taskId ? { ...task, completed: true } : task
+        ),
+      };
+      await commitCache(prev, next, "Gagal menandai tugas selesai");
     },
-    [applyCache]
+    [commitCache]
   );
 
   const handleToggleProject = useCallback(
     async (projectId: string) => {
-      const current = cacheRef.current;
-      if (!current) {
+      const prev = cacheRef.current;
+      if (!prev) {
         return;
       }
-      try {
-        const updated = await toggleProjectExpanded(current, projectId);
-        applyCache(updated);
-      } catch (err) {
-        setErrorMessage(`Gagal menyimpan status proyek: ${String(err)}`);
-      }
+      const currentlyOpen = prev.expandedProjects[projectId] ?? true;
+      const next: AppCache = {
+        ...prev,
+        expandedProjects: {
+          ...prev.expandedProjects,
+          [projectId]: !currentlyOpen,
+        },
+      };
+      await commitCache(prev, next, "Gagal menyimpan status proyek");
     },
-    [applyCache]
+    [commitCache]
   );
 
   const cancelAutoPopup = useCallback(() => {
@@ -229,6 +274,7 @@ function App() {
 
     let unlistenSidebar: (() => void) | undefined;
     let unlistenAutoPopup: (() => void) | undefined;
+    let unlistenPowerResume: (() => void) | undefined;
     let unlistenTraySync: (() => void) | undefined;
     let unlistenTrayRelogin: (() => void) | undefined;
     let disposed = false;
@@ -261,6 +307,18 @@ function App() {
       }
     });
 
+    onPowerSyncResume(() => {
+      if (!disposed) {
+        void handleRefresh();
+      }
+    }).then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlistenPowerResume = fn;
+      }
+    });
+
     onTraySyncNow(() => {
       if (!disposed) {
         handleRefresh();
@@ -289,6 +347,7 @@ function App() {
       disposed = true;
       unlistenSidebar?.();
       unlistenAutoPopup?.();
+      unlistenPowerResume?.();
       unlistenTraySync?.();
       unlistenTrayRelogin?.();
       cancelAutoPopup();
@@ -315,6 +374,11 @@ function App() {
     }
   };
 
+  const handleStripClick = () => {
+    handleStripLeave();
+    expandSidebar().catch(() => {});
+  };
+
   const handleHideClick = () => {
     cancelAutoPopup();
     collapseSidebar().catch(() => {});
@@ -325,6 +389,7 @@ function App() {
       <div
         onMouseEnter={handleStripEnter}
         onMouseLeave={handleStripLeave}
+        onClick={handleStripClick}
         className="h-screen w-screen cursor-pointer rounded-l-full bg-[#9AA4B2]/60 transition-colors hover:bg-[#4EA8DE]"
         title="Arahkan kursor untuk membuka See Task (Alt+Shift+T)"
       />

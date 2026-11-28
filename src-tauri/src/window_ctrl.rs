@@ -1,4 +1,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -16,6 +18,7 @@ const COLLAPSED_HEIGHT_LOGICAL: f64 = 250.0;
 const EXPANDED_WIDTH_LOGICAL: f64 = 350.0;
 const EXPANDED_HEIGHT_RATIO: f64 = 0.80;
 const MIN_EXPANDED_HEIGHT_LOGICAL: f64 = 320.0;
+const TRAY_BLUR_DEBOUNCE: Duration = Duration::from_millis(250);
 
 const TRAY_TOGGLE_ID: &str = "tray_toggle_sidebar";
 const TRAY_SYNC_ID: &str = "tray_sync_now";
@@ -25,6 +28,7 @@ const TRAY_QUIT_ID: &str = "tray_quit";
 #[derive(Default)]
 pub struct WindowCtrlState {
     is_open: AtomicBool,
+    last_blur_collapse: Mutex<Option<Instant>>,
 }
 
 impl WindowCtrlState {
@@ -34,6 +38,20 @@ impl WindowCtrlState {
 
     fn swap_open(&self, open: bool) -> bool {
         self.is_open.swap(open, Ordering::SeqCst)
+    }
+
+    fn record_blur_collapse(&self) {
+        *self
+            .last_blur_collapse
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(Instant::now());
+    }
+
+    fn collapsed_by_blur_recently(&self) -> bool {
+        self.last_blur_collapse
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_some_and(|t| t.elapsed() < TRAY_BLUR_DEBOUNCE)
     }
 }
 
@@ -86,11 +104,14 @@ pub fn compute_dock_rect(work_area: WorkArea, scale_factor: f64, expanded: bool)
 }
 
 fn primary_work_area(window: &WebviewWindow) -> Result<(WorkArea, f64), String> {
-    let monitor = window
-        .primary_monitor()
-        .map_err(|e| e.to_string())?
-        .or(window.current_monitor().map_err(|e| e.to_string())?)
-        .ok_or_else(|| "no monitor detected".to_string())?;
+    let monitor = if let Some(m) = window.primary_monitor().map_err(|e| e.to_string())? {
+        m
+    } else {
+        window
+            .current_monitor()
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "no monitor detected".to_string())?
+    };
 
     let area = monitor.work_area();
     Ok((
@@ -113,23 +134,34 @@ fn apply_dock_geometry(
     let scale = scale_override.unwrap_or(monitor_scale);
     let rect = compute_dock_rect(work_area, scale, expanded);
 
-    window
-        .set_size(Size::Physical(PhysicalSize::new(rect.width, rect.height)))
-        .map_err(|e| e.to_string())?;
-    window
-        .set_position(Position::Physical(PhysicalPosition::new(rect.x, rect.y)))
-        .map_err(|e| e.to_string())?;
+    let size = Size::Physical(PhysicalSize::new(rect.width, rect.height));
+    let pos = Position::Physical(PhysicalPosition::new(rect.x, rect.y));
+    // Move before growing (and shrink before moving) so the window never spills onto a right-hand monitor.
+    if expanded {
+        window.set_position(pos).map_err(|e| e.to_string())?;
+        window.set_size(size).map_err(|e| e.to_string())?;
+    } else {
+        window.set_size(size).map_err(|e| e.to_string())?;
+        window.set_position(pos).map_err(|e| e.to_string())?;
+    }
     Ok(())
+}
+
+pub fn redock_current(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        let open = app.state::<WindowCtrlState>().is_open();
+        let _ = apply_dock_geometry(&window, open, None);
+    }
 }
 
 pub fn set_sidebar_open(app: &AppHandle, open: bool, focus_on_open: bool) -> Result<bool, String> {
     let window = app
         .get_webview_window(MAIN_WINDOW_LABEL)
         .ok_or_else(|| "main window not found".to_string())?;
+    apply_dock_geometry(&window, open, None)?;
+
     let state = app.state::<WindowCtrlState>();
     let prev = state.swap_open(open);
-
-    apply_dock_geometry(&window, open, None)?;
 
     if open {
         let _ = window.unminimize();
@@ -147,7 +179,12 @@ pub fn set_sidebar_open(app: &AppHandle, open: bool, focus_on_open: bool) -> Res
 }
 
 pub fn toggle_sidebar_inner(app: &AppHandle) -> Result<bool, String> {
-    let next = !app.state::<WindowCtrlState>().is_open();
+    let state = app.state::<WindowCtrlState>();
+    let is_open = state.is_open();
+    if !is_open && state.collapsed_by_blur_recently() {
+        return Ok(false);
+    }
+    let next = !is_open;
     set_sidebar_open(app, next, next)
 }
 
@@ -161,7 +198,9 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     let app_handle = app.handle().clone();
     window.on_window_event(move |event| match event {
         WindowEvent::Focused(false) => {
-            if app_handle.state::<WindowCtrlState>().is_open() {
+            let state = app_handle.state::<WindowCtrlState>();
+            if state.is_open() {
+                state.record_blur_collapse();
                 let _ = set_sidebar_open(&app_handle, false, false);
             }
         }
