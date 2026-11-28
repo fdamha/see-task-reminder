@@ -1,4 +1,4 @@
-use tauri::Manager;
+mod window_ctrl;
 
 #[tauri::command]
 fn ping() -> &'static str {
@@ -11,18 +11,24 @@ pub fn run() {
 
     #[cfg(desktop)]
     {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
-        }));
+        builder = builder
+            .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+                let _ = window_ctrl::set_sidebar_open(app, true, true);
+            }))
+            .plugin(tauri_plugin_global_shortcut::Builder::new().build());
     }
 
     builder
+        .manage(window_ctrl::WindowCtrlState::default())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![ping])
+        .setup(|app| window_ctrl::setup(app))
+        .invoke_handler(tauri::generate_handler![
+            ping,
+            window_ctrl::expand_sidebar,
+            window_ctrl::collapse_sidebar,
+            window_ctrl::toggle_sidebar,
+            window_ctrl::get_sidebar_open,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
