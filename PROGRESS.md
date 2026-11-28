@@ -4,7 +4,7 @@ Update this file at the end of every execution session so the next agent (Antigr
 
 ## Current Status
 - **Active Phase:** Phase 3 — UI Shell & Window Behavior (Dummy Data)
-- **Next Action:** Scaffold Tauri v2 (React + TypeScript + Tailwind) + `tauri-plugin-single-instance` and verify `npm run tauri dev`.
+- **Next Action:** Implement `window_ctrl.rs` (frameless, transparent, always-on-top, hidden from Taskbar, System Tray 4 menus, physical resize `4px ↔ 350px` mid-right, 300ms hover, `Alt+Shift+T` hotkey).
 
 ## Environment Check (Last Verified)
 - `git`: installed (`2.56.0`) — repo initialized with `.gitignore` and initial commit (`2bb4709`)
@@ -29,7 +29,7 @@ Update this file at the end of every execution session so the next agent (Antigr
 
 ### Phase 3 — UI Shell & Window Behavior (Dummy Data, 2–3 day timebox)
 - [x] `git init` + `.gitignore` + initial commit
-- [ ] Scaffold Tauri v2 (React + TypeScript + Tailwind) + `tauri-plugin-single-instance`
+- [x] Scaffold Tauri v2 (React + TypeScript + Tailwind) + `tauri-plugin-single-instance`
 - [ ] `window_ctrl.rs`: frameless, transparent, always-on-top, hidden from Taskbar, System Tray (4 menus), physical resize `4px ↔ 350px` (mid-right), 300ms hover, `Alt+Shift+T` hotkey
 - [ ] `power_watch.rs`: Windows wake/unlock/lock listener + 15s auto-popup (paused on hover/typing)
 - [ ] UI (`ProjectList`, `QuickAdd`, `CalendarDrawer`, `StatusBar`) via `lib/tauriApi.ts` dummy + `storage.rs` (`cache.json`)
@@ -48,3 +48,4 @@ Update this file at the end of every execution session so the next agent (Antigr
 - **2026-11-28:** Locked full specification via `/grill-me`, documented modular architecture in `rangkuman diskusi.md`, and created cross-agent docs (`AGENTS.md`, `CLAUDE.md`, `PROGRESS.md`).
 - **2026-11-28:** Verified Phase 2 prerequisites (`rustc 1.100.1`, `cargo 1.100.1`, Microsoft C++ Build Tools, WebView2 `158.0.4370.45`). Ready to scaffold Tauri v2 (Phase 3).
 - **2026-11-28:** Completed Phase 1: saved Google OAuth Desktop `credentials.json` to `%APPDATA%\SeeTaskReminder\`, installed Antigravity `gcalendar` plugin, and connected local stdio `google-tasks-mcp` (`mcp-token.json`), verified live with `list_tasklists`.
+- **2026-11-28:** Completed Phase 3.1: scaffolded Tauri v2 (React 19 + TypeScript + Vite 8 + Tailwind CSS v4) with `tauri-plugin-single-instance` in `src-tauri/src/lib.rs` (wiring-only) and Section 3 folder structure (`src/types.ts`, `src/lib/tauriApi.ts`, `src/components/`, `src/App.tsx`). Verified `npm run build` (`tsc && vite build`), `cargo check`, and `npm run tauri dev` (`Running target\debug\see-task-reminder.exe`) with zero errors.
