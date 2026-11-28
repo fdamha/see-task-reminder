@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronLeft } from "lucide-react";
 import { CalendarDrawer } from "./components/CalendarDrawer";
 import { ProjectList } from "./components/ProjectList";
 import { QuickAdd } from "./components/QuickAdd";
@@ -40,6 +41,40 @@ const MOUSE_LEAVE_TICK_MS = 150;
 const AUTO_POPUP_TICK_MS = 250;
 const TYPING_GRACE_MS = 1500;
 const AUTO_REFRESH_INTERVAL_MS = 150_000;
+const CLOSE_MORPH_DURATION_MS = 240;
+
+export type MorphPhase = "closed" | "open" | "closing";
+export type MorphEvent =
+  | "rustOpen"
+  | "rustClosed"
+  | "startClosing"
+  | "cancelClosing"
+  | "collapseFailed";
+
+export function transitionMorphPhase(
+  current: MorphPhase,
+  event: MorphEvent
+): MorphPhase {
+  switch (event) {
+    case "rustOpen":
+      return "open";
+    case "rustClosed":
+      return "closed";
+    case "startClosing":
+      return current === "open" ? "closing" : current;
+    case "cancelClosing":
+    case "collapseFailed":
+      return current === "closing" ? "open" : current;
+  }
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
 
 function isEditableElementFocused(): boolean {
   const el = document.activeElement;
@@ -55,7 +90,7 @@ function isEditableElementFocused(): boolean {
 }
 
 function App() {
-  const [isOpen, setIsOpen] = useState<boolean>(false);
+  const [morphPhase, setMorphPhase] = useState<MorphPhase>("closed");
   const [isPinned, setIsPinned] = useState<boolean>(false);
   const [cache, setCache] = useState<AppCache | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -64,6 +99,8 @@ function App() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
 
+  const morphPhaseRef = useRef<MorphPhase>("closed");
+  const closeAnimTimerRef = useRef<number | null>(null);
   const cacheRef = useRef<AppCache | null>(null);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const isMountedRef = useRef<boolean>(true);
@@ -83,6 +120,55 @@ function App() {
   const isSidebarHoveredRef = useRef<boolean>(false);
   const isPinnedRef = useRef<boolean>(false);
   const lastKeystrokeAtRef = useRef<number>(0);
+
+  const applyMorphEvent = useCallback((event: MorphEvent) => {
+    const next = transitionMorphPhase(morphPhaseRef.current, event);
+    morphPhaseRef.current = next;
+    setMorphPhase(next);
+  }, []);
+
+  const clearCloseAnimTimer = useCallback(() => {
+    if (closeAnimTimerRef.current !== null) {
+      window.clearTimeout(closeAnimTimerRef.current);
+      closeAnimTimerRef.current = null;
+    }
+  }, []);
+
+  const cancelClosingMorph = useCallback(() => {
+    clearCloseAnimTimer();
+    if (morphPhaseRef.current === "closing") {
+      applyMorphEvent("cancelClosing");
+    }
+  }, [applyMorphEvent, clearCloseAnimTimer]);
+
+  const requestAnimatedCollapse = useCallback(() => {
+    if (morphPhaseRef.current !== "open") {
+      return;
+    }
+    if (prefersReducedMotion()) {
+      clearCloseAnimTimer();
+      collapseSidebar().catch(() => {});
+      return;
+    }
+
+    // Shrink panel via CSS first so Win32 resize snaps only after morph finishes.
+    applyMorphEvent("startClosing");
+    clearCloseAnimTimer();
+    closeAnimTimerRef.current = window.setTimeout(() => {
+      closeAnimTimerRef.current = null;
+      collapseSidebar()
+        .then((stillOpen) => {
+          if (!stillOpen && isMountedRef.current) {
+            applyMorphEvent("rustClosed");
+          }
+        })
+        .catch(() => {
+          if (isMountedRef.current) {
+            applyMorphEvent("collapseFailed");
+          }
+        });
+    }, CLOSE_MORPH_DURATION_MS);
+  }, [applyMorphEvent, clearCloseAnimTimer]);
 
   const applyCache = useCallback((next: AppCache) => {
     cacheRef.current = next;
@@ -431,10 +517,10 @@ function App() {
       mouseLeaveRemainingMsRef.current -= elapsed;
       if (mouseLeaveRemainingMsRef.current <= 0) {
         cancelMouseLeaveClose();
-        collapseSidebar().catch(() => {});
+        requestAnimatedCollapse();
       }
     }, MOUSE_LEAVE_TICK_MS);
-  }, [cancelMouseLeaveClose]);
+  }, [cancelMouseLeaveClose, requestAnimatedCollapse]);
 
   const cancelAutoPopup = useCallback(() => {
     if (autoPopupTimerRef.current !== null) {
@@ -475,11 +561,11 @@ function App() {
         autoPopupRemainingMsRef.current -= elapsed;
         if (autoPopupRemainingMsRef.current <= 0) {
           cancelAutoPopup();
-          collapseSidebar().catch(() => {});
+          requestAnimatedCollapse();
         }
       }, AUTO_POPUP_TICK_MS);
     },
-    [cancelAutoPopup]
+    [cancelAutoPopup, requestAnimatedCollapse]
   );
 
   useEffect(() => {
@@ -518,7 +604,10 @@ function App() {
 
   useEffect(() => {
     getSidebarOpen()
-      .then((open) => setIsOpen(open))
+      .then((open) => {
+        clearCloseAnimTimer();
+        applyMorphEvent(open ? "rustOpen" : "rustClosed");
+      })
       .catch(() => {});
     getPinned()
       .then((pinned) => {
@@ -537,7 +626,8 @@ function App() {
 
     onSidebarStateChanged((open) => {
       if (!disposed) {
-        setIsOpen(open);
+        clearCloseAnimTimer();
+        applyMorphEvent(open ? "rustOpen" : "rustClosed");
         if (!open) {
           isSidebarHoveredRef.current = false;
           isPinnedRef.current = false;
@@ -628,6 +718,7 @@ function App() {
       unlistenPowerResume?.();
       unlistenTraySync?.();
       unlistenTrayRelogin?.();
+      clearCloseAnimTimer();
       cancelMouseLeaveClose();
       cancelAutoPopup();
       if (hoverTimerRef.current !== null) {
@@ -635,8 +726,10 @@ function App() {
       }
     };
   }, [
+    applyMorphEvent,
     cancelAutoPopup,
     cancelMouseLeaveClose,
+    clearCloseAnimTimer,
     handleRefresh,
     handleRelogin,
     runSync,
@@ -668,6 +761,7 @@ function App() {
   };
 
   const handleTogglePin = () => {
+    cancelClosingMorph();
     const next = !isPinnedRef.current;
     isPinnedRef.current = next;
     setIsPinned(next);
@@ -689,12 +783,12 @@ function App() {
   const handleHideClick = () => {
     cancelMouseLeaveClose();
     cancelAutoPopup();
-    collapseSidebar().catch(() => {});
+    requestAnimatedCollapse();
   };
 
   const urgentTaskCount = countOverdueAndTodayTasks(cache?.tasks ?? []);
 
-  if (!isOpen) {
+  if (morphPhase === "closed") {
     const badgeLabel = urgentTaskCount > 99 ? "99+" : String(urgentTaskCount);
     const notchAriaLabel =
       urgentTaskCount > 0
@@ -709,22 +803,11 @@ function App() {
         onClick={handleNotchClick}
         aria-label={notchAriaLabel}
         title="Arahkan kursor atau klik untuk membuka sidebar (Alt+Shift+T)"
-        className="flex h-screen w-screen flex-col items-center justify-center gap-1.5 rounded-l-xl border-y border-l border-[#636E7B]/80 bg-[#121417]/95 text-[#E6EDF3] transition-colors hover:border-[#4EA8DE] hover:bg-[#1B1F24] active:bg-[#232931] focus-visible:outline-offset-[-2px]"
+        className="opaque-glass-notch flex h-screen w-screen flex-col items-center justify-center gap-1.5 rounded-l-xl text-[#E6EDF3] transition-colors focus-visible:outline-offset-[-2px]"
       >
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 12 12"
-          className="h-3 w-3 shrink-0 text-[#E6EDF3]"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.75"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M7.5 2.5L4 6L7.5 9.5" />
-        </svg>
+        <ChevronLeft size={14} aria-hidden="true" className="shrink-0" />
         {urgentTaskCount > 0 && (
-          <span className="min-w-[14px] rounded-full bg-[#4EA8DE] px-0.5 text-center text-[10px] font-semibold leading-tight tabular-nums text-[#121417]">
+          <span className="min-w-[14px] rounded-full bg-[#4EA8DE] px-0.5 text-center text-[10px] font-semibold leading-tight tabular-nums text-[#12151B]">
             {badgeLabel}
           </span>
         )}
@@ -737,6 +820,7 @@ function App() {
       onMouseEnter={() => {
         isSidebarHoveredRef.current = true;
         cancelMouseLeaveClose();
+        cancelClosingMorph();
       }}
       onMouseLeave={() => {
         isSidebarHoveredRef.current = false;
@@ -744,53 +828,27 @@ function App() {
       }}
       onKeyDownCapture={() => {
         lastKeystrokeAtRef.current = Date.now();
+        cancelClosingMorph();
       }}
       onInputCapture={() => {
         lastKeystrokeAtRef.current = Date.now();
+        cancelClosingMorph();
       }}
-      className="flex h-screen w-screen flex-col gap-3 rounded-l-xl border-y border-l border-[#2D333B] bg-[#121417] p-3.5 text-[#E6EDF3]"
+      className={`opaque-glass-panel flex h-screen w-screen flex-col gap-3 rounded-l-xl p-3 text-[#E6EDF3] ${
+        morphPhase === "closing" ? "sidebar-morph-closing" : "sidebar-morph-open"
+      }`}
     >
-      <header className="flex items-center justify-between gap-2">
-        <h1 className="text-sm font-semibold tracking-tight text-[#E6EDF3]">
-          See Task
-        </h1>
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={handleTogglePin}
-            aria-pressed={isPinned}
-            aria-label={
-              isPinned
-                ? "Lepas pin sidebar"
-                : "Pin sidebar agar tetap terbuka"
-            }
-            className={`rounded border px-2 py-0.5 text-xs transition-colors ${
-              isPinned
-                ? "border-[#4EA8DE] bg-[#1B3A4B] font-medium text-[#E6EDF3] hover:bg-[#23495E] active:bg-[#2A5770]"
-                : "border-[#636E7B] bg-[#1B1F24] text-[#E6EDF3] hover:border-[#4EA8DE] hover:bg-[#232931] active:bg-[#2B333D]"
-            }`}
-          >
-            {isPinned ? "Dipin" : "Pin"}
-          </button>
-          <button
-            type="button"
-            onClick={handleHideClick}
-            aria-label="Sembunyikan sidebar"
-            className="rounded border border-[#636E7B] bg-[#1B1F24] px-2 py-0.5 text-xs text-[#E6EDF3] transition-colors hover:border-[#4EA8DE] hover:bg-[#232931] active:bg-[#2B333D]"
-          >
-            Tutup
-          </button>
-        </div>
-      </header>
-
       <StatusBar
         authExpired={cache?.authExpired ?? false}
         offlineQueueCount={cache?.offlineQueue.length ?? 0}
         isOffline={isOffline}
         isSyncing={isSyncing}
+        isPinned={isPinned}
         lastSyncedAt={cache?.lastSyncedAt ?? null}
         errorMessage={errorMessage}
         onRefresh={handleRefresh}
+        onTogglePin={handleTogglePin}
+        onClose={handleHideClick}
         onRelogin={handleRelogin}
         onDismissError={() => setErrorMessage(null)}
       />
@@ -805,14 +863,14 @@ function App() {
 
       <div className="min-h-0 flex-1 overflow-y-auto pr-1">
         {isLoading ? (
-          <p className="py-4 text-xs text-[#9AA4B2]">Memuat daftar tugas...</p>
+          <p className="py-4 text-xs text-[#B1BAC4]">Memuat daftar tugas...</p>
         ) : !cache ? (
-          <div className="space-y-2 rounded-md border border-[#2D333B] bg-[#1B1F24] p-3 text-xs text-[#9AA4B2]">
+          <div className="space-y-2 rounded-md border border-white/[0.12] bg-white/[0.05] p-3 text-xs text-[#B1BAC4]">
             <p>Data tugas tidak dapat dimuat dari penyimpanan lokal.</p>
             <button
               type="button"
               onClick={loadInitial}
-              className="rounded border border-[#636E7B] bg-[#121417] px-2.5 py-1 text-xs font-medium text-[#E6EDF3] hover:border-[#4EA8DE]"
+              className="rounded border border-white/[0.16] bg-white/[0.08] px-2.5 py-1 text-xs font-medium text-[#E6EDF3] transition-colors hover:border-[#4EA8DE] hover:bg-white/[0.12]"
             >
               Coba lagi
             </button>

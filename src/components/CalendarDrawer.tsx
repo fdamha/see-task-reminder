@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Calendar, ChevronDown, ChevronRight } from "lucide-react";
 import type { CalendarEvent } from "../types";
 
 interface CalendarDrawerProps {
@@ -14,38 +15,42 @@ export function CalendarDrawer({ events }: CalendarDrawerProps) {
   return (
     <section
       aria-label="Jadwal kalender hari ini"
-      className="border-t border-[#2D333B] pt-2"
+      className="border-t border-white/[0.1] pt-2"
     >
       <button
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
         aria-expanded={isOpen}
-        className="flex w-full items-center justify-between gap-2 rounded-md border border-[#636E7B] bg-[#1B1F24] px-2.5 py-1.5 text-left text-xs transition-colors hover:border-[#4EA8DE] hover:bg-[#232931] active:bg-[#2B333D]"
+        className="flex w-full items-center justify-between gap-2 rounded-md border border-white/[0.12] bg-white/[0.05] px-2.5 py-1.5 text-left text-xs transition-colors hover:border-[#4EA8DE]/80 hover:bg-white/[0.1] active:bg-white/[0.14]"
       >
         <span className="flex items-center gap-1.5 font-medium text-[#E6EDF3]">
-          <svg
+          {isOpen ? (
+            <ChevronDown
+              size={14}
+              aria-hidden="true"
+              className="shrink-0 text-[#B1BAC4]"
+            />
+          ) : (
+            <ChevronRight
+              size={14}
+              aria-hidden="true"
+              className="shrink-0 text-[#B1BAC4]"
+            />
+          )}
+          <Calendar
+            size={13}
             aria-hidden="true"
-            viewBox="0 0 16 16"
-            className={`h-3.5 w-3.5 text-[#9AA4B2] transition-transform ${
-              isOpen ? "rotate-180" : ""
-            }`}
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.75"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M4 10L8 6L12 10" />
-          </svg>
+            className="shrink-0 text-[#B1BAC4]"
+          />
           <span>Jadwal hari ini</span>
         </span>
-        <span className="tabular-nums text-[#9AA4B2]">{countLabel}</span>
+        <span className="tabular-nums text-[#B1BAC4]">{countLabel}</span>
       </button>
 
       {isOpen && (
         <div className="mt-2 max-h-40 overflow-y-auto pr-0.5">
           {events.length === 0 ? (
-            <p className="px-1 py-1.5 text-xs text-[#9AA4B2]">
+            <p className="px-1 py-1.5 text-xs text-[#B1BAC4]">
               Tidak ada jadwal di kalender hari ini.
             </p>
           ) : (
@@ -53,9 +58,9 @@ export function CalendarDrawer({ events }: CalendarDrawerProps) {
               {events.map((event) => (
                 <li
                   key={event.id}
-                  className="flex items-baseline gap-2.5 rounded bg-[#1B1F24] px-2.5 py-1.5 text-xs"
+                  className="flex items-baseline gap-2.5 rounded-md border border-white/[0.08] bg-white/[0.05] px-2.5 py-1.5 text-xs"
                 >
-                  <span className="w-[78px] shrink-0 tabular-nums text-[#9AA4B2]">
+                  <span className="w-[78px] shrink-0 tabular-nums text-[#B1BAC4]">
                     {event.allDay
                       ? "Sepanjang hari"
                       : `${event.startTime} - ${event.endTime}`}
