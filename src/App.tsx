@@ -5,6 +5,7 @@ import { QuickAdd } from "./components/QuickAdd";
 import { StatusBar } from "./components/StatusBar";
 import {
   addTask,
+  coalescePendingSync,
   collapseSidebar,
   completeTask,
   expandSidebar,
@@ -12,15 +13,19 @@ import {
   getSidebarOpen,
   googleLogin,
   isAuthExpiredError,
+  isNetworkError,
   loadCache,
   onPowerAutoPopup,
+  onPowerSyncPause,
   onPowerSyncResume,
   onSidebarStateChanged,
   onTrayReloginGoogle,
   onTraySyncNow,
   reloginGoogle,
+  shouldRunSync,
   syncNow,
   toggleProjectExpanded,
+  type SyncSource,
 } from "./lib/tauriApi";
 import type { AppCache } from "./types";
 import "./App.css";
@@ -28,6 +33,7 @@ import "./App.css";
 const HOVER_EXPAND_DELAY_MS = 300;
 const AUTO_POPUP_TICK_MS = 250;
 const TYPING_GRACE_MS = 1500;
+const AUTO_REFRESH_INTERVAL_MS = 150_000;
 
 function isEditableElementFocused(): boolean {
   const el = document.activeElement;
@@ -53,7 +59,12 @@ function App() {
 
   const cacheRef = useRef<AppCache | null>(null);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const isMountedRef = useRef<boolean>(true);
   const syncInFlightRef = useRef<boolean>(false);
+  const activeSyncSourceRef = useRef<SyncSource | null>(null);
+  const pendingSyncRef = useRef<SyncSource | null>(null);
+  const powerPausedRef = useRef<boolean>(false);
+  const autoRefreshTimerRef = useRef<number | null>(null);
   const reloginInFlightRef = useRef<boolean>(false);
   const hoverTimerRef = useRef<number | null>(null);
   const autoPopupTimerRef = useRef<number | null>(null);
@@ -79,47 +90,162 @@ function App() {
     });
   }, []);
 
-  const loadInitial = useCallback(async () => {
-    setIsLoading(true);
-    setErrorMessage(null);
-    try {
-      const data = await fetchInitialData();
-      applyCache(data);
-    } catch (err) {
-      setErrorMessage(`Gagal membaca cache lokal: ${String(err)}`);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [applyCache]);
-
   const handleApiError = useCallback(
     (prefix: string, err: unknown) => {
       if (isAuthExpiredError(err)) {
         loadCache().then(applyCache).catch(() => {});
+        setErrorMessage(null);
+        return;
+      }
+      if (isNetworkError(err)) {
+        setIsOffline(true);
+        setErrorMessage(`${prefix}: Tidak dapat terhubung ke Google.`);
+        return;
       }
       setErrorMessage(`${prefix}: ${String(err)}`);
     },
     [applyCache]
   );
 
-  const handleRefresh = useCallback(async () => {
-    if (syncInFlightRef.current) {
+  const runSync = useCallback(
+    async (initialSource: SyncSource) => {
+      if (reloginInFlightRef.current) {
+        return;
+      }
+
+      if (syncInFlightRef.current) {
+        pendingSyncRef.current = coalescePendingSync(
+          activeSyncSourceRef.current,
+          pendingSyncRef.current,
+          initialSource
+        );
+        return;
+      }
+
+      syncInFlightRef.current = true;
+      setIsSyncing(true);
+
+      let source: SyncSource | null = initialSource;
+      try {
+        while (source !== null) {
+          activeSyncSourceRef.current = source;
+
+          if (
+            !shouldRunSync(source, {
+              powerPaused: powerPausedRef.current,
+              isOnline: navigator.onLine,
+              authExpired: cacheRef.current?.authExpired ?? false,
+            })
+          ) {
+            source = pendingSyncRef.current;
+            pendingSyncRef.current = null;
+            continue;
+          }
+
+          if (source === "manual") {
+            setErrorMessage(null);
+          }
+
+          try {
+            const updated = await syncNow();
+            if (!isMountedRef.current) {
+              return;
+            }
+            applyCache(updated);
+            setIsOffline(false);
+            setErrorMessage(null);
+          } catch (err) {
+            if (!isMountedRef.current) {
+              return;
+            }
+            if (isAuthExpiredError(err)) {
+              loadCache().then(applyCache).catch(() => {});
+              setErrorMessage(null);
+              pendingSyncRef.current = null;
+              break;
+            }
+            if (isNetworkError(err)) {
+              setIsOffline(true);
+              if (source === "manual") {
+                setErrorMessage(
+                  "Tidak dapat terhubung ke Google. Memakai data lokal."
+                );
+              }
+            } else if (source === "manual") {
+              setErrorMessage(`Gagal menyinkronkan data: ${String(err)}`);
+            }
+          }
+
+          source = pendingSyncRef.current;
+          pendingSyncRef.current = null;
+        }
+      } finally {
+        activeSyncSourceRef.current = null;
+        pendingSyncRef.current = null;
+        syncInFlightRef.current = false;
+        if (isMountedRef.current) {
+          setIsSyncing(false);
+        }
+      }
+    },
+    [applyCache]
+  );
+
+  const loadInitial = useCallback(async () => {
+    setIsLoading(true);
+    setErrorMessage(null);
+    let loaded: AppCache | null = null;
+    try {
+      loaded = await fetchInitialData();
+      applyCache(loaded);
+    } catch (err) {
+      setErrorMessage(`Gagal membaca cache lokal: ${String(err)}`);
+    } finally {
+      setIsLoading(false);
+    }
+
+    if (
+      loaded &&
+      isMountedRef.current &&
+      shouldRunSync("background", {
+        powerPaused: powerPausedRef.current,
+        isOnline: navigator.onLine,
+        authExpired: loaded.authExpired,
+      })
+    ) {
+      void runSync("background");
+    }
+  }, [applyCache, runSync]);
+
+  const stopAutoRefresh = useCallback(() => {
+    if (autoRefreshTimerRef.current !== null) {
+      window.clearInterval(autoRefreshTimerRef.current);
+      autoRefreshTimerRef.current = null;
+    }
+  }, []);
+
+  const startAutoRefresh = useCallback(() => {
+    stopAutoRefresh();
+    if (powerPausedRef.current) {
       return;
     }
-    syncInFlightRef.current = true;
-    setIsSyncing(true);
-    setErrorMessage(null);
-    try {
-      const updated = await syncNow();
-      applyCache(updated);
-      setIsOffline(false);
-    } catch (err) {
-      handleApiError("Gagal menyinkronkan data", err);
-    } finally {
-      syncInFlightRef.current = false;
-      setIsSyncing(false);
-    }
-  }, [applyCache, handleApiError]);
+    autoRefreshTimerRef.current = window.setInterval(() => {
+      if (
+        !shouldRunSync("periodic", {
+          powerPaused: powerPausedRef.current,
+          isOnline: navigator.onLine,
+          authExpired: cacheRef.current?.authExpired ?? false,
+        })
+      ) {
+        return;
+      }
+      void runSync("periodic");
+    }, AUTO_REFRESH_INTERVAL_MS);
+  }, [runSync, stopAutoRefresh]);
+
+  const handleRefresh = useCallback(() => {
+    void runSync("manual");
+  }, [runSync]);
 
   const handleRelogin = useCallback(async () => {
     if (reloginInFlightRef.current) {
@@ -128,15 +254,19 @@ function App() {
     reloginInFlightRef.current = true;
     setIsSyncing(true);
     setErrorMessage(null);
+    let shouldSync = false;
     try {
       const current = cacheRef.current;
       if (current) {
         const updated = await reloginGoogle(current);
         const latest = cacheRef.current ?? updated;
         applyCache({ ...latest, authExpired: updated.authExpired });
+        shouldSync = !updated.authExpired;
       } else {
-        await googleLogin();
-        await loadInitial();
+        const status = await googleLogin();
+        const loaded = await fetchInitialData();
+        applyCache(loaded);
+        shouldSync = !status.authExpired;
       }
     } catch (err) {
       setErrorMessage(`Gagal login ulang Google: ${String(err)}`);
@@ -144,7 +274,10 @@ function App() {
       reloginInFlightRef.current = false;
       setIsSyncing(false);
     }
-  }, [applyCache, loadInitial]);
+    if (shouldSync && isMountedRef.current) {
+      await runSync("manual");
+    }
+  }, [applyCache, runSync]);
 
   const handleAddTask = useCallback(
     async (projectId: string, rawTitle: string): Promise<boolean> => {
@@ -248,11 +381,30 @@ function App() {
   );
 
   useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
     loadInitial();
   }, [loadInitial]);
 
   useEffect(() => {
-    const onOnline = () => setIsOffline(false);
+    startAutoRefresh();
+    return () => {
+      stopAutoRefresh();
+    };
+  }, [startAutoRefresh, stopAutoRefresh]);
+
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOffline(false);
+      if (!powerPausedRef.current && !cacheRef.current?.authExpired) {
+        void runSync("background");
+      }
+    };
     const onOffline = () => setIsOffline(true);
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
@@ -260,7 +412,7 @@ function App() {
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
     };
-  }, []);
+  }, [runSync]);
 
   useEffect(() => {
     getSidebarOpen()
@@ -269,6 +421,7 @@ function App() {
 
     let unlistenSidebar: (() => void) | undefined;
     let unlistenAutoPopup: (() => void) | undefined;
+    let unlistenPowerPause: (() => void) | undefined;
     let unlistenPowerResume: (() => void) | undefined;
     let unlistenTraySync: (() => void) | undefined;
     let unlistenTrayRelogin: (() => void) | undefined;
@@ -302,9 +455,27 @@ function App() {
       }
     });
 
+    onPowerSyncPause(() => {
+      if (!disposed) {
+        powerPausedRef.current = true;
+        stopAutoRefresh();
+        if (pendingSyncRef.current === "background") {
+          pendingSyncRef.current = null;
+        }
+      }
+    }).then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlistenPowerPause = fn;
+      }
+    });
+
     onPowerSyncResume(() => {
       if (!disposed) {
-        void handleRefresh();
+        powerPausedRef.current = false;
+        startAutoRefresh();
+        void runSync("background");
       }
     }).then((fn) => {
       if (disposed) {
@@ -342,6 +513,7 @@ function App() {
       disposed = true;
       unlistenSidebar?.();
       unlistenAutoPopup?.();
+      unlistenPowerPause?.();
       unlistenPowerResume?.();
       unlistenTraySync?.();
       unlistenTrayRelogin?.();
@@ -350,7 +522,15 @@ function App() {
         window.clearTimeout(hoverTimerRef.current);
       }
     };
-  }, [cancelAutoPopup, handleRefresh, handleRelogin, startAutoPopup]);
+  }, [
+    cancelAutoPopup,
+    handleRefresh,
+    handleRelogin,
+    runSync,
+    startAutoPopup,
+    startAutoRefresh,
+    stopAutoRefresh,
+  ]);
 
   const handleStripEnter = () => {
     if (hoverTimerRef.current !== null) {

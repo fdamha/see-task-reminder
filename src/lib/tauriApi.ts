@@ -91,6 +91,36 @@ export function isAuthExpiredError(err: unknown): boolean {
   return String(err).startsWith("AUTH_EXPIRED:");
 }
 
+export function isNetworkError(err: unknown): boolean {
+  return String(err).startsWith("NETWORK_ERROR:");
+}
+
+export type SyncSource = "manual" | "background" | "periodic";
+
+export function coalescePendingSync(
+  active: SyncSource | null,
+  pending: SyncSource | null,
+  incoming: SyncSource
+): SyncSource | null {
+  if (incoming === "manual") {
+    return active === "manual" ? pending : "manual";
+  }
+  if (incoming === "background") {
+    return pending === "manual" ? pending : "background";
+  }
+  return pending;
+}
+
+export function shouldRunSync(
+  source: SyncSource,
+  state: { powerPaused: boolean; isOnline: boolean; authExpired: boolean }
+): boolean {
+  if (source === "manual") {
+    return true;
+  }
+  return !state.powerPaused && state.isOnline && !state.authExpired;
+}
+
 export function fetchInitialData(): Promise<AppCache> {
   return loadCache();
 }
