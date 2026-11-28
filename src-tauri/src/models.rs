@@ -46,6 +46,11 @@ pub enum OfflineOp {
         project_id: String,
         task_id: String,
     },
+    #[serde(rename_all = "camelCase")]
+    DeleteTask {
+        project_id: String,
+        task_id: String,
+    },
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]

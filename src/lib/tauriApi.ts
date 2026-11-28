@@ -116,8 +116,14 @@ export function shouldPauseAutoClose(state: {
   isPinned: boolean;
   isHovered: boolean;
   isTyping: boolean;
+  hasPendingUndo?: boolean;
 }): boolean {
-  return state.isPinned || state.isHovered || state.isTyping;
+  return (
+    state.isPinned ||
+    state.isHovered ||
+    state.isTyping ||
+    Boolean(state.hasPendingUndo)
+  );
 }
 
 export function isAuthExpiredError(err: unknown): boolean {
@@ -187,6 +193,13 @@ export function completeTask(
   taskId: string
 ): Promise<WriteResult> {
   return invoke<WriteResult>("complete_task", { projectId, taskId });
+}
+
+export function deleteTask(
+  projectId: string,
+  taskId: string
+): Promise<WriteResult> {
+  return invoke<WriteResult>("delete_task", { projectId, taskId });
 }
 
 export function toggleProjectExpanded(

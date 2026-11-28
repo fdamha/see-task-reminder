@@ -33,6 +33,11 @@ export type OfflineOp =
       type: "completeTask";
       projectId: string;
       taskId: string;
+    }
+  | {
+      type: "deleteTask";
+      projectId: string;
+      taskId: string;
     };
 
 export interface AppCache {

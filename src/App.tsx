@@ -10,6 +10,7 @@ import {
   collapseSidebar,
   completeTask,
   countOverdueAndTodayTasks,
+  deleteTask,
   expandSidebar,
   fetchInitialData,
   getPinned,
@@ -33,7 +34,7 @@ import {
   toggleProjectExpanded,
   type SyncSource,
 } from "./lib/tauriApi";
-import type { AppCache } from "./types";
+import type { AppCache, TaskItem } from "./types";
 import "./App.css";
 
 const HOVER_EXPAND_DELAY_MS = 300;
@@ -43,6 +44,8 @@ const AUTO_POPUP_TICK_MS = 250;
 const TYPING_GRACE_MS = 1500;
 const AUTO_REFRESH_INTERVAL_MS = 150_000;
 const CLOSE_MORPH_DURATION_MS = 240;
+const UNDO_DELETE_MS = 3000;
+const RECENT_ADD_HIGHLIGHT_MS = 300;
 
 export type MorphPhase = "closed" | "open" | "closing";
 export type MorphEvent =
@@ -99,12 +102,19 @@ function App() {
   const [isOffline, setIsOffline] = useState<boolean>(() => !navigator.onLine);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
+  const [pendingDelete, setPendingDelete] = useState<TaskItem | null>(null);
+  const [recentAddedTaskId, setRecentAddedTaskId] = useState<string | null>(
+    null
+  );
 
   const morphPhaseRef = useRef<MorphPhase>("closed");
   const closeAnimTimerRef = useRef<number | null>(null);
   const cacheRef = useRef<AppCache | null>(null);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const isMountedRef = useRef<boolean>(true);
+  const pendingDeleteRef = useRef<TaskItem | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
+  const recentAddedTimerRef = useRef<number | null>(null);
   const syncInFlightRef = useRef<boolean>(false);
   const activeSyncSourceRef = useRef<SyncSource | null>(null);
   const pendingSyncRef = useRef<SyncSource | null>(null);
@@ -403,9 +413,25 @@ function App() {
       if (!cacheRef.current || !title) {
         return false;
       }
+      const prevTaskIds = new Set(cacheRef.current.tasks.map((t) => t.id));
       setErrorMessage(null);
       try {
         const result = await addTask(projectId, title);
+        const addedTask = [...result.cache.tasks]
+          .reverse()
+          .find((t) => !prevTaskIds.has(t.id));
+        if (addedTask) {
+          if (recentAddedTimerRef.current !== null) {
+            window.clearTimeout(recentAddedTimerRef.current);
+          }
+          setRecentAddedTaskId(addedTask.id);
+          recentAddedTimerRef.current = window.setTimeout(() => {
+            recentAddedTimerRef.current = null;
+            if (isMountedRef.current) {
+              setRecentAddedTaskId(null);
+            }
+          }, RECENT_ADD_HIGHLIGHT_MS);
+        }
         applyCache(result.cache);
         if (result.queuedOffline) {
           setIsOffline(true);
@@ -449,6 +475,74 @@ function App() {
     },
     [applyCache, handleApiError]
   );
+
+  const commitPendingDelete = useCallback(() => {
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    const pending = pendingDeleteRef.current;
+    if (!pending) {
+      return;
+    }
+    pendingDeleteRef.current = null;
+    if (isMountedRef.current) {
+      setPendingDelete(null);
+    }
+
+    const wasPendingOfflineCreate =
+      cacheRef.current?.offlineQueue.some(
+        (op) => op.type === "createTask" && op.tempId === pending.id
+      ) ?? false;
+
+    void deleteTask(pending.projectId, pending.id)
+      .then((result) => {
+        if (!isMountedRef.current) {
+          return;
+        }
+        applyCache(result.cache);
+        if (result.queuedOffline) {
+          setIsOffline(true);
+          setErrorMessage(null);
+        } else if (!result.cache.authExpired && !wasPendingOfflineCreate) {
+          setIsOffline(false);
+        }
+      })
+      .catch((err) => {
+        if (!isMountedRef.current) {
+          return;
+        }
+        loadCache().then(applyCache).catch(() => {});
+        handleApiError("Gagal menghapus tugas", err);
+      });
+  }, [applyCache, handleApiError]);
+
+  const handleRequestDeleteTask = useCallback(
+    (task: TaskItem) => {
+      if (pendingDeleteRef.current) {
+        commitPendingDelete();
+      }
+      pendingDeleteRef.current = task;
+      if (morphPhaseRef.current !== "open") {
+        commitPendingDelete();
+        return;
+      }
+      setPendingDelete(task);
+      undoTimerRef.current = window.setTimeout(() => {
+        commitPendingDelete();
+      }, UNDO_DELETE_MS);
+    },
+    [commitPendingDelete]
+  );
+
+  const handleUndoDelete = useCallback(() => {
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    pendingDeleteRef.current = null;
+    setPendingDelete(null);
+  }, []);
 
   const handleToggleProject = useCallback(
     async (projectId: string) => {
@@ -542,6 +636,7 @@ function App() {
           isPinned: isPinnedRef.current,
           isHovered: isSidebarHoveredRef.current,
           isTyping,
+          hasPendingUndo: pendingDeleteRef.current !== null,
         })
       ) {
         return;
@@ -586,6 +681,7 @@ function App() {
             isPinned: isPinnedRef.current,
             isHovered: isSidebarHoveredRef.current,
             isTyping,
+            hasPendingUndo: pendingDeleteRef.current !== null,
           })
         ) {
           return;
@@ -601,10 +697,18 @@ function App() {
     [cancelAutoPopup, requestAnimatedCollapse]
   );
 
+  const commitPendingDeleteRef = useRef(commitPendingDelete);
+  commitPendingDeleteRef.current = commitPendingDelete;
+
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      commitPendingDeleteRef.current();
+      if (recentAddedTimerRef.current !== null) {
+        window.clearTimeout(recentAddedTimerRef.current);
+        recentAddedTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -662,6 +766,7 @@ function App() {
         clearCloseAnimTimer();
         applyMorphEvent(open ? "rustOpen" : "rustClosed");
         if (!open) {
+          commitPendingDeleteRef.current();
           isSidebarHoveredRef.current = false;
           isPinnedRef.current = false;
           setIsPinned(false);
@@ -814,12 +919,16 @@ function App() {
   };
 
   const handleHideClick = () => {
+    commitPendingDelete();
     cancelMouseLeaveClose();
     cancelAutoPopup();
     requestAnimatedCollapse();
   };
 
-  const urgentTaskCount = countOverdueAndTodayTasks(cache?.tasks ?? []);
+  const visibleTasks = pendingDelete
+    ? (cache?.tasks ?? []).filter((t) => t.id !== pendingDelete.id)
+    : (cache?.tasks ?? []);
+  const urgentTaskCount = countOverdueAndTodayTasks(visibleTasks);
 
   if (morphPhase === "closed") {
     const badgeLabel = urgentTaskCount > 99 ? "99+" : String(urgentTaskCount);
@@ -911,15 +1020,34 @@ function App() {
         ) : (
           <ProjectList
             projects={cache.projects}
-            tasks={cache.tasks}
+            tasks={visibleTasks}
             expandedProjects={cache.expandedProjects}
             projectColors={cache.projectColors ?? {}}
+            recentAddedTaskId={recentAddedTaskId}
             onToggleProject={handleToggleProject}
             onSetProjectColor={handleSetProjectColor}
             onCompleteTask={handleCompleteTask}
+            onRequestDeleteTask={handleRequestDeleteTask}
           />
         )}
       </div>
+
+      {pendingDelete && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.16] bg-[#1B2230] px-3 py-2 text-xs text-[#E6EDF3]"
+        >
+          <span className="truncate">Tugas dihapus</span>
+          <button
+            type="button"
+            onClick={handleUndoDelete}
+            className="shrink-0 rounded-md border border-[#4EA8DE]/60 bg-[#253347] px-2.5 py-1 text-xs font-medium text-[#E6EDF3] transition-colors hover:bg-[#2F415B] active:bg-[#1E2B3D]"
+          >
+            Urungkan
+          </button>
+        </div>
+      )}
 
       <CalendarDrawer events={cache?.calendarEvents ?? []} />
     </main>

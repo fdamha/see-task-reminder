@@ -90,18 +90,27 @@ pub fn enqueue_create(
     });
 }
 
+#[cfg(test)]
 pub fn has_pending_offline_create(queue: &[OfflineOp], task_id: &str) -> bool {
     queue
         .iter()
         .any(|op| matches!(op, OfflineOp::CreateTask { temp_id, .. } if temp_id == task_id))
 }
 
-pub fn enqueue_complete(queue: &mut Vec<OfflineOp>, project_id: String, task_id: String) {
-    // If an offline-created task is completed before sync, cancel it instead of syncing both ops.
+fn remove_pending_offline_create(queue: &mut Vec<OfflineOp>, task_id: &str) -> bool {
     if let Some(pos) = queue.iter().position(|op| {
-        matches!(op, OfflineOp::CreateTask { temp_id, .. } if temp_id == &task_id)
+        matches!(op, OfflineOp::CreateTask { temp_id, .. } if temp_id == task_id)
     }) {
         queue.remove(pos);
+        true
+    } else {
+        false
+    }
+}
+
+pub fn enqueue_complete(queue: &mut Vec<OfflineOp>, project_id: String, task_id: String) {
+    // If an offline-created task is completed before sync, cancel it instead of syncing both ops.
+    if remove_pending_offline_create(queue, &task_id) {
         return;
     }
 
@@ -110,6 +119,27 @@ pub fn enqueue_complete(queue: &mut Vec<OfflineOp>, project_id: String, task_id:
     });
     if !already_queued {
         queue.push(OfflineOp::CompleteTask {
+            project_id,
+            task_id,
+        });
+    }
+}
+
+pub fn enqueue_delete(queue: &mut Vec<OfflineOp>, project_id: String, task_id: String) {
+    // If an offline-created task is deleted before sync, cancel it instead of syncing both ops.
+    if remove_pending_offline_create(queue, &task_id) {
+        return;
+    }
+
+    queue.retain(|op| {
+        !matches!(op, OfflineOp::CompleteTask { task_id: existing, .. } if existing == &task_id)
+    });
+
+    let already_queued = queue.iter().any(|op| {
+        matches!(op, OfflineOp::DeleteTask { task_id: existing, .. } if existing == &task_id)
+    });
+    if !already_queued {
+        queue.push(OfflineOp::DeleteTask {
             project_id,
             task_id,
         });
@@ -127,21 +157,16 @@ pub fn remove_offline_op(queue: &mut Vec<OfflineOp>, target: &OfflineOp) -> bool
 
 pub fn cancel_offline_create_in_dir(
     dir: &Path,
-    project_id: &str,
+    _project_id: &str,
     task_id: &str,
 ) -> Result<Option<AppCache>, String> {
     let _guard = CACHE_WRITE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut cache = load_cache_from_dir(dir)?;
-    if !has_pending_offline_create(&cache.offline_queue, task_id) {
+    if !remove_pending_offline_create(&mut cache.offline_queue, task_id) {
         return Ok(None);
     }
-    enqueue_complete(
-        &mut cache.offline_queue,
-        project_id.to_string(),
-        task_id.to_string(),
-    );
     cache.tasks.retain(|t| t.id != task_id);
     write_cache_unlocked(dir, &cache)?;
     Ok(Some(cache))
@@ -168,7 +193,7 @@ pub fn apply_pending_offline_ops(tasks: &mut Vec<TaskItem>, queue: &[OfflineOp])
                     });
                 }
             }
-            OfflineOp::CompleteTask { task_id, .. } => {
+            OfflineOp::CompleteTask { task_id, .. } | OfflineOp::DeleteTask { task_id, .. } => {
                 tasks.retain(|t| t.id != *task_id);
             }
         }
@@ -391,6 +416,92 @@ mod tests {
                 task_id: "remote-7".to_string(),
             }]
         );
+    }
+
+    #[test]
+    fn deleting_offline_created_task_cancels_create_entry() {
+        let mut queue = Vec::new();
+        enqueue_create(
+            &mut queue,
+            "temp-88".to_string(),
+            "p1".to_string(),
+            "Sketsa sementara".to_string(),
+            Some("2026-11-28".to_string()),
+        );
+        enqueue_complete(&mut queue, "p2".to_string(), "remote-7".to_string());
+
+        enqueue_delete(&mut queue, "p1".to_string(), "temp-88".to_string());
+        assert_eq!(
+            queue,
+            vec![OfflineOp::CompleteTask {
+                project_id: "p2".to_string(),
+                task_id: "remote-7".to_string(),
+            }]
+        );
+
+        enqueue_delete(&mut queue, "p2".to_string(), "remote-7".to_string());
+        enqueue_delete(&mut queue, "p2".to_string(), "remote-7".to_string());
+        assert_eq!(
+            queue,
+            vec![OfflineOp::DeleteTask {
+                project_id: "p2".to_string(),
+                task_id: "remote-7".to_string(),
+            }]
+        );
+    }
+
+    #[test]
+    fn apply_pending_offline_ops_handles_create_complete_and_delete() {
+        let mut tasks = vec![
+            TaskItem {
+                id: "t-keep".to_string(),
+                project_id: "p1".to_string(),
+                title: "Tetap ada".to_string(),
+                notes: None,
+                due_date: None,
+                parent_id: None,
+                completed: false,
+            },
+            TaskItem {
+                id: "t-complete".to_string(),
+                project_id: "p1".to_string(),
+                title: "Selesai offline".to_string(),
+                notes: None,
+                due_date: None,
+                parent_id: None,
+                completed: false,
+            },
+            TaskItem {
+                id: "t-delete".to_string(),
+                project_id: "p1".to_string(),
+                title: "Hapus offline".to_string(),
+                notes: None,
+                due_date: None,
+                parent_id: None,
+                completed: false,
+            },
+        ];
+
+        let queue = vec![
+            OfflineOp::CreateTask {
+                temp_id: "offline-1".to_string(),
+                project_id: "p1".to_string(),
+                title: "Baru offline".to_string(),
+                due_date: Some("2026-11-28".to_string()),
+            },
+            OfflineOp::CompleteTask {
+                project_id: "p1".to_string(),
+                task_id: "t-complete".to_string(),
+            },
+            OfflineOp::DeleteTask {
+                project_id: "p1".to_string(),
+                task_id: "t-delete".to_string(),
+            },
+        ];
+
+        apply_pending_offline_ops(&mut tasks, &queue);
+        let ids: Vec<&str> = tasks.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, vec!["t-keep", "offline-1"]);
     }
 
     #[test]

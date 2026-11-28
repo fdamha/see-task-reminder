@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, ChevronRight, FileText } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, FileText, Trash2 } from "lucide-react";
 import { getLocalDateString } from "../lib/tauriApi";
 import type { Project, TaskItem } from "../types";
 
@@ -8,9 +8,11 @@ interface ProjectListProps {
   tasks: TaskItem[];
   expandedProjects: Record<string, boolean>;
   projectColors: Record<string, string>;
+  recentAddedTaskId?: string | null;
   onToggleProject: (projectId: string) => void;
   onSetProjectColor: (projectId: string, color: string | null) => void;
   onCompleteTask: (taskId: string) => void | Promise<void>;
+  onRequestDeleteTask: (task: TaskItem) => void;
 }
 
 interface ColorPreset {
@@ -72,7 +74,17 @@ function resolveColorPreset(colorKey: string | undefined): ColorPreset {
   );
 }
 
-const COMPLETE_FEEDBACK_MS = 950;
+const COMPLETE_STRIKE_MS = 850;
+const COMPLETE_EXIT_MS = 200;
+const TRASH_EXIT_MS = 180;
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
 const SHORT_MONTHS = [
   "Jan",
   "Feb",
@@ -159,28 +171,45 @@ export function ProjectList({
   tasks,
   expandedProjects,
   projectColors,
+  recentAddedTaskId = null,
   onToggleProject,
   onSetProjectColor,
   onCompleteTask,
+  onRequestDeleteTask,
 }: ProjectListProps) {
   const [expandedNotes, setExpandedNotes] = useState<Record<string, boolean>>({});
   const [completingIds, setCompletingIds] = useState<Record<string, boolean>>({});
+  const [exitingCompleteIds, setExitingCompleteIds] = useState<
+    Record<string, boolean>
+  >({});
+  const [trashingIds, setTrashingIds] = useState<Record<string, boolean>>({});
   const [openPaletteProjectId, setOpenPaletteProjectId] = useState<string | null>(
     null
   );
-  const timersRef = useRef<Map<string, number>>(new Map());
+  const completeTimersRef = useRef<Map<string, number>>(new Map());
+  const trashTimersRef = useRef<Map<string, { timerId: number; task: TaskItem }>>(
+    new Map()
+  );
   const onCompleteRef = useRef(onCompleteTask);
   onCompleteRef.current = onCompleteTask;
+  const onRequestDeleteRef = useRef(onRequestDeleteTask);
+  onRequestDeleteRef.current = onRequestDeleteTask;
   const activePaletteRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    const timers = timersRef.current;
+    const completeTimers = completeTimersRef.current;
+    const trashTimers = trashTimersRef.current;
     return () => {
-      timers.forEach((timerId, taskId) => {
+      completeTimers.forEach((timerId, taskId) => {
         window.clearTimeout(timerId);
         void onCompleteRef.current(taskId);
       });
-      timers.clear();
+      completeTimers.clear();
+      trashTimers.forEach(({ timerId, task }) => {
+        window.clearTimeout(timerId);
+        onRequestDeleteRef.current(task);
+      });
+      trashTimers.clear();
     };
   }, []);
 
@@ -218,13 +247,11 @@ export function ProjectList({
   const tomorrow = getLocalDateString(1);
 
   const handleCheckTask = (taskId: string) => {
-    if (completingIds[taskId]) {
+    if (completingIds[taskId] || trashingIds[taskId]) {
       return;
     }
 
-    setCompletingIds((prev) => ({ ...prev, [taskId]: true }));
-    const timerId = window.setTimeout(() => {
-      timersRef.current.delete(taskId);
+    const finalizeComplete = () => {
       void Promise.resolve(onCompleteRef.current(taskId)).finally(() => {
         setCompletingIds((prev) => {
           if (!prev[taskId]) {
@@ -234,10 +261,60 @@ export function ProjectList({
           delete next[taskId];
           return next;
         });
+        setExitingCompleteIds((prev) => {
+          if (!prev[taskId]) {
+            return prev;
+          }
+          const next = { ...prev };
+          delete next[taskId];
+          return next;
+        });
       });
-    }, COMPLETE_FEEDBACK_MS);
+    };
 
-    timersRef.current.set(taskId, timerId);
+    setCompletingIds((prev) => ({ ...prev, [taskId]: true }));
+    const strikeTimerId = window.setTimeout(() => {
+      if (prefersReducedMotion()) {
+        completeTimersRef.current.delete(taskId);
+        finalizeComplete();
+        return;
+      }
+      setExitingCompleteIds((prev) => ({ ...prev, [taskId]: true }));
+      const exitTimerId = window.setTimeout(() => {
+        completeTimersRef.current.delete(taskId);
+        finalizeComplete();
+      }, COMPLETE_EXIT_MS);
+      completeTimersRef.current.set(taskId, exitTimerId);
+    }, COMPLETE_STRIKE_MS);
+
+    completeTimersRef.current.set(taskId, strikeTimerId);
+  };
+
+  const handleTrashTask = (task: TaskItem) => {
+    if (completingIds[task.id] || trashingIds[task.id]) {
+      return;
+    }
+
+    if (prefersReducedMotion()) {
+      onRequestDeleteRef.current(task);
+      return;
+    }
+
+    setTrashingIds((prev) => ({ ...prev, [task.id]: true }));
+    const timerId = window.setTimeout(() => {
+      trashTimersRef.current.delete(task.id);
+      setTrashingIds((prev) => {
+        if (!prev[task.id]) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[task.id];
+        return next;
+      });
+      onRequestDeleteRef.current(task);
+    }, TRASH_EXIT_MS);
+
+    trashTimersRef.current.set(task.id, { timerId, task });
   };
 
   const toggleNotes = (taskId: string) => {
@@ -254,14 +331,25 @@ export function ProjectList({
 
   const renderTaskRow = (task: TaskItem, isSubtask: boolean) => {
     const isCompleting = Boolean(completingIds[task.id]);
+    const isExitingComplete = Boolean(exitingCompleteIds[task.id]);
+    const isTrashing = Boolean(trashingIds[task.id]);
+    const isRecentAdded = recentAddedTaskId === task.id;
+    const isBusy = isCompleting || isTrashing;
     const hasNotes = Boolean(task.notes && task.notes.trim().length > 0);
     const notesOpen = Boolean(expandedNotes[task.id]);
     const badge = formatDueBadge(task.dueDate, today, tomorrow);
+    const motionClass = isTrashing
+      ? "task-trash-exit"
+      : isExitingComplete
+        ? "task-exit"
+        : isRecentAdded
+          ? "task-enter"
+          : "";
 
     return (
       <li
         key={task.id}
-        className={`rounded-md transition-colors hover:bg-white/[0.06] ${
+        className={`group rounded-md transition-colors hover:bg-white/[0.06] ${motionClass} ${
           isSubtask ? "ml-5 border-l border-white/[0.12] pl-2.5" : ""
         }`}
       >
@@ -270,7 +358,7 @@ export function ProjectList({
             type="checkbox"
             checked={isCompleting}
             onChange={() => handleCheckTask(task.id)}
-            disabled={isCompleting}
+            disabled={isBusy}
             aria-label={`Tandai selesai: ${task.title}`}
             className="mt-0.5 h-4 w-4 shrink-0 rounded border-white/30 bg-black/30 accent-[#4EA8DE]"
           />
@@ -343,6 +431,17 @@ export function ProjectList({
               </p>
             )}
           </div>
+
+          <button
+            type="button"
+            onClick={() => handleTrashTask(task)}
+            disabled={isBusy}
+            aria-label={`Hapus tugas ${task.title}`}
+            title="Hapus tugas"
+            className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[#B1BAC4] opacity-0 transition-opacity hover:bg-red-500/15 hover:text-[#FCA5A5] active:bg-red-500/25 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 disabled:opacity-40"
+          >
+            <Trash2 size={13} aria-hidden="true" />
+          </button>
         </div>
       </li>
     );

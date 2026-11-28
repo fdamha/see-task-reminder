@@ -559,6 +559,36 @@ pub(crate) async fn complete_task_remote(
     Ok(())
 }
 
+pub(crate) async fn delete_task_remote(
+    token: &str,
+    project_id: &str,
+    task_id: &str,
+) -> Result<(), ApiError> {
+    let url = tasks_list_url(project_id, Some(task_id))?;
+
+    let response = http_client()
+        .delete(url)
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|e| ApiError::Network(format!("Gagal menghapus tugas di Google: {e}")))?;
+
+    let status = response.status();
+    let body = response
+        .text()
+        .await
+        .map_err(|e| ApiError::Network(format!("Gagal membaca respons hapus tugas: {e}")))?;
+
+    // Treat 404 as success: the task was already deleted on the server.
+    if status == StatusCode::NOT_FOUND {
+        return Ok(());
+    }
+    if !status.is_success() {
+        return Err(classify_http_error(status, &body));
+    }
+    Ok(())
+}
+
 async fn with_auth_retry<T, F, Fut>(op: F) -> Result<T, ApiError>
 where
     F: Fn(String) -> Fut,
@@ -636,11 +666,12 @@ where
     }
 }
 
-async fn complete_task_in_dir_with<F, Fut>(
+async fn remove_task_in_dir_with<F, Fut>(
     dir: &Path,
     project_id: String,
     task_id: String,
-    complete_remote: F,
+    enqueue_op: fn(&mut Vec<OfflineOp>, String, String),
+    remote_op: F,
 ) -> Result<WriteResult, String>
 where
     F: FnOnce(String, String) -> Fut,
@@ -653,7 +684,7 @@ where
         });
     }
 
-    match complete_remote(project_id.clone(), task_id.clone()).await {
+    match remote_op(project_id.clone(), task_id.clone()).await {
         Ok(()) => {
             let cache = storage::update_cache_in_dir(dir, |cache| {
                 cache.tasks.retain(|t| t.id != task_id);
@@ -664,29 +695,62 @@ where
                 queued_offline: false,
             })
         }
-        Err(ApiError::Network(_)) => {
+        Err(ref err @ (ApiError::Network(_) | ApiError::AuthExpired(_))) => {
+            let is_network = matches!(err, ApiError::Network(_));
             let cache = storage::update_cache_in_dir(dir, |cache| {
-                storage::enqueue_complete(&mut cache.offline_queue, project_id, task_id.clone());
+                if !is_network {
+                    cache.auth_expired = true;
+                }
+                enqueue_op(&mut cache.offline_queue, project_id, task_id.clone());
                 cache.tasks.retain(|t| t.id != task_id);
             })?;
             Ok(WriteResult {
                 cache,
-                queued_offline: true,
-            })
-        }
-        Err(ApiError::AuthExpired(_)) => {
-            let cache = storage::update_cache_in_dir(dir, |cache| {
-                cache.auth_expired = true;
-                storage::enqueue_complete(&mut cache.offline_queue, project_id, task_id.clone());
-                cache.tasks.retain(|t| t.id != task_id);
-            })?;
-            Ok(WriteResult {
-                cache,
-                queued_offline: false,
+                queued_offline: is_network,
             })
         }
         Err(err) => Err(err.to_string()),
     }
+}
+
+async fn complete_task_in_dir_with<F, Fut>(
+    dir: &Path,
+    project_id: String,
+    task_id: String,
+    complete_remote: F,
+) -> Result<WriteResult, String>
+where
+    F: FnOnce(String, String) -> Fut,
+    Fut: Future<Output = Result<(), ApiError>>,
+{
+    remove_task_in_dir_with(
+        dir,
+        project_id,
+        task_id,
+        storage::enqueue_complete,
+        complete_remote,
+    )
+    .await
+}
+
+async fn delete_task_in_dir_with<F, Fut>(
+    dir: &Path,
+    project_id: String,
+    task_id: String,
+    delete_remote: F,
+) -> Result<WriteResult, String>
+where
+    F: FnOnce(String, String) -> Fut,
+    Fut: Future<Output = Result<(), ApiError>>,
+{
+    remove_task_in_dir_with(
+        dir,
+        project_id,
+        task_id,
+        storage::enqueue_delete,
+        delete_remote,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -711,6 +775,12 @@ pub async fn sync_google_data() -> Result<AppCache, String> {
                         project_id,
                         task_id,
                     } => complete_task_remote(&token, &project_id, &task_id)
+                        .await
+                        .map(|()| None),
+                    OfflineOp::DeleteTask {
+                        project_id,
+                        task_id,
+                    } => delete_task_remote(&token, &project_id, &task_id)
                         .await
                         .map(|()| None),
                 }
@@ -824,6 +894,21 @@ pub async fn complete_task(project_id: String, task_id: String) -> Result<WriteR
             let pid = pid.clone();
             let tid = tid.clone();
             async move { complete_task_remote(&token, &pid, &tid).await }
+        })
+        .await
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn delete_task(project_id: String, task_id: String) -> Result<WriteResult, String> {
+    let _sync_guard = sync_lock().lock().await;
+    let dir = storage::app_data_dir()?;
+    delete_task_in_dir_with(&dir, project_id, task_id, |pid, tid| async move {
+        with_auth_retry(move |token| {
+            let pid = pid.clone();
+            let tid = tid.clone();
+            async move { delete_task_remote(&token, &pid, &tid).await }
         })
         .await
     })
@@ -1233,6 +1318,130 @@ mod tests {
         assert!(!result.queued_offline);
         assert!(result.cache.offline_queue.is_empty());
         assert!(result.cache.tasks.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deleting_offline_created_task_before_sync_cancels_locally_without_remote_call() {
+        let dir = make_temp_dir("delete_cancel_before_sync");
+        let mut cache = AppCache::default();
+        storage::enqueue_create(
+            &mut cache.offline_queue,
+            "offline-88".to_string(),
+            "list-1".to_string(),
+            "Hapus sebelum sinkron".to_string(),
+            Some("2026-11-28".to_string()),
+        );
+        cache.tasks.push(TaskItem {
+            id: "offline-88".to_string(),
+            project_id: "list-1".to_string(),
+            title: "Hapus sebelum sinkron".to_string(),
+            notes: None,
+            due_date: Some("2026-11-28".to_string()),
+            parent_id: None,
+            completed: false,
+        });
+        storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
+
+        let mut remote_called = false;
+        let result = tauri::async_runtime::block_on(delete_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            "offline-88".to_string(),
+            |_, _| {
+                remote_called = true;
+                async { Ok(()) }
+            },
+        ))
+        .expect("delete offline-created task");
+
+        assert!(!remote_called);
+        assert!(!result.queued_offline);
+        assert!(result.cache.offline_queue.is_empty());
+        assert!(result.cache.tasks.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn delete_task_queues_offline_on_network_error() {
+        let dir = make_temp_dir("delete_offline_network");
+        let mut cache = AppCache::default();
+        cache.tasks.push(TaskItem {
+            id: "remote-55".to_string(),
+            project_id: "list-1".to_string(),
+            title: "Hapus saat offline".to_string(),
+            notes: None,
+            due_date: None,
+            parent_id: None,
+            completed: false,
+        });
+        storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
+
+        let result = tauri::async_runtime::block_on(delete_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            "remote-55".to_string(),
+            |_, _| async { Err(ApiError::Network("offline".to_string())) },
+        ))
+        .expect("queue delete offline");
+
+        assert!(result.queued_offline);
+        assert!(result.cache.tasks.is_empty());
+        assert_eq!(
+            result.cache.offline_queue,
+            vec![OfflineOp::DeleteTask {
+                project_id: "list-1".to_string(),
+                task_id: "remote-55".to_string(),
+            }]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flush_offline_queue_executes_delete_task_in_fifo_and_skips_404() {
+        let dir = make_temp_dir("flush_delete_404");
+        let mut cache = AppCache::default();
+        storage::enqueue_delete(
+            &mut cache.offline_queue,
+            "list-1".to_string(),
+            "remote-10".to_string(),
+        );
+        storage::enqueue_delete(
+            &mut cache.offline_queue,
+            "list-1".to_string(),
+            "already-gone-404".to_string(),
+        );
+        storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
+
+        let mut executed = Vec::new();
+        let result = tauri::async_runtime::block_on(flush_offline_queue_with(&dir, |op| {
+            let is_missing = matches!(
+                &op,
+                OfflineOp::DeleteTask { task_id, .. } if task_id == "already-gone-404"
+            );
+            executed.push(op);
+            async move {
+                if is_missing {
+                    Err(ApiError::NotFound("Not Found".to_string()))
+                } else {
+                    Ok(None)
+                }
+            }
+        }));
+
+        assert!(result.is_ok());
+        assert_eq!(executed.len(), 2);
+        assert!(matches!(
+            &executed[0],
+            OfflineOp::DeleteTask { task_id, .. } if task_id == "remote-10"
+        ));
+        assert!(matches!(
+            &executed[1],
+            OfflineOp::DeleteTask { task_id, .. } if task_id == "already-gone-404"
+        ));
+
+        let after = storage::load_cache_from_dir(&dir).expect("reload cache");
+        assert!(after.offline_queue.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
