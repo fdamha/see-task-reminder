@@ -16,10 +16,10 @@ Update this file at the end of every execution session so the next agent (Antigr
 ## Phase Checklist
 
 ### Phase 1 — Google Cloud & MCP
-- [ ] Create Google Cloud project, enable Calendar API & Tasks API
-- [ ] Configure OAuth Consent Screen (External + Test Users)
-- [ ] Create Desktop App OAuth Client ID & save `credentials.json` to `%APPDATA%\SeeTaskReminder\`
-- [ ] Connect Google Calendar & Tasks MCP Server to AI agent
+- [x] Create Google Cloud project, enable Calendar API & Tasks API
+- [x] Configure OAuth Consent Screen (External + Test Users)
+- [x] Create Desktop App OAuth Client ID & save `credentials.json` to `%APPDATA%\SeeTaskReminder\`
+- [x] Connect Google Calendar & Tasks MCP Server to AI agent
 
 ### Phase 2 — Tauri Prerequisites
 - [x] Git & Node.js installed
@@ -47,3 +47,4 @@ Update this file at the end of every execution session so the next agent (Antigr
 ## Handoff Log
 - **2026-11-28:** Locked full specification via `/grill-me`, documented modular architecture in `rangkuman diskusi.md`, and created cross-agent docs (`AGENTS.md`, `CLAUDE.md`, `PROGRESS.md`).
 - **2026-11-28:** Verified Phase 2 prerequisites (`rustc 1.100.1`, `cargo 1.100.1`, Microsoft C++ Build Tools, WebView2 `158.0.4370.45`). Ready to scaffold Tauri v2 (Phase 3).
+- **2026-11-28:** Completed Phase 1: saved Google OAuth Desktop `credentials.json` to `%APPDATA%\SeeTaskReminder\`, installed Antigravity `gcalendar` plugin, and connected local stdio `google-tasks-mcp` (`mcp-token.json`), verified live with `list_tasklists`.
