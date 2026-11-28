@@ -1,4 +1,6 @@
+mod models;
 mod power_watch;
+mod storage;
 mod window_ctrl;
 
 #[tauri::command]
@@ -33,6 +35,8 @@ pub fn run() {
             window_ctrl::collapse_sidebar,
             window_ctrl::toggle_sidebar,
             window_ctrl::get_sidebar_open,
+            storage::load_cache,
+            storage::save_cache,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

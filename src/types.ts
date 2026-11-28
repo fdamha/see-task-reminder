@@ -1,2 +1,47 @@
-// TypeScript types aligned with src-tauri/src/models.rs (Phase 3.4).
-export {};
+export interface Project {
+  id: string;
+  title: string;
+}
+
+export interface TaskItem {
+  id: string;
+  projectId: string;
+  title: string;
+  notes: string | null;
+  dueDate: string | null;
+  parentId: string | null;
+  completed: boolean;
+}
+
+export interface CalendarEvent {
+  id: string;
+  title: string;
+  startTime: string;
+  endTime: string;
+  allDay: boolean;
+}
+
+export type OfflineOp =
+  | {
+      type: "createTask";
+      tempId: string;
+      projectId: string;
+      title: string;
+      dueDate: string | null;
+    }
+  | {
+      type: "completeTask";
+      projectId: string;
+      taskId: string;
+    };
+
+export interface AppCache {
+  projects: Project[];
+  tasks: TaskItem[];
+  calendarEvents: CalendarEvent[];
+  expandedProjects: Record<string, boolean>;
+  lastUsedProjectId: string | null;
+  lastSyncedAt: string | null;
+  offlineQueue: OfflineOp[];
+  authExpired: boolean;
+}

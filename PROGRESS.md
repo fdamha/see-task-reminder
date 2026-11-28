@@ -3,8 +3,8 @@
 Update this file at the end of every execution session so the next agent (Antigravity, Claude Code, Codex) resumes without re-discovering state.
 
 ## Current Status
-- **Active Phase:** Phase 3 — UI Shell & Window Behavior (Dummy Data)
-- **Next Action:** Implement UI (`ProjectList`, `QuickAdd`, `CalendarDrawer`, `StatusBar`) via `lib/tauriApi.ts` dummy + `storage.rs` (`cache.json`) (Phase 3.4).
+- **Active Phase:** Phase 3 Complete — Ready for Phase 3 Review / Phase 4 (Live Google Integration & Offline Queue)
+- **Next Action:** Review Phase 3 end-to-end (`npm run tauri dev`), then start Phase 4.1 (`google_auth.rs`: local OAuth2 flow, `tokens.json`, 7-day expiry banner).
 
 ## Environment Check (Last Verified)
 - `git`: installed (`2.56.0`) — repo initialized with `.gitignore` and initial commit (`2bb4709`)
@@ -32,7 +32,7 @@ Update this file at the end of every execution session so the next agent (Antigr
 - [x] Scaffold Tauri v2 (React + TypeScript + Tailwind) + `tauri-plugin-single-instance`
 - [x] `window_ctrl.rs`: frameless, transparent, always-on-top, hidden from Taskbar, System Tray (4 menus), physical resize `4px ↔ 350px` (mid-right), 300ms hover, `Alt+Shift+T` hotkey
 - [x] `power_watch.rs`: Windows wake/unlock/lock listener + 15s auto-popup (paused on hover/typing)
-- [ ] UI (`ProjectList`, `QuickAdd`, `CalendarDrawer`, `StatusBar`) via `lib/tauriApi.ts` dummy + `storage.rs` (`cache.json`)
+- [x] UI (`ProjectList`, `QuickAdd`, `CalendarDrawer`, `StatusBar`) via `lib/tauriApi.ts` dummy + `storage.rs` (`cache.json`)
 
 ### Phase 4 — Live Google Integration & Offline Queue
 - [ ] `google_auth.rs`: local OAuth2 flow, `tokens.json`, 7-day expiry banner
@@ -51,3 +51,4 @@ Update this file at the end of every execution session so the next agent (Antigr
 - **2026-11-28:** Completed Phase 3.1: scaffolded Tauri v2 (React 19 + TypeScript + Vite 8 + Tailwind CSS v4) with `tauri-plugin-single-instance` in `src-tauri/src/lib.rs` (wiring-only) and Section 3 folder structure (`src/types.ts`, `src/lib/tauriApi.ts`, `src/components/`, `src/App.tsx`). Verified `npm run build` (`tsc && vite build`), `cargo check`, and `npm run tauri dev` (`Running target\debug\see-task-reminder.exe`) with zero errors.
 - **2026-11-28:** Completed Phase 3.2: implemented `src-tauri/src/window_ctrl.rs` with frameless/transparent/always-on-top/skipTaskbar window config, DPI-aware mid-right physical docking (`4px ↔ 350px`, `ScaleFactorChanged` re-docking, `Focused(false)` auto-collapse), 4-item System Tray (`Buka/Tutup Sidebar`, `Sync Sekarang`, `Login Ulang Google`, `Quit`), `Alt+Shift+T` global hotkey (`tauri-plugin-global-shortcut` v2), `tauriApi.ts` IPC/event wrappers, and 300ms hover strip in `src/App.tsx`. Verified `npm run build`, `cargo check`, and `cargo test` (4/4 geometry/DPI tests passing) with zero errors/warnings.
 - **2026-11-28:** Completed Phase 3.3: implemented `src-tauri/src/power_watch.rs` (hidden top-level Win32 window for `WM_POWERBROADCAST` suspend/resume + `WTSRegisterSessionNotification` lock/unlock, 2s wake deduplication, emits `power-sync-pause`/`power-sync-resume`/`power-auto-popup`, expands sidebar without stealing focus), wired startup in `src-tauri/src/lib.rs`, exposed event wrappers in `src/lib/tauriApi.ts`, and added the 15s auto-popup countdown (paused on hover/typing, cancelled on collapse) in `src/App.tsx`. Verified `npm run build`, `cargo check`, and `cargo test` (9/9 tests passing) with zero errors/warnings.
+- **2026-11-28:** Completed Phase 3.4: implemented `src-tauri/src/models.rs` and `src-tauri/src/storage.rs` (atomic `%APPDATA%\SeeTaskReminder\cache.json` read/write via temp file + rename, corrupt/missing fallback, FIFO offline queue helpers with offline-create-then-complete cancellation), wired `load_cache`/`save_cache` in `src-tauri/src/lib.rs`, added 1:1 `src/types.ts` and Phase 3 dummy data gateway in `src/lib/tauriApi.ts`, and built `ProjectList`, `QuickAdd`, `CalendarDrawer`, `StatusBar`, and `App.tsx`/`App.css` while preserving 4px/300ms hover expand and 15s auto-popup pause. Verified `npm run build`, `cargo check --offline`, and `cargo test --offline` (13/13 tests passing) with zero errors/warnings.

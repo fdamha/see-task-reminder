@@ -1,0 +1,62 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Project {
+    pub id: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskItem {
+    pub id: String,
+    pub project_id: String,
+    pub title: String,
+    pub notes: Option<String>,
+    /// Local calendar date in YYYY-MM-DD format.
+    pub due_date: Option<String>,
+    pub parent_id: Option<String>,
+    pub completed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CalendarEvent {
+    pub id: String,
+    pub title: String,
+    pub start_time: String,
+    pub end_time: String,
+    pub all_day: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum OfflineOp {
+    #[serde(rename_all = "camelCase")]
+    CreateTask {
+        temp_id: String,
+        project_id: String,
+        title: String,
+        due_date: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    CompleteTask {
+        project_id: String,
+        task_id: String,
+    },
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppCache {
+    pub projects: Vec<Project>,
+    pub tasks: Vec<TaskItem>,
+    pub calendar_events: Vec<CalendarEvent>,
+    pub expanded_projects: HashMap<String, bool>,
+    pub last_used_project_id: Option<String>,
+    pub last_synced_at: Option<String>,
+    pub offline_queue: Vec<OfflineOp>,
+    pub auth_expired: bool,
+}
