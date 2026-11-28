@@ -40,3 +40,23 @@ export function onTrayReloginGoogle(handler: () => void): Promise<UnlistenFn> {
     handler();
   });
 }
+
+export function onPowerSyncPause(handler: () => void): Promise<UnlistenFn> {
+  return listen("power-sync-pause", () => {
+    handler();
+  });
+}
+
+export function onPowerSyncResume(handler: () => void): Promise<UnlistenFn> {
+  return listen("power-sync-resume", () => {
+    handler();
+  });
+}
+
+export function onPowerAutoPopup(
+  handler: (durationSeconds: number) => void
+): Promise<UnlistenFn> {
+  return listen<number>("power-auto-popup", (event) => {
+    handler(event.payload);
+  });
+}

@@ -1,3 +1,4 @@
+mod power_watch;
 mod window_ctrl;
 
 #[tauri::command]
@@ -21,7 +22,11 @@ pub fn run() {
     builder
         .manage(window_ctrl::WindowCtrlState::default())
         .plugin(tauri_plugin_opener::init())
-        .setup(|app| window_ctrl::setup(app))
+        .setup(|app| {
+            window_ctrl::setup(app)?;
+            power_watch::start(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             ping,
             window_ctrl::expand_sidebar,

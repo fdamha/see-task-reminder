@@ -4,7 +4,7 @@ Update this file at the end of every execution session so the next agent (Antigr
 
 ## Current Status
 - **Active Phase:** Phase 3 — UI Shell & Window Behavior (Dummy Data)
-- **Next Action:** Implement `power_watch.rs` (Windows wake/unlock/lock listener + 15s auto-popup paused on hover/typing).
+- **Next Action:** Implement UI (`ProjectList`, `QuickAdd`, `CalendarDrawer`, `StatusBar`) via `lib/tauriApi.ts` dummy + `storage.rs` (`cache.json`) (Phase 3.4).
 
 ## Environment Check (Last Verified)
 - `git`: installed (`2.56.0`) — repo initialized with `.gitignore` and initial commit (`2bb4709`)
@@ -31,7 +31,7 @@ Update this file at the end of every execution session so the next agent (Antigr
 - [x] `git init` + `.gitignore` + initial commit
 - [x] Scaffold Tauri v2 (React + TypeScript + Tailwind) + `tauri-plugin-single-instance`
 - [x] `window_ctrl.rs`: frameless, transparent, always-on-top, hidden from Taskbar, System Tray (4 menus), physical resize `4px ↔ 350px` (mid-right), 300ms hover, `Alt+Shift+T` hotkey
-- [ ] `power_watch.rs`: Windows wake/unlock/lock listener + 15s auto-popup (paused on hover/typing)
+- [x] `power_watch.rs`: Windows wake/unlock/lock listener + 15s auto-popup (paused on hover/typing)
 - [ ] UI (`ProjectList`, `QuickAdd`, `CalendarDrawer`, `StatusBar`) via `lib/tauriApi.ts` dummy + `storage.rs` (`cache.json`)
 
 ### Phase 4 — Live Google Integration & Offline Queue
@@ -50,3 +50,4 @@ Update this file at the end of every execution session so the next agent (Antigr
 - **2026-11-28:** Completed Phase 1: saved Google OAuth Desktop `credentials.json` to `%APPDATA%\SeeTaskReminder\`, installed Antigravity `gcalendar` plugin, and connected local stdio `google-tasks-mcp` (`mcp-token.json`), verified live with `list_tasklists`.
 - **2026-11-28:** Completed Phase 3.1: scaffolded Tauri v2 (React 19 + TypeScript + Vite 8 + Tailwind CSS v4) with `tauri-plugin-single-instance` in `src-tauri/src/lib.rs` (wiring-only) and Section 3 folder structure (`src/types.ts`, `src/lib/tauriApi.ts`, `src/components/`, `src/App.tsx`). Verified `npm run build` (`tsc && vite build`), `cargo check`, and `npm run tauri dev` (`Running target\debug\see-task-reminder.exe`) with zero errors.
 - **2026-11-28:** Completed Phase 3.2: implemented `src-tauri/src/window_ctrl.rs` with frameless/transparent/always-on-top/skipTaskbar window config, DPI-aware mid-right physical docking (`4px ↔ 350px`, `ScaleFactorChanged` re-docking, `Focused(false)` auto-collapse), 4-item System Tray (`Buka/Tutup Sidebar`, `Sync Sekarang`, `Login Ulang Google`, `Quit`), `Alt+Shift+T` global hotkey (`tauri-plugin-global-shortcut` v2), `tauriApi.ts` IPC/event wrappers, and 300ms hover strip in `src/App.tsx`. Verified `npm run build`, `cargo check`, and `cargo test` (4/4 geometry/DPI tests passing) with zero errors/warnings.
+- **2026-11-28:** Completed Phase 3.3: implemented `src-tauri/src/power_watch.rs` (hidden top-level Win32 window for `WM_POWERBROADCAST` suspend/resume + `WTSRegisterSessionNotification` lock/unlock, 2s wake deduplication, emits `power-sync-pause`/`power-sync-resume`/`power-auto-popup`, expands sidebar without stealing focus), wired startup in `src-tauri/src/lib.rs`, exposed event wrappers in `src/lib/tauriApi.ts`, and added the 15s auto-popup countdown (paused on hover/typing, cancelled on collapse) in `src/App.tsx`. Verified `npm run build`, `cargo check`, and `cargo test` (9/9 tests passing) with zero errors/warnings.
