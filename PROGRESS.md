@@ -3,8 +3,8 @@
 Update this file at the end of every execution session so the next agent (Antigravity, Claude Code, Codex) resumes without re-discovering state.
 
 ## Current Status
-- **Active Phase:** Phase 5 — UI/UX Overhaul & Peek Workflow (5.1–5.2 complete; 5.3 next)
-- **Next Action:** Implement Phase 5.3 (Colored Project Cards + `projectColors` preset palette).
+- **Active Phase:** Phase 5 — UI/UX Overhaul & Peek Workflow (5.1–5.3 complete; 5.4 next)
+- **Next Action:** Implement Phase 5.4 (Task Trash + 3s Undo + Micro-animations + `deleteTask` FIFO offline queue).
 
 ## Environment Check (Last Verified)
 - `git`: installed (`2.56.0`) — repo initialized with `.gitignore` and initial commit (`2bb4709`)
@@ -43,7 +43,7 @@ Update this file at the end of every execution session so the next agent (Antigr
 ### Phase 5 — UI/UX Overhaul & Peek Workflow
 - [x] 5.1 Notch (`20×88` + overdue/today badge), Peek without stealing focus (`expand_sidebar(focus)`), 1.5s auto-close (paused on typing), and Pin mode
 - [x] 5.2 Opaque Glass, Hybrid Liquid Morph & Icon-First Top-Bar (`lucide-react`)
-- [ ] 5.3 Colored Project Cards + `projectColors` preset palette (`set_project_color`)
+- [x] 5.3 Colored Project Cards + `projectColors` preset palette (`set_project_color`)
 - [ ] 5.4 Task Trash + 3s Undo + Micro-animations + `deleteTask` FIFO offline queue
 
 ### Phase 6 — Future Features
@@ -69,3 +69,4 @@ Update this file at the end of every execution session so the next agent (Antigr
 - **2026-11-28:** Phase 4 review fixes: serialized `create_task`/`complete_task` with `sync_lock()` in `google_api.rs` (and merged duplicate offline-enqueue arms); swapped `temp_id` to the real Google `TaskItem` ID atomically during `flush_offline_queue_with` (and removed orphaned `temp_id` on 404); replaced full-cache `saveCache` in `toggleProjectExpanded` with targeted `storage::set_project_expanded` (`lib.rs`, `tauriApi.ts`); fixed `get_valid_access_token` so corrupt `tokens.json` marks `auth_expired = true` and held `REFRESH_LOCK` when committing fresh login tokens in `google_auth.rs`; awaited `loadCache()` in `App.tsx` `runSync` error handlers. Verified `npm run build`, `cargo check`, and `cargo test` (33/33 tests passing) with zero warnings/errors.
 - **2026-11-28:** Completed Phase 5.1: replaced the `4×250` edge strip with a `20×88` mid-right notch + overdue/today badge (`window_ctrl.rs`, `tauri.conf.json`, `App.tsx`), added focus-optional `expand_sidebar(focus)` using Win32 `SW_SHOWNOACTIVATE` for hover Peek, added 1.5s mouse-leave auto-close paused while typing (`tauriApi.ts`, `App.tsx`), and added Pin mode (`set_pinned`/`get_pinned` in `window_ctrl.rs`, `lib.rs`, `tauriApi.ts`, `App.tsx`) blocking blur/mouse-leave/wake auto-close until unpinned or explicitly closed. Verified `npm run build`, `cargo check`, and `cargo test` (34/34 tests passing) with zero warnings/errors.
 - **2026-11-28:** Completed Phase 5.2: installed `lucide-react`, replaced the `"See Task"` header with a single icon-first top bar (sync/offline status + Refresh/Pin/Close icon buttons, OAuth/error banners below) in `StatusBar.tsx`, applied CSS Opaque/Smoked Glass (`.opaque-glass-panel` and `.opaque-glass-notch` without DWM Acrylic) and Hybrid Snap + 240ms CSS Liquid Morph (`MorphPhase` state machine with `prefers-reduced-motion` support and race-safe cancellation) in `App.css`/`App.tsx`, and aligned `QuickAdd.tsx` and `CalendarDrawer.tsx` to Opaque Glass + `lucide-react` icons. Verified `npm run build`, `cargo check`, and `cargo test` (34/34 tests passing) with zero warnings/errors.
+- **2026-11-28:** Completed Phase 5.3: added backward-compatible `projectColors` to `AppCache` (`models.rs`, `types.ts`), added targeted atomic `set_project_color` command (`storage.rs`, `lib.rs`, `tauriApi.ts`, `App.tsx`) preserving tasks/queue, and upgraded `ProjectList.tsx` into colored opaque-glass cards with a 7-color preset popover (`Escape`/outside-click close, WCAG AA contrast, `lucide-react` icons). Verified `npm run build`, `cargo check`, and `cargo test` (36/36 tests passing) with zero warnings/errors.

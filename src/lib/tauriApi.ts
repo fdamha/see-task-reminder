@@ -199,3 +199,10 @@ export function toggleProjectExpanded(
     expanded: !currentlyOpen,
   });
 }
+
+export function setProjectColor(
+  projectId: string,
+  color: string | null
+): Promise<AppCache> {
+  return invoke<AppCache>("set_project_color", { projectId, color });
+}

@@ -185,6 +185,42 @@ pub fn set_project_expanded_in_dir(
     })
 }
 
+fn is_valid_project_color(value: &str) -> bool {
+    if let Some(hex) = value.strip_prefix('#') {
+        return (hex.len() == 3 || hex.len() == 6) && hex.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    !value.is_empty()
+        && value.len() <= 24
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+}
+
+pub fn set_project_color_in_dir(
+    dir: &Path,
+    project_id: String,
+    color: Option<String>,
+) -> Result<AppCache, String> {
+    let normalized = match color.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(value) => {
+            if !is_valid_project_color(value) {
+                return Err(format!("Invalid project color: {value}"));
+            }
+            Some(value.to_string())
+        }
+    };
+
+    update_cache_in_dir(dir, |cache| match normalized {
+        Some(value) => {
+            cache.project_colors.insert(project_id, value);
+        }
+        None => {
+            cache.project_colors.remove(&project_id);
+        }
+    })
+}
+
 #[tauri::command]
 pub fn load_cache() -> Result<AppCache, String> {
     let dir = app_data_dir()?;
@@ -201,6 +237,12 @@ pub fn save_cache(cache: AppCache) -> Result<(), String> {
 pub fn set_project_expanded(project_id: String, expanded: bool) -> Result<AppCache, String> {
     let dir = app_data_dir()?;
     set_project_expanded_in_dir(&dir, project_id, expanded)
+}
+
+#[tauri::command]
+pub fn set_project_color(project_id: String, color: Option<String>) -> Result<AppCache, String> {
+    let dir = app_data_dir()?;
+    set_project_color_in_dir(&dir, project_id, color)
 }
 
 #[cfg(test)]
@@ -251,6 +293,7 @@ mod tests {
                 all_day: false,
             }],
             expanded_projects: expanded,
+            project_colors: HashMap::new(),
             last_used_project_id: Some("p1".to_string()),
             last_synced_at: Some("2026-11-28T10:00:00Z".to_string()),
             offline_queue: vec![],
@@ -472,6 +515,90 @@ mod tests {
         assert_eq!(updated.expanded_projects.get("p1"), Some(&false));
         assert_eq!(updated.tasks, seed.tasks);
         assert_eq!(updated.offline_queue, seed.offline_queue);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_project_color_sets_updates_clears_and_preserves_other_data() {
+        let dir = make_temp_dir("set_project_color");
+        let mut expanded = HashMap::new();
+        expanded.insert("p1".to_string(), false);
+        let seed = AppCache {
+            tasks: vec![TaskItem {
+                id: "remote-1".to_string(),
+                project_id: "p1".to_string(),
+                title: "Keep me".to_string(),
+                notes: None,
+                due_date: None,
+                parent_id: None,
+                completed: false,
+            }],
+            expanded_projects: expanded,
+            offline_queue: vec![OfflineOp::CompleteTask {
+                project_id: "p1".to_string(),
+                task_id: "remote-9".to_string(),
+            }],
+            ..AppCache::default()
+        };
+        save_cache_to_dir(&dir, &seed).expect("save seed cache");
+
+        let set_res =
+            set_project_color_in_dir(&dir, "p1".to_string(), Some("blue".to_string()))
+                .expect("set color");
+        assert_eq!(set_res.project_colors.get("p1").map(String::as_str), Some("blue"));
+        assert_eq!(set_res.tasks, seed.tasks);
+        assert_eq!(set_res.offline_queue, seed.offline_queue);
+        assert_eq!(set_res.expanded_projects, seed.expanded_projects);
+
+        let updated_res =
+            set_project_color_in_dir(&dir, "p1".to_string(), Some("amber".to_string()))
+                .expect("update color");
+        assert_eq!(
+            updated_res.project_colors.get("p1").map(String::as_str),
+            Some("amber")
+        );
+
+        let invalid =
+            set_project_color_in_dir(&dir, "p1".to_string(), Some("bad color!".to_string()));
+        assert!(invalid.is_err());
+
+        let cleared_none =
+            set_project_color_in_dir(&dir, "p1".to_string(), None).expect("clear with None");
+        assert!(!cleared_none.project_colors.contains_key("p1"));
+        assert_eq!(cleared_none.tasks, seed.tasks);
+        assert_eq!(cleared_none.offline_queue, seed.offline_queue);
+
+        set_project_color_in_dir(&dir, "p1".to_string(), Some("teal".to_string()))
+            .expect("set teal");
+        let cleared_empty =
+            set_project_color_in_dir(&dir, "p1".to_string(), Some("   ".to_string()))
+                .expect("clear with empty string");
+        assert!(!cleared_empty.project_colors.contains_key("p1"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_cache_without_project_colors_loads_with_empty_map() {
+        let dir = make_temp_dir("legacy_project_colors");
+        let legacy_json = r#"{
+            "projects": [{ "id": "p1", "title": "Utama" }],
+            "tasks": [],
+            "calendarEvents": [],
+            "expandedProjects": { "p1": true },
+            "lastUsedProjectId": "p1",
+            "lastSyncedAt": "2026-11-28T10:00:00Z",
+            "offlineQueue": [],
+            "authExpired": false
+        }"#;
+        fs::write(dir.join(CACHE_FILE_NAME), legacy_json).expect("write legacy cache");
+
+        let loaded = load_cache_from_dir(&dir).expect("load legacy cache");
+        assert!(loaded.project_colors.is_empty());
+        assert_eq!(loaded.projects.len(), 1);
+        assert_eq!(loaded.projects[0].id, "p1");
+        assert_eq!(loaded.expanded_projects.get("p1"), Some(&true));
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
+import { Check, ChevronDown, ChevronRight, FileText } from "lucide-react";
 import { getLocalDateString } from "../lib/tauriApi";
 import type { Project, TaskItem } from "../types";
 
@@ -6,8 +7,69 @@ interface ProjectListProps {
   projects: Project[];
   tasks: TaskItem[];
   expandedProjects: Record<string, boolean>;
+  projectColors: Record<string, string>;
   onToggleProject: (projectId: string) => void;
+  onSetProjectColor: (projectId: string, color: string | null) => void;
   onCompleteTask: (taskId: string) => void | Promise<void>;
+}
+
+interface ColorPreset {
+  id: string;
+  label: string;
+  cardClass: string;
+  dotColor: string;
+}
+
+const PROJECT_COLOR_PRESETS: readonly ColorPreset[] = [
+  {
+    id: "default",
+    label: "Netral",
+    cardClass: "border-white/[0.1] bg-white/[0.04]",
+    dotColor: "#9AA4B2",
+  },
+  {
+    id: "blue",
+    label: "Biru",
+    cardClass: "border-[#4EA8DE]/[0.3] bg-[#4EA8DE]/[0.1]",
+    dotColor: "#4EA8DE",
+  },
+  {
+    id: "sage",
+    label: "Hijau",
+    cardClass: "border-[#3FB950]/[0.3] bg-[#3FB950]/[0.1]",
+    dotColor: "#3FB950",
+  },
+  {
+    id: "amber",
+    label: "Amber",
+    cardClass: "border-[#F59E0B]/[0.3] bg-[#F59E0B]/[0.1]",
+    dotColor: "#F59E0B",
+  },
+  {
+    id: "coral",
+    label: "Koral",
+    cardClass: "border-[#F87171]/[0.3] bg-[#F87171]/[0.1]",
+    dotColor: "#F87171",
+  },
+  {
+    id: "plum",
+    label: "Ungu",
+    cardClass: "border-[#A78BFA]/[0.3] bg-[#A78BFA]/[0.1]",
+    dotColor: "#A78BFA",
+  },
+  {
+    id: "teal",
+    label: "Teal",
+    cardClass: "border-[#2DD4BF]/[0.3] bg-[#2DD4BF]/[0.1]",
+    dotColor: "#2DD4BF",
+  },
+];
+
+function resolveColorPreset(colorKey: string | undefined): ColorPreset {
+  return (
+    PROJECT_COLOR_PRESETS.find((preset) => preset.id === colorKey) ??
+    PROJECT_COLOR_PRESETS[0]
+  );
 }
 
 const COMPLETE_FEEDBACK_MS = 950;
@@ -96,14 +158,20 @@ export function ProjectList({
   projects,
   tasks,
   expandedProjects,
+  projectColors,
   onToggleProject,
+  onSetProjectColor,
   onCompleteTask,
 }: ProjectListProps) {
   const [expandedNotes, setExpandedNotes] = useState<Record<string, boolean>>({});
   const [completingIds, setCompletingIds] = useState<Record<string, boolean>>({});
+  const [openPaletteProjectId, setOpenPaletteProjectId] = useState<string | null>(
+    null
+  );
   const timersRef = useRef<Map<string, number>>(new Map());
   const onCompleteRef = useRef(onCompleteTask);
   onCompleteRef.current = onCompleteTask;
+  const activePaletteRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const timers = timersRef.current;
@@ -115,6 +183,36 @@ export function ProjectList({
       timers.clear();
     };
   }, []);
+
+  useEffect(() => {
+    if (!openPaletteProjectId) {
+      return;
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpenPaletteProjectId(null);
+      }
+    };
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (
+        target instanceof Node &&
+        activePaletteRef.current &&
+        !activePaletteRef.current.contains(target)
+      ) {
+        setOpenPaletteProjectId(null);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("pointerdown", handlePointerDown);
+    };
+  }, [openPaletteProjectId]);
 
   const today = getLocalDateString(0);
   const tomorrow = getLocalDateString(1);
@@ -148,7 +246,7 @@ export function ProjectList({
 
   if (projects.length === 0) {
     return (
-      <div className="rounded-md border border-[#2D333B] bg-[#1B1F24] px-3 py-4 text-xs text-[#9AA4B2]">
+      <div className="rounded-xl border border-white/[0.1] bg-white/[0.04] px-3 py-4 text-xs text-[#B1BAC4]">
         Belum ada daftar proyek. Klik Refresh di atas untuk memuat ulang data.
       </div>
     );
@@ -163,8 +261,8 @@ export function ProjectList({
     return (
       <li
         key={task.id}
-        className={`rounded-md transition-colors hover:bg-[#1B1F24] ${
-          isSubtask ? "ml-5 border-l border-[#2D333B] pl-2.5" : ""
+        className={`rounded-md transition-colors hover:bg-white/[0.06] ${
+          isSubtask ? "ml-5 border-l border-white/[0.12] pl-2.5" : ""
         }`}
       >
         <div className="flex items-start gap-2 px-1.5 py-1.5">
@@ -174,7 +272,7 @@ export function ProjectList({
             onChange={() => handleCheckTask(task.id)}
             disabled={isCompleting}
             aria-label={`Tandai selesai: ${task.title}`}
-            className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#636E7B] bg-[#121417] accent-[#4EA8DE]"
+            className="mt-0.5 h-4 w-4 shrink-0 rounded border-white/30 bg-black/30 accent-[#4EA8DE]"
           />
 
           <div className="min-w-0 flex-1">
@@ -188,7 +286,7 @@ export function ProjectList({
                 <span
                   className={`block text-[13px] leading-snug ${
                     isCompleting
-                      ? "text-[#9AA4B2] line-through"
+                      ? "text-[#B1BAC4] line-through"
                       : "text-[#E6EDF3]"
                   }`}
                 >
@@ -198,7 +296,7 @@ export function ProjectList({
             ) : (
               <span
                 className={`block text-[13px] leading-snug ${
-                  isCompleting ? "text-[#9AA4B2] line-through" : "text-[#E6EDF3]"
+                  isCompleting ? "text-[#B1BAC4] line-through" : "text-[#E6EDF3]"
                 }`}
               >
                 {task.title}
@@ -211,10 +309,10 @@ export function ProjectList({
                   <span
                     className={
                       badge.urgency === "overdue"
-                        ? "font-medium text-[#F87171]"
+                        ? "font-medium text-[#FCA5A5]"
                         : badge.urgency === "today"
-                          ? "font-medium text-[#4EA8DE]"
-                          : "text-[#9AA4B2]"
+                          ? "font-medium text-[#7CC4EE]"
+                          : "text-[#B1BAC4]"
                     }
                   >
                     {badge.label}
@@ -225,16 +323,22 @@ export function ProjectList({
                     type="button"
                     onClick={() => toggleNotes(task.id)}
                     aria-expanded={notesOpen}
-                    className="text-[#9AA4B2] underline decoration-[#636E7B] underline-offset-2 hover:text-[#E6EDF3]"
+                    aria-label={
+                      notesOpen
+                        ? `Sembunyikan catatan: ${task.title}`
+                        : `Lihat catatan: ${task.title}`
+                    }
+                    className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[#B1BAC4] transition-colors hover:bg-white/[0.08] hover:text-[#E6EDF3]"
                   >
-                    {notesOpen ? "Sembunyikan catatan" : "Catatan"}
+                    <FileText size={11} aria-hidden="true" className="shrink-0" />
+                    <span>{notesOpen ? "Tutup catatan" : "Catatan"}</span>
                   </button>
                 )}
               </div>
             )}
 
             {hasNotes && notesOpen && (
-              <p className="mt-1.5 whitespace-pre-line rounded border border-[#2D333B] bg-[#121417] px-2 py-1.5 text-xs leading-relaxed text-[#9AA4B2]">
+              <p className="mt-1.5 whitespace-pre-line rounded-md border border-white/[0.1] bg-black/25 px-2 py-1.5 text-xs leading-relaxed text-[#B1BAC4]">
                 {task.notes}
               </p>
             )}
@@ -248,6 +352,8 @@ export function ProjectList({
     <div className="space-y-2.5">
       {projects.map((project) => {
         const isExpanded = expandedProjects[project.id] ?? true;
+        const preset = resolveColorPreset(projectColors[project.id]);
+        const isPaletteOpen = openPaletteProjectId === project.id;
         const activeTasks = tasks.filter(
           (t) => t.projectId === project.id && !t.completed
         );
@@ -272,42 +378,110 @@ export function ProjectList({
           <section
             key={project.id}
             aria-label={project.title}
-            className="border-b border-[#2D333B] pb-2 last:border-b-0"
+            className={`rounded-xl border p-2 transition-colors ${preset.cardClass}`}
           >
-            <button
-              type="button"
-              onClick={() => onToggleProject(project.id)}
-              aria-expanded={isExpanded}
-              className="flex w-full items-center justify-between gap-2 rounded px-1 py-1 text-left transition-colors hover:bg-[#1B1F24] active:bg-[#232931]"
+            <div
+              ref={isPaletteOpen ? activePaletteRef : undefined}
+              className="relative flex items-center justify-between gap-1.5"
             >
-              <span className="flex min-w-0 items-center gap-1.5">
-                <svg
-                  aria-hidden="true"
-                  viewBox="0 0 16 16"
-                  className={`h-3.5 w-3.5 shrink-0 text-[#9AA4B2] transition-transform ${
-                    isExpanded ? "rotate-90" : ""
-                  }`}
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.75"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M6 3.5L10.5 8L6 12.5" />
-                </svg>
+              <button
+                type="button"
+                onClick={() => onToggleProject(project.id)}
+                aria-expanded={isExpanded}
+                className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-1 text-left transition-colors hover:bg-white/[0.06] active:bg-white/[0.1]"
+              >
+                {isExpanded ? (
+                  <ChevronDown
+                    size={14}
+                    aria-hidden="true"
+                    className="shrink-0 text-[#B1BAC4]"
+                  />
+                ) : (
+                  <ChevronRight
+                    size={14}
+                    aria-hidden="true"
+                    className="shrink-0 text-[#B1BAC4]"
+                  />
+                )}
                 <span className="truncate text-xs font-semibold text-[#E6EDF3]">
                   {project.title}
                 </span>
-              </span>
-              <span className="shrink-0 text-xs tabular-nums text-[#9AA4B2]">
-                {activeTasks.length}
-              </span>
-            </button>
+              </button>
+
+              <div className="flex shrink-0 items-center gap-1.5 pr-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOpenPaletteProjectId((prev) =>
+                      prev === project.id ? null : project.id
+                    )
+                  }
+                  aria-label={`Ubah warna proyek ${project.title}`}
+                  aria-expanded={isPaletteOpen}
+                  aria-haspopup="dialog"
+                  title="Ubah warna project"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-transparent transition-colors hover:border-white/[0.16] hover:bg-white/[0.08] active:bg-white/[0.14]"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="h-2.5 w-2.5 rounded-full ring-1 ring-white/30"
+                    style={{ backgroundColor: preset.dotColor }}
+                  />
+                </button>
+
+                <span className="min-w-[1.25rem] text-right text-xs tabular-nums text-[#B1BAC4]">
+                  {activeTasks.length}
+                </span>
+              </div>
+
+              {isPaletteOpen && (
+                <div
+                  role="dialog"
+                  aria-label={`Pilih warna untuk ${project.title}`}
+                  className="absolute right-0 top-full z-20 mt-1.5 flex items-center gap-1.5 rounded-lg border border-white/[0.16] bg-[#161A22] p-2 shadow-lg"
+                >
+                  {PROJECT_COLOR_PRESETS.map((option) => {
+                    const isSelected = option.id === preset.id;
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        onClick={() => {
+                          onSetProjectColor(
+                            project.id,
+                            option.id === "default" ? null : option.id
+                          );
+                          setOpenPaletteProjectId(null);
+                        }}
+                        aria-label={`Warna ${option.label}`}
+                        aria-pressed={isSelected}
+                        title={option.label}
+                        className={`inline-flex h-6 w-6 items-center justify-center rounded-full transition-transform hover:scale-110 active:scale-95 ${
+                          isSelected
+                            ? "ring-2 ring-[#E6EDF3] ring-offset-1 ring-offset-[#161A22]"
+                            : "ring-1 ring-white/25"
+                        }`}
+                        style={{ backgroundColor: option.dotColor }}
+                      >
+                        {isSelected && (
+                          <Check
+                            size={12}
+                            strokeWidth={2.75}
+                            aria-hidden="true"
+                            className="text-[#12151B]"
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
 
             {isExpanded && (
               <div className="mt-1">
                 {sortedTopLevel.length === 0 ? (
-                  <p className="px-2 py-1.5 text-xs text-[#9AA4B2]">
+                  <p className="px-2 py-1.5 text-xs text-[#B1BAC4]">
                     Semua tugas di proyek ini sudah selesai.
                   </p>
                 ) : (

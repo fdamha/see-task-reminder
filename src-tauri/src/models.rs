@@ -55,6 +55,8 @@ pub struct AppCache {
     pub tasks: Vec<TaskItem>,
     pub calendar_events: Vec<CalendarEvent>,
     pub expanded_projects: HashMap<String, bool>,
+    #[serde(default)]
+    pub project_colors: HashMap<String, String>,
     pub last_used_project_id: Option<String>,
     pub last_synced_at: Option<String>,
     pub offline_queue: Vec<OfflineOp>,

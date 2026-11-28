@@ -40,6 +40,7 @@ export interface AppCache {
   tasks: TaskItem[];
   calendarEvents: CalendarEvent[];
   expandedProjects: Record<string, boolean>;
+  projectColors: Record<string, string>;
   lastUsedProjectId: string | null;
   lastSyncedAt: string | null;
   offlineQueue: OfflineOp[];

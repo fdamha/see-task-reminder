@@ -26,6 +26,7 @@ import {
   onTraySyncNow,
   reloginGoogle,
   setPinned,
+  setProjectColor,
   shouldPauseAutoClose,
   shouldRunSync,
   syncNow,
@@ -474,6 +475,38 @@ function App() {
     [applyCache]
   );
 
+  const handleSetProjectColor = useCallback(
+    async (projectId: string, color: string | null) => {
+      const prev = cacheRef.current;
+      if (!prev) {
+        return;
+      }
+      setErrorMessage(null);
+      const nextColors = { ...(prev.projectColors ?? {}) };
+      if (color) {
+        nextColors[projectId] = color;
+      } else {
+        delete nextColors[projectId];
+      }
+      applyCache({ ...prev, projectColors: nextColors });
+
+      const run = saveQueueRef.current
+        .catch(() => {})
+        .then(async () => {
+          const updated = await setProjectColor(projectId, color);
+          applyCache(updated);
+        });
+      saveQueueRef.current = run.catch(() => {});
+      try {
+        await run;
+      } catch (err) {
+        setErrorMessage(`Gagal menyimpan warna proyek: ${String(err)}`);
+        loadCache().then(applyCache).catch(() => {});
+      }
+    },
+    [applyCache]
+  );
+
   const cancelMouseLeaveClose = useCallback(() => {
     if (mouseLeaveTimerRef.current !== null) {
       window.clearInterval(mouseLeaveTimerRef.current);
@@ -880,7 +913,9 @@ function App() {
             projects={cache.projects}
             tasks={cache.tasks}
             expandedProjects={cache.expandedProjects}
+            projectColors={cache.projectColors ?? {}}
             onToggleProject={handleToggleProject}
+            onSetProjectColor={handleSetProjectColor}
             onCompleteTask={handleCompleteTask}
           />
         )}
