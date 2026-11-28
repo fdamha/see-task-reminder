@@ -37,6 +37,8 @@ pub fn run() {
             window_ctrl::collapse_sidebar,
             window_ctrl::toggle_sidebar,
             window_ctrl::get_sidebar_open,
+            window_ctrl::set_pinned,
+            window_ctrl::get_pinned,
             storage::load_cache,
             storage::save_cache,
             storage::set_project_expanded,

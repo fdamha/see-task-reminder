@@ -14,8 +14,8 @@
       {
         "label": "main",
         "title": "See Task Reminder",
-        "width": 4,
-        "height": 250,
+        "width": 20,
+        "height": 88,
         "decorations": false,
         "transparent": true,
         "alwaysOnTop": true,

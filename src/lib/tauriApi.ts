@@ -1,13 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { AppCache, AuthStatus, WriteResult } from "../types";
+import type { AppCache, AuthStatus, TaskItem, WriteResult } from "../types";
 
 export function ping(): Promise<string> {
   return invoke<string>("ping");
 }
 
-export function expandSidebar(): Promise<boolean> {
-  return invoke<boolean>("expand_sidebar");
+export function expandSidebar(focus = true): Promise<boolean> {
+  return invoke<boolean>("expand_sidebar", { focus });
 }
 
 export function collapseSidebar(): Promise<boolean> {
@@ -20,6 +20,14 @@ export function toggleSidebar(): Promise<boolean> {
 
 export function getSidebarOpen(): Promise<boolean> {
   return invoke<boolean>("get_sidebar_open");
+}
+
+export function setPinned(pinned: boolean): Promise<boolean> {
+  return invoke<boolean>("set_pinned", { pinned });
+}
+
+export function getPinned(): Promise<boolean> {
+  return invoke<boolean>("get_pinned");
 }
 
 export function onSidebarStateChanged(
@@ -85,6 +93,31 @@ export function getLocalDateString(offsetDays = 0): string {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+}
+
+export function countOverdueAndTodayTasks(
+  tasks: TaskItem[],
+  today = getLocalDateString(0)
+): number {
+  let count = 0;
+  for (const task of tasks) {
+    if (task.completed || !task.dueDate) {
+      continue;
+    }
+    const dueDay = task.dueDate.slice(0, 10);
+    if (dueDay.length === 10 && dueDay <= today) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+export function shouldPauseAutoClose(state: {
+  isPinned: boolean;
+  isHovered: boolean;
+  isTyping: boolean;
+}): boolean {
+  return state.isPinned || state.isHovered || state.isTyping;
 }
 
 export function isAuthExpiredError(err: unknown): boolean {

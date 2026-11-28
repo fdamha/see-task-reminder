@@ -13,8 +13,8 @@ pub const EVENT_TRAY_SYNC_NOW: &str = "tray-sync-now";
 pub const EVENT_TRAY_RELOGIN_GOOGLE: &str = "tray-relogin-google";
 
 const MAIN_WINDOW_LABEL: &str = "main";
-const COLLAPSED_WIDTH_LOGICAL: f64 = 4.0;
-const COLLAPSED_HEIGHT_LOGICAL: f64 = 250.0;
+const COLLAPSED_WIDTH_LOGICAL: f64 = 20.0;
+const COLLAPSED_HEIGHT_LOGICAL: f64 = 88.0;
 const EXPANDED_WIDTH_LOGICAL: f64 = 350.0;
 const EXPANDED_HEIGHT_RATIO: f64 = 0.80;
 const MIN_EXPANDED_HEIGHT_LOGICAL: f64 = 320.0;
@@ -28,12 +28,26 @@ const TRAY_QUIT_ID: &str = "tray_quit";
 #[derive(Default)]
 pub struct WindowCtrlState {
     is_open: AtomicBool,
+    is_pinned: AtomicBool,
     last_blur_collapse: Mutex<Option<Instant>>,
 }
 
 impl WindowCtrlState {
     pub fn is_open(&self) -> bool {
         self.is_open.load(Ordering::SeqCst)
+    }
+
+    pub fn is_pinned(&self) -> bool {
+        self.is_pinned.load(Ordering::SeqCst)
+    }
+
+    pub fn set_pinned(&self, pinned: bool) -> bool {
+        self.is_pinned.store(pinned, Ordering::SeqCst);
+        pinned
+    }
+
+    fn should_collapse_on_blur(&self) -> bool {
+        self.is_open() && !self.is_pinned()
     }
 
     fn swap_open(&self, open: bool) -> bool {
@@ -164,11 +178,33 @@ pub fn set_sidebar_open(app: &AppHandle, open: bool, focus_on_open: bool) -> Res
     let prev = state.swap_open(open);
 
     if open {
-        let _ = window.unminimize();
-        let _ = window.show();
         if focus_on_open {
+            let _ = window.unminimize();
+            let _ = window.show();
             let _ = window.set_focus();
+        } else {
+            // Avoid Win32 SW_SHOW activation so Peek and wake popups never steal focus from CAD/3D apps.
+            #[cfg(target_os = "windows")]
+            if let Ok(hwnd) = window.hwnd() {
+                unsafe {
+                    windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(
+                        hwnd.0 as _,
+                        windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE,
+                    );
+                }
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                if window.is_minimized().unwrap_or(false) {
+                    let _ = window.unminimize();
+                }
+                if !window.is_visible().unwrap_or(true) {
+                    let _ = window.show();
+                }
+            }
         }
+    } else {
+        state.set_pinned(false);
     }
 
     if prev != open {
@@ -199,7 +235,7 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     window.on_window_event(move |event| match event {
         WindowEvent::Focused(false) => {
             let state = app_handle.state::<WindowCtrlState>();
-            if state.is_open() {
+            if state.should_collapse_on_blur() {
                 state.record_blur_collapse();
                 let _ = set_sidebar_open(&app_handle, false, false);
             }
@@ -290,8 +326,8 @@ fn setup_hotkey(app: &App) {
 }
 
 #[tauri::command]
-pub fn expand_sidebar(app: AppHandle) -> Result<bool, String> {
-    set_sidebar_open(&app, true, true)
+pub fn expand_sidebar(app: AppHandle, focus: bool) -> Result<bool, String> {
+    set_sidebar_open(&app, true, focus)
 }
 
 #[tauri::command]
@@ -307,6 +343,16 @@ pub fn toggle_sidebar(app: AppHandle) -> Result<bool, String> {
 #[tauri::command]
 pub fn get_sidebar_open(state: tauri::State<'_, WindowCtrlState>) -> bool {
     state.is_open()
+}
+
+#[tauri::command]
+pub fn set_pinned(state: tauri::State<'_, WindowCtrlState>, pinned: bool) -> bool {
+    state.set_pinned(pinned)
+}
+
+#[tauri::command]
+pub fn get_pinned(state: tauri::State<'_, WindowCtrlState>) -> bool {
+    state.is_pinned()
 }
 
 #[cfg(test)]
@@ -325,10 +371,10 @@ mod tests {
         assert_eq!(
             rect,
             PhysicalRect {
-                x: 1916,
-                y: 395,
-                width: 4,
-                height: 250,
+                x: 1900,
+                y: 476,
+                width: 20,
+                height: 88,
             }
         );
     }
@@ -362,10 +408,10 @@ mod tests {
             height: 1030,
         };
         let collapsed_125 = compute_dock_rect(work_area_125, 1.25, false);
-        assert_eq!(collapsed_125.width, 5);
-        assert_eq!(collapsed_125.height, 313);
-        assert_eq!(collapsed_125.x, 1915);
-        assert_eq!(collapsed_125.y, 358);
+        assert_eq!(collapsed_125.width, 25);
+        assert_eq!(collapsed_125.height, 110);
+        assert_eq!(collapsed_125.x, 1895);
+        assert_eq!(collapsed_125.y, 460);
 
         let expanded_150 = compute_dock_rect(
             WorkArea {
@@ -381,6 +427,24 @@ mod tests {
         assert_eq!(expanded_150.height, 1104);
         assert_eq!(expanded_150.x, 2035);
         assert_eq!(expanded_150.y, 138);
+    }
+
+    #[test]
+    fn pin_state_blocks_blur_collapse_until_unpinned() {
+        let state = WindowCtrlState::default();
+        assert!(!state.is_pinned());
+        assert!(!state.should_collapse_on_blur());
+
+        state.swap_open(true);
+        assert!(state.should_collapse_on_blur());
+
+        assert!(state.set_pinned(true));
+        assert!(state.is_pinned());
+        assert!(!state.should_collapse_on_blur());
+
+        assert!(!state.set_pinned(false));
+        assert!(!state.is_pinned());
+        assert!(state.should_collapse_on_blur());
     }
 
     #[test]

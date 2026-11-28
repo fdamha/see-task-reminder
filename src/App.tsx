@@ -8,8 +8,10 @@ import {
   coalescePendingSync,
   collapseSidebar,
   completeTask,
+  countOverdueAndTodayTasks,
   expandSidebar,
   fetchInitialData,
+  getPinned,
   getSidebarOpen,
   googleLogin,
   isAuthExpiredError,
@@ -22,6 +24,8 @@ import {
   onTrayReloginGoogle,
   onTraySyncNow,
   reloginGoogle,
+  setPinned,
+  shouldPauseAutoClose,
   shouldRunSync,
   syncNow,
   toggleProjectExpanded,
@@ -31,6 +35,8 @@ import type { AppCache } from "./types";
 import "./App.css";
 
 const HOVER_EXPAND_DELAY_MS = 300;
+const MOUSE_LEAVE_CLOSE_DELAY_MS = 1500;
+const MOUSE_LEAVE_TICK_MS = 150;
 const AUTO_POPUP_TICK_MS = 250;
 const TYPING_GRACE_MS = 1500;
 const AUTO_REFRESH_INTERVAL_MS = 150_000;
@@ -50,6 +56,7 @@ function isEditableElementFocused(): boolean {
 
 function App() {
   const [isOpen, setIsOpen] = useState<boolean>(false);
+  const [isPinned, setIsPinned] = useState<boolean>(false);
   const [cache, setCache] = useState<AppCache | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
@@ -67,10 +74,14 @@ function App() {
   const autoRefreshTimerRef = useRef<number | null>(null);
   const reloginInFlightRef = useRef<boolean>(false);
   const hoverTimerRef = useRef<number | null>(null);
+  const mouseLeaveTimerRef = useRef<number | null>(null);
+  const mouseLeaveRemainingMsRef = useRef<number>(0);
+  const mouseLeaveLastTickRef = useRef<number>(0);
   const autoPopupTimerRef = useRef<number | null>(null);
   const autoPopupRemainingMsRef = useRef<number>(0);
   const autoPopupLastTickRef = useRef<number>(0);
   const isSidebarHoveredRef = useRef<boolean>(false);
+  const isPinnedRef = useRef<boolean>(false);
   const lastKeystrokeAtRef = useRef<number>(0);
 
   const applyCache = useCallback((next: AppCache) => {
@@ -377,6 +388,54 @@ function App() {
     [applyCache]
   );
 
+  const cancelMouseLeaveClose = useCallback(() => {
+    if (mouseLeaveTimerRef.current !== null) {
+      window.clearInterval(mouseLeaveTimerRef.current);
+      mouseLeaveTimerRef.current = null;
+    }
+    mouseLeaveRemainingMsRef.current = 0;
+  }, []);
+
+  const startMouseLeaveClose = useCallback(() => {
+    cancelMouseLeaveClose();
+    if (isPinnedRef.current) {
+      return;
+    }
+    mouseLeaveRemainingMsRef.current = MOUSE_LEAVE_CLOSE_DELAY_MS;
+    mouseLeaveLastTickRef.current = Date.now();
+
+    mouseLeaveTimerRef.current = window.setInterval(() => {
+      if (isPinnedRef.current || isSidebarHoveredRef.current) {
+        cancelMouseLeaveClose();
+        return;
+      }
+
+      const now = Date.now();
+      const elapsed = Math.min(now - mouseLeaveLastTickRef.current, 1000);
+      mouseLeaveLastTickRef.current = now;
+
+      const isTyping =
+        isEditableElementFocused() ||
+        now - lastKeystrokeAtRef.current < TYPING_GRACE_MS;
+
+      if (
+        shouldPauseAutoClose({
+          isPinned: isPinnedRef.current,
+          isHovered: isSidebarHoveredRef.current,
+          isTyping,
+        })
+      ) {
+        return;
+      }
+
+      mouseLeaveRemainingMsRef.current -= elapsed;
+      if (mouseLeaveRemainingMsRef.current <= 0) {
+        cancelMouseLeaveClose();
+        collapseSidebar().catch(() => {});
+      }
+    }, MOUSE_LEAVE_TICK_MS);
+  }, [cancelMouseLeaveClose]);
+
   const cancelAutoPopup = useCallback(() => {
     if (autoPopupTimerRef.current !== null) {
       window.clearInterval(autoPopupTimerRef.current);
@@ -403,7 +462,13 @@ function App() {
           isEditableElementFocused() ||
           now - lastKeystrokeAtRef.current < TYPING_GRACE_MS;
 
-        if (isSidebarHoveredRef.current || isTyping) {
+        if (
+          shouldPauseAutoClose({
+            isPinned: isPinnedRef.current,
+            isHovered: isSidebarHoveredRef.current,
+            isTyping,
+          })
+        ) {
           return;
         }
 
@@ -455,6 +520,12 @@ function App() {
     getSidebarOpen()
       .then((open) => setIsOpen(open))
       .catch(() => {});
+    getPinned()
+      .then((pinned) => {
+        isPinnedRef.current = pinned;
+        setIsPinned(pinned);
+      })
+      .catch(() => {});
 
     let unlistenSidebar: (() => void) | undefined;
     let unlistenAutoPopup: (() => void) | undefined;
@@ -469,6 +540,9 @@ function App() {
         setIsOpen(open);
         if (!open) {
           isSidebarHoveredRef.current = false;
+          isPinnedRef.current = false;
+          setIsPinned(false);
+          cancelMouseLeaveClose();
           cancelAutoPopup();
         }
       }
@@ -554,6 +628,7 @@ function App() {
       unlistenPowerResume?.();
       unlistenTraySync?.();
       unlistenTrayRelogin?.();
+      cancelMouseLeaveClose();
       cancelAutoPopup();
       if (hoverTimerRef.current !== null) {
         window.clearTimeout(hoverTimerRef.current);
@@ -561,6 +636,7 @@ function App() {
     };
   }, [
     cancelAutoPopup,
+    cancelMouseLeaveClose,
     handleRefresh,
     handleRelogin,
     runSync,
@@ -569,42 +645,90 @@ function App() {
     stopAutoRefresh,
   ]);
 
-  const handleStripEnter = () => {
+  const handleNotchEnter = () => {
     if (hoverTimerRef.current !== null) {
       window.clearTimeout(hoverTimerRef.current);
     }
     hoverTimerRef.current = window.setTimeout(() => {
       hoverTimerRef.current = null;
-      expandSidebar().catch(() => {});
+      expandSidebar(false).catch(() => {});
     }, HOVER_EXPAND_DELAY_MS);
   };
 
-  const handleStripLeave = () => {
+  const handleNotchLeave = () => {
     if (hoverTimerRef.current !== null) {
       window.clearTimeout(hoverTimerRef.current);
       hoverTimerRef.current = null;
     }
   };
 
-  const handleStripClick = () => {
-    handleStripLeave();
-    expandSidebar().catch(() => {});
+  const handleNotchClick = () => {
+    handleNotchLeave();
+    expandSidebar(true).catch(() => {});
+  };
+
+  const handleTogglePin = () => {
+    const next = !isPinnedRef.current;
+    isPinnedRef.current = next;
+    setIsPinned(next);
+    if (next) {
+      cancelMouseLeaveClose();
+    }
+    setPinned(next)
+      .then((confirmed) => {
+        isPinnedRef.current = confirmed;
+        setIsPinned(confirmed);
+      })
+      .catch(() => {
+        const reverted = !next;
+        isPinnedRef.current = reverted;
+        setIsPinned(reverted);
+      });
   };
 
   const handleHideClick = () => {
+    cancelMouseLeaveClose();
     cancelAutoPopup();
     collapseSidebar().catch(() => {});
   };
 
+  const urgentTaskCount = countOverdueAndTodayTasks(cache?.tasks ?? []);
+
   if (!isOpen) {
+    const badgeLabel = urgentTaskCount > 99 ? "99+" : String(urgentTaskCount);
+    const notchAriaLabel =
+      urgentTaskCount > 0
+        ? `Buka sidebar tugas (${urgentTaskCount} tugas terlambat atau hari ini)`
+        : "Buka sidebar tugas";
+
     return (
-      <div
-        onMouseEnter={handleStripEnter}
-        onMouseLeave={handleStripLeave}
-        onClick={handleStripClick}
-        className="h-screen w-screen cursor-pointer rounded-l-full bg-[#9AA4B2]/60 transition-colors hover:bg-[#4EA8DE]"
-        title="Arahkan kursor untuk membuka See Task (Alt+Shift+T)"
-      />
+      <button
+        type="button"
+        onMouseEnter={handleNotchEnter}
+        onMouseLeave={handleNotchLeave}
+        onClick={handleNotchClick}
+        aria-label={notchAriaLabel}
+        title="Arahkan kursor atau klik untuk membuka sidebar (Alt+Shift+T)"
+        className="flex h-screen w-screen flex-col items-center justify-center gap-1.5 rounded-l-xl border-y border-l border-[#636E7B]/80 bg-[#121417]/95 text-[#E6EDF3] transition-colors hover:border-[#4EA8DE] hover:bg-[#1B1F24] active:bg-[#232931] focus-visible:outline-offset-[-2px]"
+      >
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 12 12"
+          className="h-3 w-3 shrink-0 text-[#E6EDF3]"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M7.5 2.5L4 6L7.5 9.5" />
+        </svg>
+        {urgentTaskCount > 0 && (
+          <span className="min-w-[14px] rounded-full bg-[#4EA8DE] px-0.5 text-center text-[10px] font-semibold leading-tight tabular-nums text-[#121417]">
+            {badgeLabel}
+          </span>
+        )}
+      </button>
     );
   }
 
@@ -612,9 +736,11 @@ function App() {
     <main
       onMouseEnter={() => {
         isSidebarHoveredRef.current = true;
+        cancelMouseLeaveClose();
       }}
       onMouseLeave={() => {
         isSidebarHoveredRef.current = false;
+        startMouseLeaveClose();
       }}
       onKeyDownCapture={() => {
         lastKeystrokeAtRef.current = Date.now();
@@ -628,14 +754,33 @@ function App() {
         <h1 className="text-sm font-semibold tracking-tight text-[#E6EDF3]">
           See Task
         </h1>
-        <button
-          type="button"
-          onClick={handleHideClick}
-          aria-label="Sembunyikan sidebar"
-          className="rounded border border-[#636E7B] bg-[#1B1F24] px-2 py-0.5 text-xs text-[#E6EDF3] transition-colors hover:border-[#4EA8DE] hover:bg-[#232931] active:bg-[#2B333D]"
-        >
-          Tutup
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handleTogglePin}
+            aria-pressed={isPinned}
+            aria-label={
+              isPinned
+                ? "Lepas pin sidebar"
+                : "Pin sidebar agar tetap terbuka"
+            }
+            className={`rounded border px-2 py-0.5 text-xs transition-colors ${
+              isPinned
+                ? "border-[#4EA8DE] bg-[#1B3A4B] font-medium text-[#E6EDF3] hover:bg-[#23495E] active:bg-[#2A5770]"
+                : "border-[#636E7B] bg-[#1B1F24] text-[#E6EDF3] hover:border-[#4EA8DE] hover:bg-[#232931] active:bg-[#2B333D]"
+            }`}
+          >
+            {isPinned ? "Dipin" : "Pin"}
+          </button>
+          <button
+            type="button"
+            onClick={handleHideClick}
+            aria-label="Sembunyikan sidebar"
+            className="rounded border border-[#636E7B] bg-[#1B1F24] px-2 py-0.5 text-xs text-[#E6EDF3] transition-colors hover:border-[#4EA8DE] hover:bg-[#232931] active:bg-[#2B333D]"
+          >
+            Tutup
+          </button>
+        </div>
       </header>
 
       <StatusBar
