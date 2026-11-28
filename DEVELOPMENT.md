@@ -1,5 +1,7 @@
 # Spesifikasi & Peta Jalan Proyek: Windows Edge-Docked Task Sidebar
 
+> **Status Terkini:** Fase 1 & 2 selesai; **Fase 3 sedang berjalan** (lihat [`PROGRESS.md`](PROGRESS.md) untuk daftar centang detail).
+
 ## 1. Ringkasan Konsep & Arsitektur
 * **Tujuan Utama:** Aplikasi pendamping di Windows yang tersembunyi di tepi layar (*edge-docked sidebar*) untuk mengatasi kebiasaan lupa tugas harian tanpa memakan ruang layar kerja.
 * **Target Performa:** Konsumsi RAM ~25–40 MB (aman dijalankan bersamaan dengan software CAD/3D berat).
@@ -96,20 +98,20 @@ src/
 
 ## 5. Peta Jalan Pengerjaan (5 Fase Bertahap)
 
-### Fase 1: Google Cloud & MCP Server (Tanpa Coding)
+### Fase 1: Google Cloud & MCP Server (Tanpa Coding) — *(Selesai)*
 1. Buat proyek baru di `console.cloud.google.com`.
 2. Aktifkan **Google Calendar API** dan **Google Tasks API**.
 3. Atur *OAuth Consent Screen* ke **External** dan daftarkan email pribadi di **Test Users**.
 4. Buat *OAuth Client ID* tipe **Desktop App**, unduh `credentials.json`, simpan di `%APPDATA%\SeeTaskReminder\`.
 5. Pasang *Google Calendar & Tasks MCP Server* di Claude Code / Antigravity menggunakan `credentials.json`.
 
-### Fase 2: Instalasi Pondasi Tauri (Urutan Wajib)
+### Fase 2: Instalasi Pondasi Tauri (Urutan Wajib) — *(Selesai)*
 1. *(Sudah terpasang)* Git & Node.js.
 2. Install **Microsoft C++ Build Tools** (centang *Desktop development with C++*).
 3. Install **Rust** (`rustup-init.exe` konfigurasi *default*).
 4. **Restart Windows** agar `rustc` dan `cargo` terbaca di PATH.
 
-### Fase 3: Bangun Cangkang UI & Perilaku Window (Data Dummy)
+### Fase 3: Bangun Cangkang UI & Perilaku Window (Data Dummy) — *(Sedang Berjalan)*
 *Kerjakan satu sub-fitur per commit:*
 1. Inisiasi proyek **Tauri v2** (React + TypeScript + Tailwind CSS) + `tauri-plugin-single-instance` dan tes `npm run tauri dev`.
 2. Implementasi `window_ctrl.rs`: *frameless*, transparan, *always-on-top*, sembunyi dari Taskbar, System Tray (4 menu), resize fisik `4px ↔ 350px` di tengah-kanan, *hover* 300ms, dan hotkey `Alt + Shift + T`.
@@ -131,9 +133,9 @@ src/
 
 ## 6. Aturan Main Full Vibecoding
 * **Pisahkan Chat Diskusi vs Chat Eksekusi:**
-  * **Chat Diskusi:** khusus membahas ide, `/grill-me`, arsitektur, dan pemecahan masalah. Setiap keputusan final wajib dicatat ke `rangkuman diskusi.md` sebagai *source of truth*. Jangan menumpuk log *build/error* di chat ini.
+  * **Chat Diskusi:** khusus membahas ide, `/grill-me`, arsitektur, dan pemecahan masalah. Setiap keputusan final wajib dicatat ke `DEVELOPMENT.md` sebagai *source of truth*. Jangan menumpuk log *build/error* di chat ini.
   * **Chat Eksekusi (1 Chat = 1 Sub-Fitur / 1 Bug):** selalu mulai chat baru yang bersih per tugas. Awali dengan instruksi singkat:
-    > *"Baca `rangkuman diskusi.md`. Gunakan Tauri v2. Kerjakan HANYA [nama sub-fitur/bug] pada modul [nama file]. Jangan ubah modul lain kecuali diperlukan."*
+    > *"Baca `DEVELOPMENT.md`. Gunakan Tauri v2. Kerjakan HANYA [nama sub-fitur/bug] pada modul [nama file]. Jangan ubah modul lain kecuali diperlukan."*
 * **Wajib Git Commit per Sub-Fitur:** Lakukan `git commit` segera setelah satu sub-fitur berjalan agar bisa langsung *rollback* jika AI merusak kode di langkah berikutnya.
 * **Satu Fitur per Prompt:** Jangan menggabungkan urusan UI, Win32 window, dan Google API dalam satu instruksi sekaligus.
 * **Kunci Versi:** Selalu tegaskan penggunaan **Tauri v2** di awal setiap chat eksekusi.
