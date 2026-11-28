@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { AppCache, AuthStatus } from "../types";
+import type { AppCache, AuthStatus, WriteResult } from "../types";
 
 export function ping(): Promise<string> {
   return invoke<string>("ping");
@@ -140,9 +140,9 @@ export async function reloginGoogle(current: AppCache): Promise<AppCache> {
 export function addTask(
   projectId: string,
   rawTitle: string
-): Promise<AppCache> {
+): Promise<WriteResult> {
   const title = rawTitle.trim();
-  return invoke<AppCache>("create_task", {
+  return invoke<WriteResult>("create_task", {
     projectId,
     title,
     dueDate: getLocalDateString(0),
@@ -152,8 +152,8 @@ export function addTask(
 export function completeTask(
   projectId: string,
   taskId: string
-): Promise<AppCache> {
-  return invoke<AppCache>("complete_task", { projectId, taskId });
+): Promise<WriteResult> {
+  return invoke<WriteResult>("complete_task", { projectId, taskId });
 }
 
 export async function toggleProjectExpanded(

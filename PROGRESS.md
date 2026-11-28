@@ -3,8 +3,8 @@
 Update this file at the end of every execution session so the next agent (Antigravity, Claude Code, Codex) resumes without re-discovering state.
 
 ## Current Status
-- **Active Phase:** Phase 4 (Live Google Integration & Offline Queue) — F4.3 complete
-- **Next Action:** Implement Phase 4.4 (`storage.rs` + live FIFO offline write queue for create/complete, including cancelling offline-created tasks completed before sync).
+- **Active Phase:** Phase 4 (Live Google Integration & Offline Queue) — all Phase 4 sub-features complete (F4.1–F4.4)
+- **Next Action:** Run Phase 4 Final Review before moving to Phase 5 (`npm run tauri build` + `shell:startup`).
 
 ## Environment Check (Last Verified)
 - `git`: installed (`2.56.0`) — repo initialized with `.gitignore` and initial commit (`2bb4709`)
@@ -38,7 +38,7 @@ Update this file at the end of every execution session so the next agent (Antigr
 - [x] `google_auth.rs`: local OAuth2 flow, `tokens.json`, 7-day expiry banner
 - [x] `google_api.rs`: fetch all Task Lists (1 list = 1 project) + `primary` Calendar today
 - [x] Auto-refresh 2–3 min (paused on lock/sleep, immediate on wake/unlock) + manual Refresh button
-- [ ] `storage.rs`: FIFO offline write queue (create + complete, cancel offline-created tasks completed before sync)
+- [x] `storage.rs`: FIFO offline write queue (create + complete, cancel offline-created tasks completed before sync)
 
 ### Phase 5 — Build & Startup
 - [ ] `npm run tauri build`
@@ -56,3 +56,4 @@ Update this file at the end of every execution session so the next agent (Antigr
 - **2026-11-28:** Completed Phase 4.1: implemented `src-tauri/src/google_auth.rs` (Google Desktop OAuth2 PKCE S256 + state + `127.0.0.1:0` loopback with 180s timeout, concurrent login guard, atomic `%APPDATA%\SeeTaskReminder\tokens.json` save/load, serialized `get_valid_access_token` auto-refresh with 60s skew, `invalid_grant` 7-day expiry detection marking `auth_expired = true` without wiping `cache.json`/`offline_queue`), added `update_cache_auth_expired_in_dir` in `storage.rs`, wired `google_login`/`get_auth_status` in `lib.rs`, `src/types.ts`, `src/lib/tauriApi.ts`, and `src/App.tsx`. Verified `npm run build`, `cargo check`, and `cargo test` (20/20 tests passing) with zero warnings/errors.
 - **2026-11-28:** Completed Phase 4.2: implemented `src-tauri/src/google_api.rs` (single Google JSON boundary for Tasks & Calendar with `nextPageToken` pagination, local-timezone today calendar window + exclusive all-day end-date filtering, `create_task_remote`/`complete_task_remote` with 404-as-success, structured `AUTH_EXPIRED:`/`NETWORK_ERROR:`/`API_ERROR:` classification, and single 401 force-refresh retry via `google_auth::force_refresh_access_token`), added atomic `update_cache_in_dir` in `storage.rs`, wired `sync_google_data`/`create_task`/`complete_task` in `lib.rs`, removed Phase 3 dummy cache from `src/lib/tauriApi.ts`, and connected live handlers in `src/App.tsx`. Verified `npm run build`, `cargo check`, and `cargo test` (24/24 tests passing) with zero warnings/errors.
 - **2026-11-28:** Completed Phase 4.3: added `isNetworkError`, `coalescePendingSync`, and `shouldRunSync` in `src/lib/tauriApi.ts` and implemented the power-aware sync lifecycle in `src/App.tsx` (instant `cache.json` startup followed by background sync, 150s periodic auto-refresh paused on `onPowerSyncPause` and resumed with immediate sync on `onPowerSyncResume`, `online` recovery sync, post-relogin immediate sync, single-flight anti-overlap runner with single coalesced follow-up shared by `StatusBar` Refresh and tray `Sync Sekarang`, and distinct `AUTH_EXPIRED:`/`NETWORK_ERROR:` handling without wiping cached data). Verified `npm run build`, Node sync-lifecycle assertions, `cargo check`, and `cargo test` (24/24 tests passing) with zero warnings/errors.
+- **2026-11-28:** Completed Phase 4.4: implemented live FIFO offline write queue across `src-tauri/src/models.rs` (`WriteResult`), `src-tauri/src/storage.rs` (live `enqueue_create`/`enqueue_complete`, `has_pending_offline_create`, `remove_offline_op`, atomic `cancel_offline_create_in_dir`, and `apply_pending_offline_ops`), `src-tauri/src/google_api.rs` (offline/`AuthExpired` write fallbacks in `create_task`/`complete_task`, local cancellation of offline-created tasks before remote calls, serialized `SYNC_LOCK` + atomic per-op FIFO `flush_offline_queue_with` before pulling Google data with 404 skipping), and `src/types.ts`, `src/lib/tauriApi.ts`, and `src/App.tsx`. Verified `npm run build`, `cargo check`, and `cargo test` (31/31 tests passing) with zero warnings/errors.

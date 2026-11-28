@@ -50,3 +50,8 @@ export interface AuthStatus {
   hasTokens: boolean;
   authExpired: boolean;
 }
+
+export interface WriteResult {
+  cache: AppCache;
+  queuedOffline: boolean;
+}

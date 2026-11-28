@@ -1,7 +1,9 @@
 use std::fmt;
 use std::future::Future;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Local, NaiveDate, SecondsFormat, TimeZone, Utc};
 use reqwest::StatusCode;
@@ -9,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::google_auth::{self, AuthError};
-use crate::models::{AppCache, CalendarEvent, Project, TaskItem};
+use crate::models::{AppCache, CalendarEvent, OfflineOp, Project, TaskItem, WriteResult};
 use crate::storage;
 
 const TASKS_BASE_URL: &str = "https://tasks.googleapis.com/tasks/v1";
@@ -19,6 +21,21 @@ const UNTITLED_FALLBACK: &str = "(Tanpa judul)";
 const MAX_PAGES: usize = 50;
 
 static HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static SYNC_LOCK: OnceLock<tauri::async_runtime::Mutex<()>> = OnceLock::new();
+static OFFLINE_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+fn sync_lock() -> &'static tauri::async_runtime::Mutex<()> {
+    SYNC_LOCK.get_or_init(|| tauri::async_runtime::Mutex::new(()))
+}
+
+fn next_offline_temp_id() -> String {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let seq = OFFLINE_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("offline-{millis}-{seq}")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ApiError {
@@ -570,16 +587,129 @@ where
     }
 }
 
+async fn flush_offline_queue_with<F, Fut>(dir: &Path, mut execute: F) -> Result<(), ApiError>
+where
+    F: FnMut(OfflineOp) -> Fut,
+    Fut: Future<Output = Result<(), ApiError>>,
+{
+    loop {
+        let next_op = {
+            let cache = storage::load_cache_from_dir(dir).map_err(ApiError::Other)?;
+            cache.offline_queue.first().cloned()
+        };
+        let Some(op) = next_op else {
+            return Ok(());
+        };
+
+        match execute(op.clone()).await {
+            Ok(()) | Err(ApiError::NotFound(_)) => {
+                // Remove each flushed op immediately so a mid-flush network drop never duplicates it.
+                storage::update_cache_in_dir(dir, |cache| {
+                    storage::remove_offline_op(&mut cache.offline_queue, &op);
+                })
+                .map_err(ApiError::Other)?;
+            }
+            Err(ApiError::AuthExpired(msg)) => {
+                let _ = storage::update_cache_auth_expired_in_dir(dir, true);
+                return Err(ApiError::AuthExpired(msg));
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+async fn complete_task_in_dir_with<F, Fut>(
+    dir: &Path,
+    project_id: String,
+    task_id: String,
+    complete_remote: F,
+) -> Result<WriteResult, String>
+where
+    F: FnOnce(String, String) -> Fut,
+    Fut: Future<Output = Result<(), ApiError>>,
+{
+    if let Some(cache) = storage::cancel_offline_create_in_dir(dir, &project_id, &task_id)? {
+        return Ok(WriteResult {
+            cache,
+            queued_offline: false,
+        });
+    }
+
+    match complete_remote(project_id.clone(), task_id.clone()).await {
+        Ok(()) => {
+            let cache = storage::update_cache_in_dir(dir, |cache| {
+                cache.tasks.retain(|t| t.id != task_id);
+                cache.auth_expired = false;
+            })?;
+            Ok(WriteResult {
+                cache,
+                queued_offline: false,
+            })
+        }
+        Err(ApiError::Network(_)) => {
+            let cache = storage::update_cache_in_dir(dir, |cache| {
+                storage::enqueue_complete(&mut cache.offline_queue, project_id, task_id.clone());
+                cache.tasks.retain(|t| t.id != task_id);
+            })?;
+            Ok(WriteResult {
+                cache,
+                queued_offline: true,
+            })
+        }
+        Err(ApiError::AuthExpired(_)) => {
+            let cache = storage::update_cache_in_dir(dir, |cache| {
+                cache.auth_expired = true;
+                storage::enqueue_complete(&mut cache.offline_queue, project_id, task_id.clone());
+                cache.tasks.retain(|t| t.id != task_id);
+            })?;
+            Ok(WriteResult {
+                cache,
+                queued_offline: false,
+            })
+        }
+        Err(err) => Err(err.to_string()),
+    }
+}
+
 #[tauri::command]
 pub async fn sync_google_data() -> Result<AppCache, String> {
-    let (projects, tasks, calendar_events) =
+    let _sync_guard = sync_lock().lock().await;
+    let dir = storage::app_data_dir()?;
+
+    flush_offline_queue_with(&dir, |op| async move {
+        with_auth_retry(move |token| {
+            let op = op.clone();
+            async move {
+                match op {
+                    OfflineOp::CreateTask {
+                        project_id,
+                        title,
+                        due_date,
+                        ..
+                    } => create_task_remote(&token, &project_id, &title, due_date.as_deref())
+                        .await
+                        .map(|_| ()),
+                    OfflineOp::CompleteTask {
+                        project_id,
+                        task_id,
+                    } => complete_task_remote(&token, &project_id, &task_id).await,
+                }
+            }
+        })
+        .await
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let (projects, mut tasks, calendar_events) =
         with_auth_retry(|token| async move { fetch_all_google_data_remote(&token).await })
             .await
             .map_err(|e| e.to_string())?;
 
     let synced_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
-    let dir = storage::app_data_dir()?;
     storage::update_cache_in_dir(&dir, |cache| {
+        // Re-apply any offline ops queued while the remote fetch was in flight.
+        storage::apply_pending_offline_ops(&mut tasks, &cache.offline_queue);
         cache.projects = projects;
         cache.tasks = tasks;
         cache.calendar_events = calendar_events;
@@ -593,50 +723,113 @@ pub async fn create_task(
     project_id: String,
     title: String,
     due_date: Option<String>,
-) -> Result<AppCache, String> {
+) -> Result<WriteResult, String> {
+    let dir = storage::app_data_dir()?;
     let trimmed_title = title.trim().to_string();
     if trimmed_title.is_empty() {
-        return Err("API_ERROR: Judul tugas tidak boleh kosong.".to_string());
+        let cache = storage::load_cache_from_dir(&dir)?;
+        return Ok(WriteResult {
+            cache,
+            queued_offline: false,
+        });
     }
 
+    let normalized_due = non_empty_trimmed(due_date.as_deref());
     let pid = project_id.clone();
     let t = trimmed_title.clone();
-    let d = due_date.clone();
-    let created = with_auth_retry(move |token| {
+    let d = normalized_due.clone();
+    let remote = with_auth_retry(move |token| {
         let pid = pid.clone();
         let t = t.clone();
         let d = d.clone();
         async move { create_task_remote(&token, &pid, &t, d.as_deref()).await }
     })
-    .await
-    .map_err(|e| e.to_string())?;
+    .await;
 
-    let dir = storage::app_data_dir()?;
-    storage::update_cache_in_dir(&dir, |cache| {
-        cache.tasks.push(created);
-        cache.last_used_project_id = Some(project_id.clone());
-        cache.expanded_projects.insert(project_id, true);
-        cache.auth_expired = false;
-    })
+    match remote {
+        Ok(created) => {
+            let cache = storage::update_cache_in_dir(&dir, |cache| {
+                cache.tasks.push(created);
+                cache.last_used_project_id = Some(project_id.clone());
+                cache.expanded_projects.insert(project_id, true);
+                cache.auth_expired = false;
+            })?;
+            Ok(WriteResult {
+                cache,
+                queued_offline: false,
+            })
+        }
+        Err(ApiError::Network(_)) => {
+            let temp_id = next_offline_temp_id();
+            let cache = storage::update_cache_in_dir(&dir, |cache| {
+                storage::enqueue_create(
+                    &mut cache.offline_queue,
+                    temp_id.clone(),
+                    project_id.clone(),
+                    trimmed_title.clone(),
+                    normalized_due.clone(),
+                );
+                cache.tasks.push(TaskItem {
+                    id: temp_id,
+                    project_id: project_id.clone(),
+                    title: trimmed_title,
+                    notes: None,
+                    due_date: normalized_due,
+                    parent_id: None,
+                    completed: false,
+                });
+                cache.last_used_project_id = Some(project_id.clone());
+                cache.expanded_projects.insert(project_id, true);
+            })?;
+            Ok(WriteResult {
+                cache,
+                queued_offline: true,
+            })
+        }
+        Err(ApiError::AuthExpired(_)) => {
+            let temp_id = next_offline_temp_id();
+            let cache = storage::update_cache_in_dir(&dir, |cache| {
+                cache.auth_expired = true;
+                storage::enqueue_create(
+                    &mut cache.offline_queue,
+                    temp_id.clone(),
+                    project_id.clone(),
+                    trimmed_title.clone(),
+                    normalized_due.clone(),
+                );
+                cache.tasks.push(TaskItem {
+                    id: temp_id,
+                    project_id: project_id.clone(),
+                    title: trimmed_title,
+                    notes: None,
+                    due_date: normalized_due,
+                    parent_id: None,
+                    completed: false,
+                });
+                cache.last_used_project_id = Some(project_id.clone());
+                cache.expanded_projects.insert(project_id, true);
+            })?;
+            Ok(WriteResult {
+                cache,
+                queued_offline: false,
+            })
+        }
+        Err(err) => Err(err.to_string()),
+    }
 }
 
 #[tauri::command]
-pub async fn complete_task(project_id: String, task_id: String) -> Result<AppCache, String> {
-    let pid = project_id.clone();
-    let tid = task_id.clone();
-    with_auth_retry(move |token| {
-        let pid = pid.clone();
-        let tid = tid.clone();
-        async move { complete_task_remote(&token, &pid, &tid).await }
+pub async fn complete_task(project_id: String, task_id: String) -> Result<WriteResult, String> {
+    let dir = storage::app_data_dir()?;
+    complete_task_in_dir_with(&dir, project_id, task_id, |pid, tid| async move {
+        with_auth_retry(move |token| {
+            let pid = pid.clone();
+            let tid = tid.clone();
+            async move { complete_task_remote(&token, &pid, &tid).await }
+        })
+        .await
     })
     .await
-    .map_err(|e| e.to_string())?;
-
-    let dir = storage::app_data_dir()?;
-    storage::update_cache_in_dir(&dir, |cache| {
-        cache.tasks.retain(|t| t.id != task_id);
-        cache.auth_expired = false;
-    })
 }
 
 #[cfg(test)]
@@ -819,5 +1012,210 @@ mod tests {
             }
         ));
         assert!(server_err.to_string().starts_with("API_ERROR: "));
+    }
+
+    fn make_temp_dir(label: &str) -> std::path::PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock before epoch")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "see_task_reminder_api_test_{label}_{}_{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp test dir");
+        dir
+    }
+
+    #[test]
+    fn flush_offline_queue_executes_in_fifo_order_and_clears_ops() {
+        let dir = make_temp_dir("fifo_order");
+        let mut cache = AppCache::default();
+        storage::enqueue_create(
+            &mut cache.offline_queue,
+            "offline-1".to_string(),
+            "list-1".to_string(),
+            "Buat model 3D".to_string(),
+            Some("2026-11-28".to_string()),
+        );
+        storage::enqueue_complete(
+            &mut cache.offline_queue,
+            "list-1".to_string(),
+            "remote-42".to_string(),
+        );
+        storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
+
+        let mut executed = Vec::new();
+        let result = tauri::async_runtime::block_on(flush_offline_queue_with(&dir, |op| {
+            executed.push(op);
+            async { Ok(()) }
+        }));
+
+        assert!(result.is_ok());
+        assert_eq!(executed.len(), 2);
+        assert!(matches!(executed[0], OfflineOp::CreateTask { .. }));
+        assert!(matches!(executed[1], OfflineOp::CompleteTask { .. }));
+
+        let after = storage::load_cache_from_dir(&dir).expect("reload cache");
+        assert!(after.offline_queue.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flush_offline_queue_stops_on_mid_flush_network_error_preserving_remaining_fifo() {
+        let dir = make_temp_dir("mid_flush_network");
+        let mut cache = AppCache::default();
+        storage::enqueue_create(
+            &mut cache.offline_queue,
+            "offline-1".to_string(),
+            "list-1".to_string(),
+            "Op pertama".to_string(),
+            None,
+        );
+        storage::enqueue_complete(
+            &mut cache.offline_queue,
+            "list-1".to_string(),
+            "remote-2".to_string(),
+        );
+        storage::enqueue_create(
+            &mut cache.offline_queue,
+            "offline-3".to_string(),
+            "list-2".to_string(),
+            "Op ketiga".to_string(),
+            None,
+        );
+        storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
+
+        let mut call_count = 0usize;
+        let result = tauri::async_runtime::block_on(flush_offline_queue_with(&dir, |_op| {
+            call_count += 1;
+            let current = call_count;
+            async move {
+                if current == 2 {
+                    Err(ApiError::Network("timeout".to_string()))
+                } else {
+                    Ok(())
+                }
+            }
+        }));
+
+        assert!(matches!(result, Err(ApiError::Network(_))));
+        assert_eq!(call_count, 2);
+
+        let after = storage::load_cache_from_dir(&dir).expect("reload cache");
+        assert_eq!(
+            after.offline_queue,
+            vec![
+                OfflineOp::CompleteTask {
+                    project_id: "list-1".to_string(),
+                    task_id: "remote-2".to_string(),
+                },
+                OfflineOp::CreateTask {
+                    temp_id: "offline-3".to_string(),
+                    project_id: "list-2".to_string(),
+                    title: "Op ketiga".to_string(),
+                    due_date: None,
+                },
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flush_offline_queue_skips_404_on_complete_and_deleted_list_on_create() {
+        let dir = make_temp_dir("skip_404");
+        let mut cache = AppCache::default();
+        storage::enqueue_create(
+            &mut cache.offline_queue,
+            "offline-deleted-list".to_string(),
+            "missing-list".to_string(),
+            "Tugas daftar terhapus".to_string(),
+            None,
+        );
+        storage::enqueue_complete(
+            &mut cache.offline_queue,
+            "list-1".to_string(),
+            "already-deleted-task".to_string(),
+        );
+        storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
+
+        let result = tauri::async_runtime::block_on(flush_offline_queue_with(&dir, |_op| async {
+            Err(ApiError::NotFound("Not Found".to_string()))
+        }));
+
+        assert!(result.is_ok());
+        let after = storage::load_cache_from_dir(&dir).expect("reload cache");
+        assert!(after.offline_queue.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flush_offline_queue_stops_on_auth_expired_and_preserves_queue() {
+        let dir = make_temp_dir("auth_expired");
+        let mut cache = AppCache::default();
+        storage::enqueue_create(
+            &mut cache.offline_queue,
+            "offline-1".to_string(),
+            "list-1".to_string(),
+            "Tetap tersimpan".to_string(),
+            None,
+        );
+        storage::enqueue_complete(
+            &mut cache.offline_queue,
+            "list-1".to_string(),
+            "remote-9".to_string(),
+        );
+        storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
+
+        let result = tauri::async_runtime::block_on(flush_offline_queue_with(&dir, |_op| async {
+            Err(ApiError::AuthExpired("token expired".to_string()))
+        }));
+
+        assert!(matches!(result, Err(ApiError::AuthExpired(_))));
+        let after = storage::load_cache_from_dir(&dir).expect("reload cache");
+        assert!(after.auth_expired);
+        assert_eq!(after.offline_queue.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn completing_offline_created_task_before_sync_cancels_locally_without_remote_call() {
+        let dir = make_temp_dir("cancel_before_sync");
+        let mut cache = AppCache::default();
+        storage::enqueue_create(
+            &mut cache.offline_queue,
+            "offline-77".to_string(),
+            "list-1".to_string(),
+            "Batal sebelum sinkron".to_string(),
+            Some("2026-11-28".to_string()),
+        );
+        cache.tasks.push(TaskItem {
+            id: "offline-77".to_string(),
+            project_id: "list-1".to_string(),
+            title: "Batal sebelum sinkron".to_string(),
+            notes: None,
+            due_date: Some("2026-11-28".to_string()),
+            parent_id: None,
+            completed: false,
+        });
+        storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
+
+        let mut remote_called = false;
+        let result = tauri::async_runtime::block_on(complete_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            "offline-77".to_string(),
+            |_, _| {
+                remote_called = true;
+                async { Ok(()) }
+            },
+        ))
+        .expect("complete offline-created task");
+
+        assert!(!remote_called);
+        assert!(!result.queued_offline);
+        assert!(result.cache.offline_queue.is_empty());
+        assert!(result.cache.tasks.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

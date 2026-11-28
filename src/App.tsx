@@ -166,13 +166,17 @@ function App() {
             }
             if (isNetworkError(err)) {
               setIsOffline(true);
+              loadCache().then(applyCache).catch(() => {});
               if (source === "manual") {
                 setErrorMessage(
                   "Tidak dapat terhubung ke Google. Memakai data lokal."
                 );
               }
-            } else if (source === "manual") {
-              setErrorMessage(`Gagal menyinkronkan data: ${String(err)}`);
+            } else {
+              loadCache().then(applyCache).catch(() => {});
+              if (source === "manual") {
+                setErrorMessage(`Gagal menyinkronkan data: ${String(err)}`);
+              }
             }
           }
 
@@ -287,8 +291,14 @@ function App() {
       }
       setErrorMessage(null);
       try {
-        const updated = await addTask(projectId, title);
-        applyCache(updated);
+        const result = await addTask(projectId, title);
+        applyCache(result.cache);
+        if (result.queuedOffline) {
+          setIsOffline(true);
+          setErrorMessage(null);
+        } else if (!result.cache.authExpired) {
+          setIsOffline(false);
+        }
         return true;
       } catch (err) {
         handleApiError("Gagal menyimpan tugas baru", err);
@@ -300,14 +310,25 @@ function App() {
 
   const handleCompleteTask = useCallback(
     async (taskId: string) => {
-      const task = cacheRef.current?.tasks.find((t) => t.id === taskId);
+      const current = cacheRef.current;
+      const task = current?.tasks.find((t) => t.id === taskId);
       if (!task) {
         return;
       }
+      const wasPendingOfflineCreate =
+        current?.offlineQueue.some(
+          (op) => op.type === "createTask" && op.tempId === taskId
+        ) ?? false;
       setErrorMessage(null);
       try {
-        const updated = await completeTask(task.projectId, taskId);
-        applyCache(updated);
+        const result = await completeTask(task.projectId, taskId);
+        applyCache(result.cache);
+        if (result.queuedOffline) {
+          setIsOffline(true);
+          setErrorMessage(null);
+        } else if (!result.cache.authExpired && !wasPendingOfflineCreate) {
+          setIsOffline(false);
+        }
       } catch (err) {
         handleApiError("Gagal menandai tugas selesai", err);
       }

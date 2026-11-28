@@ -60,3 +60,10 @@ pub struct AppCache {
     pub offline_queue: Vec<OfflineOp>,
     pub auth_expired: bool,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteResult {
+    pub cache: AppCache,
+    pub queued_offline: bool,
+}
