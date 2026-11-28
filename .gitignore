@@ -1,0 +1,16 @@
+# Dependencies & builds
+node_modules/
+dist/
+src-tauri/target/
+
+# Runtime secrets & local user data (stored in %APPDATA%\SeeTaskReminder\, never in Git)
+credentials.json
+tokens.json
+cache.json
+.env
+.env.*
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+*.log
