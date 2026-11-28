@@ -55,13 +55,24 @@ pub fn save_cache_to_dir(dir: &Path, cache: &AppCache) -> Result<(), String> {
     write_cache_unlocked(dir, cache)
 }
 
-pub fn update_cache_auth_expired_in_dir(dir: &Path, expired: bool) -> Result<(), String> {
+pub fn update_cache_in_dir<F>(dir: &Path, mutate: F) -> Result<AppCache, String>
+where
+    F: FnOnce(&mut AppCache),
+{
     let _guard = CACHE_WRITE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut cache = load_cache_from_dir(dir)?;
-    cache.auth_expired = expired;
-    write_cache_unlocked(dir, &cache)
+    mutate(&mut cache);
+    write_cache_unlocked(dir, &cache)?;
+    Ok(cache)
+}
+
+pub fn update_cache_auth_expired_in_dir(dir: &Path, expired: bool) -> Result<(), String> {
+    update_cache_in_dir(dir, |cache| {
+        cache.auth_expired = expired;
+    })
+    .map(|_| ())
 }
 
 // Phase 4 offline sync queue helpers (unit-tested in Phase 3.4).

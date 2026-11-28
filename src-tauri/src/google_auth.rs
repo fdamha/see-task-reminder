@@ -534,13 +534,55 @@ pub fn mark_auth_expired_in_dir(dir: &Path) -> Result<(), String> {
     storage::update_cache_auth_expired_in_dir(dir, true)
 }
 
-#[allow(dead_code)]
 pub fn mark_auth_expired() -> Result<(), String> {
     let dir = storage::app_data_dir()?;
     mark_auth_expired_in_dir(&dir)
 }
 
-#[allow(dead_code)]
+async fn refresh_locked(
+    dir: &Path,
+    failed_token: Option<&str>,
+) -> Result<String, AuthError> {
+    // Serialize refreshes so concurrent API calls do not race Google's token endpoint.
+    let lock = REFRESH_LOCK.get_or_init(|| tauri::async_runtime::Mutex::new(()));
+    let _guard = lock.lock().await;
+
+    let tokens = match load_tokens_from_dir(dir) {
+        Ok(Some(t)) => t,
+        Ok(None) => {
+            let _ = mark_auth_expired_in_dir(dir);
+            return Err(AuthError::AuthExpired(
+                "Belum login Google. Silakan login ulang.".to_string(),
+            ));
+        }
+        Err(err) => {
+            if matches!(err, AuthError::AuthExpired(_)) {
+                let _ = mark_auth_expired_in_dir(dir);
+            }
+            return Err(err);
+        }
+    };
+
+    let already_replaced = failed_token.is_none_or(|failed| tokens.access_token != failed);
+    if already_replaced && is_token_valid_at(&tokens, now_epoch_secs()) {
+        return Ok(tokens.access_token);
+    }
+
+    let creds = load_credentials_from_dir(dir)?;
+    match refresh_stored_tokens(&creds, &tokens).await {
+        Ok(updated) => {
+            save_tokens_to_dir(dir, &updated)?;
+            Ok(updated.access_token)
+        }
+        Err(err) => {
+            if matches!(err, AuthError::AuthExpired(_)) {
+                let _ = mark_auth_expired_in_dir(dir);
+            }
+            Err(err)
+        }
+    }
+}
+
 pub async fn get_valid_access_token() -> Result<String, AuthError> {
     let dir = storage::app_data_dir().map_err(AuthError::Other)?;
 
@@ -550,43 +592,12 @@ pub async fn get_valid_access_token() -> Result<String, AuthError> {
         }
     }
 
-    // Serialize refreshes so concurrent API calls do not race Google's token endpoint.
-    let lock = REFRESH_LOCK.get_or_init(|| tauri::async_runtime::Mutex::new(()));
-    let _guard = lock.lock().await;
+    refresh_locked(&dir, None).await
+}
 
-    let tokens = match load_tokens_from_dir(&dir) {
-        Ok(Some(t)) => t,
-        Ok(None) => {
-            let _ = mark_auth_expired_in_dir(&dir);
-            return Err(AuthError::AuthExpired(
-                "Belum login Google. Silakan login ulang.".to_string(),
-            ));
-        }
-        Err(err) => {
-            if matches!(err, AuthError::AuthExpired(_)) {
-                let _ = mark_auth_expired_in_dir(&dir);
-            }
-            return Err(err);
-        }
-    };
-
-    if is_token_valid_at(&tokens, now_epoch_secs()) {
-        return Ok(tokens.access_token);
-    }
-
-    let creds = load_credentials_from_dir(&dir)?;
-    match refresh_stored_tokens(&creds, &tokens).await {
-        Ok(updated) => {
-            save_tokens_to_dir(&dir, &updated)?;
-            Ok(updated.access_token)
-        }
-        Err(err) => {
-            if matches!(err, AuthError::AuthExpired(_)) {
-                let _ = mark_auth_expired_in_dir(&dir);
-            }
-            Err(err)
-        }
-    }
+pub async fn force_refresh_access_token(failed_token: &str) -> Result<String, AuthError> {
+    let dir = storage::app_data_dir().map_err(AuthError::Other)?;
+    refresh_locked(&dir, Some(failed_token)).await
 }
 
 #[tauri::command]

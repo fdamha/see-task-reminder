@@ -4,12 +4,14 @@ import { ProjectList } from "./components/ProjectList";
 import { QuickAdd } from "./components/QuickAdd";
 import { StatusBar } from "./components/StatusBar";
 import {
+  addTask,
   collapseSidebar,
+  completeTask,
   expandSidebar,
   fetchInitialData,
-  getLocalDateString,
   getSidebarOpen,
   googleLogin,
+  isAuthExpiredError,
   loadCache,
   onPowerAutoPopup,
   onPowerSyncResume,
@@ -17,9 +19,10 @@ import {
   onTrayReloginGoogle,
   onTraySyncNow,
   reloginGoogle,
-  saveCache,
+  syncNow,
+  toggleProjectExpanded,
 } from "./lib/tauriApi";
-import type { AppCache, TaskItem } from "./types";
+import type { AppCache } from "./types";
 import "./App.css";
 
 const HOVER_EXPAND_DELAY_MS = 300;
@@ -50,6 +53,7 @@ function App() {
 
   const cacheRef = useRef<AppCache | null>(null);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const syncInFlightRef = useRef<boolean>(false);
   const reloginInFlightRef = useRef<boolean>(false);
   const hoverTimerRef = useRef<number | null>(null);
   const autoPopupTimerRef = useRef<number | null>(null);
@@ -88,53 +92,34 @@ function App() {
     }
   }, [applyCache]);
 
-  const enqueueSave = useCallback((next: AppCache): Promise<void> => {
-    const task = saveQueueRef.current.catch(() => {}).then(() => saveCache(next));
-    saveQueueRef.current = task.catch(() => {});
-    return task;
-  }, []);
-
-  const commitCache = useCallback(
-    async (
-      prev: AppCache,
-      next: AppCache,
-      errorPrefix: string
-    ): Promise<boolean> => {
-      setErrorMessage(null);
-      applyCache(next);
-      try {
-        await enqueueSave(next);
-        return true;
-      } catch (err) {
-        setErrorMessage(`${errorPrefix}: ${String(err)}`);
-        if (cacheRef.current === next) {
-          applyCache(prev);
-        } else {
-          loadCache().then(applyCache).catch(() => {});
-        }
-        return false;
+  const handleApiError = useCallback(
+    (prefix: string, err: unknown) => {
+      if (isAuthExpiredError(err)) {
+        loadCache().then(applyCache).catch(() => {});
       }
+      setErrorMessage(`${prefix}: ${String(err)}`);
     },
-    [applyCache, enqueueSave]
+    [applyCache]
   );
 
   const handleRefresh = useCallback(async () => {
-    const prev = cacheRef.current;
-    if (!prev) {
-      await loadInitial();
+    if (syncInFlightRef.current) {
       return;
     }
+    syncInFlightRef.current = true;
     setIsSyncing(true);
+    setErrorMessage(null);
     try {
-      const next: AppCache = {
-        ...prev,
-        lastSyncedAt: new Date().toISOString(),
-      };
-      await commitCache(prev, next, "Gagal menyinkronkan data");
+      const updated = await syncNow();
+      applyCache(updated);
+      setIsOffline(false);
+    } catch (err) {
+      handleApiError("Gagal menyinkronkan data", err);
     } finally {
+      syncInFlightRef.current = false;
       setIsSyncing(false);
     }
-  }, [commitCache, loadInitial]);
+  }, [applyCache, handleApiError]);
 
   const handleRelogin = useCallback(async () => {
     if (reloginInFlightRef.current) {
@@ -163,49 +148,38 @@ function App() {
 
   const handleAddTask = useCallback(
     async (projectId: string, rawTitle: string): Promise<boolean> => {
-      const prev = cacheRef.current;
       const title = rawTitle.trim();
-      if (!prev || !title) {
+      if (!cacheRef.current || !title) {
         return false;
       }
-      const newTask: TaskItem = {
-        id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        projectId,
-        title,
-        notes: null,
-        dueDate: getLocalDateString(0),
-        parentId: null,
-        completed: false,
-      };
-      const next: AppCache = {
-        ...prev,
-        tasks: [...prev.tasks, newTask],
-        lastUsedProjectId: projectId,
-        expandedProjects: {
-          ...prev.expandedProjects,
-          [projectId]: true,
-        },
-      };
-      return commitCache(prev, next, "Gagal menyimpan tugas baru");
+      setErrorMessage(null);
+      try {
+        const updated = await addTask(projectId, title);
+        applyCache(updated);
+        return true;
+      } catch (err) {
+        handleApiError("Gagal menyimpan tugas baru", err);
+        return false;
+      }
     },
-    [commitCache]
+    [applyCache, handleApiError]
   );
 
   const handleCompleteTask = useCallback(
     async (taskId: string) => {
-      const prev = cacheRef.current;
-      if (!prev) {
+      const task = cacheRef.current?.tasks.find((t) => t.id === taskId);
+      if (!task) {
         return;
       }
-      const next: AppCache = {
-        ...prev,
-        tasks: prev.tasks.map((task) =>
-          task.id === taskId ? { ...task, completed: true } : task
-        ),
-      };
-      await commitCache(prev, next, "Gagal menandai tugas selesai");
+      setErrorMessage(null);
+      try {
+        const updated = await completeTask(task.projectId, taskId);
+        applyCache(updated);
+      } catch (err) {
+        handleApiError("Gagal menandai tugas selesai", err);
+      }
     },
-    [commitCache]
+    [applyCache, handleApiError]
   );
 
   const handleToggleProject = useCallback(
@@ -214,17 +188,23 @@ function App() {
       if (!prev) {
         return;
       }
-      const currentlyOpen = prev.expandedProjects[projectId] ?? true;
-      const next: AppCache = {
-        ...prev,
-        expandedProjects: {
-          ...prev.expandedProjects,
-          [projectId]: !currentlyOpen,
-        },
-      };
-      await commitCache(prev, next, "Gagal menyimpan status proyek");
+      setErrorMessage(null);
+      const run = saveQueueRef.current
+        .catch(() => {})
+        .then(async () => {
+          const base = cacheRef.current ?? prev;
+          const updated = await toggleProjectExpanded(base, projectId);
+          applyCache(updated);
+        });
+      saveQueueRef.current = run.catch(() => {});
+      try {
+        await run;
+      } catch (err) {
+        setErrorMessage(`Gagal menyimpan status proyek: ${String(err)}`);
+        loadCache().then(applyCache).catch(() => {});
+      }
     },
-    [commitCache]
+    [applyCache]
   );
 
   const cancelAutoPopup = useCallback(() => {
