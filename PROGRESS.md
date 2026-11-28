@@ -3,15 +3,15 @@
 Update this file at the end of every execution session so the next agent (Antigravity, Claude Code, Codex) resumes without re-discovering state.
 
 ## Current Status
-- **Active Phase:** Phase 1 & Phase 2 (Manual Setup)
-- **Next Action:** User installs Microsoft C++ Build Tools + Rust (`rustup-init.exe`), restarts Windows, and prepares Google Cloud `credentials.json`.
+- **Active Phase:** Phase 3 — UI Shell & Window Behavior (Dummy Data)
+- **Next Action:** Scaffold Tauri v2 (React + TypeScript + Tailwind) + `tauri-plugin-single-instance` and verify `npm run tauri dev`.
 
 ## Environment Check (Last Verified)
-- `git`: installed (`2.56.0`) — repo initialized with `.gitignore`
+- `git`: installed (`2.56.0`) — repo initialized with `.gitignore` and initial commit (`2bb4709`)
 - `node`: installed (`v24.22.1`)
 - WebView2 Runtime: installed (`158.0.4370.45`)
-- `rustc` / `cargo`: **not installed yet**
-- Microsoft C++ Build Tools: **not installed yet**
+- `rustc` / `cargo`: installed (`1.100.1`)
+- Microsoft C++ Build Tools: installed (`vswhere.exe` verified)
 
 ## Phase Checklist
 
@@ -23,9 +23,9 @@ Update this file at the end of every execution session so the next agent (Antigr
 
 ### Phase 2 — Tauri Prerequisites
 - [x] Git & Node.js installed
-- [ ] Install Microsoft C++ Build Tools (*Desktop development with C++*)
-- [ ] Install Rust (`rustup-init.exe`)
-- [ ] Restart Windows & verify `rustc --version` and `cargo --version`
+- [x] Install Microsoft C++ Build Tools (*Desktop development with C++*)
+- [x] Install Rust (`rustup-init.exe`)
+- [x] Restart Windows & verify `rustc --version` and `cargo --version`
 
 ### Phase 3 — UI Shell & Window Behavior (Dummy Data, 2–3 day timebox)
 - [x] `git init` + `.gitignore` + initial commit
@@ -46,3 +46,4 @@ Update this file at the end of every execution session so the next agent (Antigr
 
 ## Handoff Log
 - **2026-11-28:** Locked full specification via `/grill-me`, documented modular architecture in `rangkuman diskusi.md`, and created cross-agent docs (`AGENTS.md`, `CLAUDE.md`, `PROGRESS.md`).
+- **2026-11-28:** Verified Phase 2 prerequisites (`rustc 1.100.1`, `cargo 1.100.1`, Microsoft C++ Build Tools, WebView2 `158.0.4370.45`). Ready to scaffold Tauri v2 (Phase 3).
