@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronRight, FileText, Trash2 } from "lucide-react";
-import { getLocalDateString } from "../lib/tauriApi";
+import { getLocalDateString, prefersReducedMotion } from "../lib/tauriApi";
 import type { Project, TaskItem } from "../types";
 
 interface ProjectListProps {
@@ -77,14 +77,6 @@ function resolveColorPreset(colorKey: string | undefined): ColorPreset {
 const COMPLETE_STRIKE_MS = 850;
 const COMPLETE_EXIT_MS = 200;
 const TRASH_EXIT_MS = 180;
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
 const SHORT_MONTHS = [
   "Jan",
   "Feb",

@@ -157,7 +157,6 @@ pub fn remove_offline_op(queue: &mut Vec<OfflineOp>, target: &OfflineOp) -> bool
 
 pub fn cancel_offline_create_in_dir(
     dir: &Path,
-    _project_id: &str,
     task_id: &str,
 ) -> Result<Option<AppCache>, String> {
     let _guard = CACHE_WRITE_LOCK
@@ -210,15 +209,10 @@ pub fn set_project_expanded_in_dir(
     })
 }
 
+const VALID_PROJECT_COLORS: &[&str] = &["blue", "sage", "amber", "coral", "plum", "teal"];
+
 fn is_valid_project_color(value: &str) -> bool {
-    if let Some(hex) = value.strip_prefix('#') {
-        return (hex.len() == 3 || hex.len() == 6) && hex.bytes().all(|b| b.is_ascii_hexdigit());
-    }
-    !value.is_empty()
-        && value.len() <= 24
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+    VALID_PROJECT_COLORS.contains(&value)
 }
 
 pub fn set_project_color_in_dir(
@@ -540,10 +534,10 @@ mod tests {
         assert!(!has_pending_offline_create(&cache.offline_queue, "remote-1"));
 
         let untouched =
-            cancel_offline_create_in_dir(&dir, "p1", "remote-1").expect("non-offline check");
+            cancel_offline_create_in_dir(&dir, "remote-1").expect("non-offline check");
         assert!(untouched.is_none());
 
-        let updated = cancel_offline_create_in_dir(&dir, "p1", "offline-1")
+        let updated = cancel_offline_create_in_dir(&dir, "offline-1")
             .expect("cancel offline create")
             .expect("should cancel");
         assert!(!has_pending_offline_create(&updated.offline_queue, "offline-1"));
@@ -670,9 +664,17 @@ mod tests {
             Some("amber")
         );
 
-        let invalid =
-            set_project_color_in_dir(&dir, "p1".to_string(), Some("bad color!".to_string()));
-        assert!(invalid.is_err());
+        for preset in ["blue", "sage", "amber", "coral", "plum", "teal"] {
+            let res = set_project_color_in_dir(&dir, "p1".to_string(), Some(preset.to_string()))
+                .expect("set valid preset color");
+            assert_eq!(res.project_colors.get("p1").map(String::as_str), Some(preset));
+        }
+
+        for rejected in ["#4ea8de", "#fff", "bad color!", "unknown"] {
+            let invalid =
+                set_project_color_in_dir(&dir, "p1".to_string(), Some(rejected.to_string()));
+            assert!(invalid.is_err(), "expected {rejected} to be rejected");
+        }
 
         let cleared_none =
             set_project_color_in_dir(&dir, "p1".to_string(), None).expect("clear with None");

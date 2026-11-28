@@ -677,7 +677,7 @@ where
     F: FnOnce(String, String) -> Fut,
     Fut: Future<Output = Result<(), ApiError>>,
 {
-    if let Some(cache) = storage::cancel_offline_create_in_dir(dir, &project_id, &task_id)? {
+    if let Some(cache) = storage::cancel_offline_create_in_dir(dir, &task_id)? {
         return Ok(WriteResult {
             cache,
             queued_offline: false,

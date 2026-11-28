@@ -25,6 +25,7 @@ import {
   onSidebarStateChanged,
   onTrayReloginGoogle,
   onTraySyncNow,
+  prefersReducedMotion,
   reloginGoogle,
   setPinned,
   setProjectColor,
@@ -32,6 +33,9 @@ import {
   shouldRunSync,
   syncNow,
   toggleProjectExpanded,
+  transitionMorphPhase,
+  type MorphEvent,
+  type MorphPhase,
   type SyncSource,
 } from "./lib/tauriApi";
 import type { AppCache, TaskItem } from "./types";
@@ -47,38 +51,7 @@ const CLOSE_MORPH_DURATION_MS = 240;
 const UNDO_DELETE_MS = 3000;
 const RECENT_ADD_HIGHLIGHT_MS = 300;
 
-export type MorphPhase = "closed" | "open" | "closing";
-export type MorphEvent =
-  | "rustOpen"
-  | "rustClosed"
-  | "startClosing"
-  | "cancelClosing"
-  | "collapseFailed";
-
-export function transitionMorphPhase(
-  current: MorphPhase,
-  event: MorphEvent
-): MorphPhase {
-  switch (event) {
-    case "rustOpen":
-      return "open";
-    case "rustClosed":
-      return "closed";
-    case "startClosing":
-      return current === "open" ? "closing" : current;
-    case "cancelClosing":
-    case "collapseFailed":
-      return current === "closing" ? "open" : current;
-  }
-}
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
+export { transitionMorphPhase, type MorphEvent, type MorphPhase };
 
 function isEditableElementFocused(): boolean {
   const el = document.activeElement;
@@ -123,11 +96,7 @@ function App() {
   const reloginInFlightRef = useRef<boolean>(false);
   const hoverTimerRef = useRef<number | null>(null);
   const mouseLeaveTimerRef = useRef<number | null>(null);
-  const mouseLeaveRemainingMsRef = useRef<number>(0);
-  const mouseLeaveLastTickRef = useRef<number>(0);
   const autoPopupTimerRef = useRef<number | null>(null);
-  const autoPopupRemainingMsRef = useRef<number>(0);
-  const autoPopupLastTickRef = useRef<number>(0);
   const isSidebarHoveredRef = useRef<boolean>(false);
   const isPinnedRef = useRef<boolean>(false);
   const lastKeystrokeAtRef = useRef<number>(0);
@@ -221,7 +190,7 @@ function App() {
         return;
       }
 
-      if (syncInFlightRef.current) {
+      if (syncInFlightRef.current || pendingDeleteRef.current !== null) {
         pendingSyncRef.current = coalescePendingSync(
           activeSyncSourceRef.current,
           pendingSyncRef.current,
@@ -236,6 +205,14 @@ function App() {
       let source: SyncSource | null = initialSource;
       try {
         while (source !== null) {
+          if (pendingDeleteRef.current !== null) {
+            pendingSyncRef.current = coalescePendingSync(
+              null,
+              pendingSyncRef.current,
+              source
+            );
+            break;
+          }
           activeSyncSourceRef.current = source;
 
           if (
@@ -309,7 +286,9 @@ function App() {
         }
       } finally {
         activeSyncSourceRef.current = null;
-        pendingSyncRef.current = null;
+        if (!isMountedRef.current) {
+          pendingSyncRef.current = null;
+        }
         syncInFlightRef.current = false;
         if (isMountedRef.current) {
           setIsSyncing(false);
@@ -476,6 +455,14 @@ function App() {
     [applyCache, handleApiError]
   );
 
+  const flushPendingSync = useCallback(() => {
+    const queued = pendingSyncRef.current;
+    if (queued && pendingDeleteRef.current === null && isMountedRef.current) {
+      pendingSyncRef.current = null;
+      void runSync(queued);
+    }
+  }, [runSync]);
+
   const commitPendingDelete = useCallback(() => {
     if (undoTimerRef.current !== null) {
       window.clearTimeout(undoTimerRef.current);
@@ -488,6 +475,12 @@ function App() {
     pendingDeleteRef.current = null;
     if (isMountedRef.current) {
       setPendingDelete(null);
+      if (cacheRef.current) {
+        applyCache({
+          ...cacheRef.current,
+          tasks: cacheRef.current.tasks.filter((t) => t.id !== pending.id),
+        });
+      }
     }
 
     const wasPendingOfflineCreate =
@@ -514,8 +507,11 @@ function App() {
         }
         loadCache().then(applyCache).catch(() => {});
         handleApiError("Gagal menghapus tugas", err);
+      })
+      .finally(() => {
+        flushPendingSync();
       });
-  }, [applyCache, handleApiError]);
+  }, [applyCache, flushPendingSync, handleApiError]);
 
   const handleRequestDeleteTask = useCallback(
     (task: TaskItem) => {
@@ -542,7 +538,8 @@ function App() {
     }
     pendingDeleteRef.current = null;
     setPendingDelete(null);
-  }, []);
+    flushPendingSync();
+  }, [flushPendingSync]);
 
   const handleToggleProject = useCallback(
     async (projectId: string) => {
@@ -601,76 +598,46 @@ function App() {
     [applyCache]
   );
 
-  const cancelMouseLeaveClose = useCallback(() => {
-    if (mouseLeaveTimerRef.current !== null) {
-      window.clearInterval(mouseLeaveTimerRef.current);
-      mouseLeaveTimerRef.current = null;
+  const clearIntervalRef = useCallback((ref: { current: number | null }) => {
+    if (ref.current !== null) {
+      window.clearInterval(ref.current);
+      ref.current = null;
     }
-    mouseLeaveRemainingMsRef.current = 0;
   }, []);
 
-  const startMouseLeaveClose = useCallback(() => {
-    cancelMouseLeaveClose();
-    if (isPinnedRef.current) {
-      return;
+  const clearHoverTimer = useCallback(() => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
     }
-    mouseLeaveRemainingMsRef.current = MOUSE_LEAVE_CLOSE_DELAY_MS;
-    mouseLeaveLastTickRef.current = Date.now();
-
-    mouseLeaveTimerRef.current = window.setInterval(() => {
-      if (isPinnedRef.current || isSidebarHoveredRef.current) {
-        cancelMouseLeaveClose();
-        return;
-      }
-
-      const now = Date.now();
-      const elapsed = Math.min(now - mouseLeaveLastTickRef.current, 1000);
-      mouseLeaveLastTickRef.current = now;
-
-      const isTyping =
-        isEditableElementFocused() ||
-        now - lastKeystrokeAtRef.current < TYPING_GRACE_MS;
-
-      if (
-        shouldPauseAutoClose({
-          isPinned: isPinnedRef.current,
-          isHovered: isSidebarHoveredRef.current,
-          isTyping,
-          hasPendingUndo: pendingDeleteRef.current !== null,
-        })
-      ) {
-        return;
-      }
-
-      mouseLeaveRemainingMsRef.current -= elapsed;
-      if (mouseLeaveRemainingMsRef.current <= 0) {
-        cancelMouseLeaveClose();
-        requestAnimatedCollapse();
-      }
-    }, MOUSE_LEAVE_TICK_MS);
-  }, [cancelMouseLeaveClose, requestAnimatedCollapse]);
-
-  const cancelAutoPopup = useCallback(() => {
-    if (autoPopupTimerRef.current !== null) {
-      window.clearInterval(autoPopupTimerRef.current);
-      autoPopupTimerRef.current = null;
-    }
-    autoPopupRemainingMsRef.current = 0;
   }, []);
 
-  const startAutoPopup = useCallback(
-    (durationSeconds: number) => {
-      cancelAutoPopup();
-      if (durationSeconds <= 0) {
+  const startPausableCollapse = useCallback(
+    (
+      timerRef: { current: number | null },
+      durationMs: number,
+      tickMs: number,
+      cancelWhenActive: boolean
+    ) => {
+      clearIntervalRef(timerRef);
+      if (durationMs <= 0) {
         return;
       }
-      autoPopupRemainingMsRef.current = durationSeconds * 1000;
-      autoPopupLastTickRef.current = Date.now();
+      let remainingMs = durationMs;
+      let lastTickAt = Date.now();
 
-      autoPopupTimerRef.current = window.setInterval(() => {
+      timerRef.current = window.setInterval(() => {
+        if (
+          cancelWhenActive &&
+          (isPinnedRef.current || isSidebarHoveredRef.current)
+        ) {
+          clearIntervalRef(timerRef);
+          return;
+        }
+
         const now = Date.now();
-        const elapsed = Math.min(now - autoPopupLastTickRef.current, 1000);
-        autoPopupLastTickRef.current = now;
+        const elapsed = Math.min(now - lastTickAt, 1000);
+        lastTickAt = now;
 
         const isTyping =
           isEditableElementFocused() ||
@@ -687,14 +654,47 @@ function App() {
           return;
         }
 
-        autoPopupRemainingMsRef.current -= elapsed;
-        if (autoPopupRemainingMsRef.current <= 0) {
-          cancelAutoPopup();
+        remainingMs -= elapsed;
+        if (remainingMs <= 0) {
+          clearIntervalRef(timerRef);
           requestAnimatedCollapse();
         }
-      }, AUTO_POPUP_TICK_MS);
+      }, tickMs);
     },
-    [cancelAutoPopup, requestAnimatedCollapse]
+    [clearIntervalRef, requestAnimatedCollapse]
+  );
+
+  const cancelMouseLeaveClose = useCallback(() => {
+    clearIntervalRef(mouseLeaveTimerRef);
+  }, [clearIntervalRef]);
+
+  const startMouseLeaveClose = useCallback(() => {
+    if (isPinnedRef.current) {
+      cancelMouseLeaveClose();
+      return;
+    }
+    startPausableCollapse(
+      mouseLeaveTimerRef,
+      MOUSE_LEAVE_CLOSE_DELAY_MS,
+      MOUSE_LEAVE_TICK_MS,
+      true
+    );
+  }, [cancelMouseLeaveClose, startPausableCollapse]);
+
+  const cancelAutoPopup = useCallback(() => {
+    clearIntervalRef(autoPopupTimerRef);
+  }, [clearIntervalRef]);
+
+  const startAutoPopup = useCallback(
+    (durationSeconds: number) => {
+      startPausableCollapse(
+        autoPopupTimerRef,
+        durationSeconds * 1000,
+        AUTO_POPUP_TICK_MS,
+        false
+      );
+    },
+    [startPausableCollapse]
   );
 
   const commitPendingDeleteRef = useRef(commitPendingDelete);
@@ -763,6 +763,7 @@ function App() {
 
     onSidebarStateChanged((open) => {
       if (!disposed) {
+        clearHoverTimer();
         clearCloseAnimTimer();
         applyMorphEvent(open ? "rustOpen" : "rustClosed");
         if (!open) {
@@ -859,15 +860,14 @@ function App() {
       clearCloseAnimTimer();
       cancelMouseLeaveClose();
       cancelAutoPopup();
-      if (hoverTimerRef.current !== null) {
-        window.clearTimeout(hoverTimerRef.current);
-      }
+      clearHoverTimer();
     };
   }, [
     applyMorphEvent,
     cancelAutoPopup,
     cancelMouseLeaveClose,
     clearCloseAnimTimer,
+    clearHoverTimer,
     handleRefresh,
     handleRelogin,
     runSync,
@@ -877,20 +877,26 @@ function App() {
   ]);
 
   const handleNotchEnter = () => {
-    if (hoverTimerRef.current !== null) {
-      window.clearTimeout(hoverTimerRef.current);
-    }
+    clearHoverTimer();
     hoverTimerRef.current = window.setTimeout(() => {
       hoverTimerRef.current = null;
-      expandSidebar(false).catch(() => {});
+      expandSidebar(false)
+        .then((opened) => {
+          if (
+            opened &&
+            isMountedRef.current &&
+            !isPinnedRef.current &&
+            !isSidebarHoveredRef.current
+          ) {
+            startMouseLeaveClose();
+          }
+        })
+        .catch(() => {});
     }, HOVER_EXPAND_DELAY_MS);
   };
 
   const handleNotchLeave = () => {
-    if (hoverTimerRef.current !== null) {
-      window.clearTimeout(hoverTimerRef.current);
-      hoverTimerRef.current = null;
-    }
+    clearHoverTimer();
   };
 
   const handleNotchClick = () => {
@@ -905,6 +911,7 @@ function App() {
     setIsPinned(next);
     if (next) {
       cancelMouseLeaveClose();
+      cancelAutoPopup();
     }
     setPinned(next)
       .then((confirmed) => {

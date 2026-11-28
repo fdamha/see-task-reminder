@@ -112,6 +112,39 @@ export function countOverdueAndTodayTasks(
   return count;
 }
 
+export type MorphPhase = "closed" | "open" | "closing";
+export type MorphEvent =
+  | "rustOpen"
+  | "rustClosed"
+  | "startClosing"
+  | "cancelClosing"
+  | "collapseFailed";
+
+export function transitionMorphPhase(
+  current: MorphPhase,
+  event: MorphEvent
+): MorphPhase {
+  switch (event) {
+    case "rustOpen":
+      return "open";
+    case "rustClosed":
+      return "closed";
+    case "startClosing":
+      return current === "open" ? "closing" : current;
+    case "cancelClosing":
+    case "collapseFailed":
+      return current === "closing" ? "open" : current;
+  }
+}
+
+export function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
 export function shouldPauseAutoClose(state: {
   isPinned: boolean;
   isHovered: boolean;
