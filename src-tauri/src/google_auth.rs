@@ -583,16 +583,19 @@ async fn refresh_locked(
     }
 }
 
-pub async fn get_valid_access_token() -> Result<String, AuthError> {
-    let dir = storage::app_data_dir().map_err(AuthError::Other)?;
-
-    if let Some(tokens) = load_tokens_from_dir(&dir)? {
+async fn get_valid_access_token_in_dir(dir: &Path) -> Result<String, AuthError> {
+    if let Ok(Some(tokens)) = load_tokens_from_dir(dir) {
         if is_token_valid_at(&tokens, now_epoch_secs()) {
             return Ok(tokens.access_token);
         }
     }
 
-    refresh_locked(&dir, None).await
+    refresh_locked(dir, None).await
+}
+
+pub async fn get_valid_access_token() -> Result<String, AuthError> {
+    let dir = storage::app_data_dir().map_err(AuthError::Other)?;
+    get_valid_access_token_in_dir(&dir).await
 }
 
 pub async fn force_refresh_access_token(failed_token: &str) -> Result<String, AuthError> {
@@ -641,6 +644,9 @@ pub async fn google_login(app: tauri::AppHandle) -> Result<AuthStatus, String> {
         .await
         .map_err(|e| e.to_string())?;
 
+    // Hold REFRESH_LOCK while committing fresh tokens so an in-flight refresh cannot overwrite them.
+    let lock = REFRESH_LOCK.get_or_init(|| tauri::async_runtime::Mutex::new(()));
+    let _refresh_guard = lock.lock().await;
     save_tokens_to_dir(&dir, &tokens).map_err(|e| e.to_string())?;
     storage::update_cache_auth_expired_in_dir(&dir, false)?;
 
@@ -826,6 +832,33 @@ mod tests {
         assert!(after.auth_expired);
         assert_eq!(after.projects, cache.projects);
         assert_eq!(after.tasks, cache.tasks);
+        assert_eq!(after.offline_queue, cache.offline_queue);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupt_tokens_file_marks_auth_expired_without_wiping_cache() {
+        let dir = make_temp_dir("corrupt_tokens");
+        fs::write(dir.join(TOKENS_FILE_NAME), "{ invalid json").expect("write corrupt tokens");
+
+        let cache = AppCache {
+            offline_queue: vec![OfflineOp::CreateTask {
+                temp_id: "offline-1".to_string(),
+                project_id: "p1".to_string(),
+                title: "Tetap aman".to_string(),
+                due_date: None,
+            }],
+            auth_expired: false,
+            ..AppCache::default()
+        };
+        storage::save_cache_to_dir(&dir, &cache).expect("save cache");
+
+        let err = tauri::async_runtime::block_on(get_valid_access_token_in_dir(&dir));
+        assert!(matches!(err, Err(AuthError::AuthExpired(_))));
+
+        let after = storage::load_cache_from_dir(&dir).expect("reload cache");
+        assert!(after.auth_expired);
         assert_eq!(after.offline_queue, cache.offline_queue);
 
         let _ = fs::remove_dir_all(&dir);

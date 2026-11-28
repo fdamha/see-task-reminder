@@ -156,18 +156,13 @@ export function completeTask(
   return invoke<WriteResult>("complete_task", { projectId, taskId });
 }
 
-export async function toggleProjectExpanded(
+export function toggleProjectExpanded(
   current: AppCache,
   projectId: string
 ): Promise<AppCache> {
   const currentlyOpen = current.expandedProjects[projectId] ?? true;
-  const updated: AppCache = {
-    ...current,
-    expandedProjects: {
-      ...current.expandedProjects,
-      [projectId]: !currentlyOpen,
-    },
-  };
-  await saveCache(updated);
-  return updated;
+  return invoke<AppCache>("set_project_expanded", {
+    projectId,
+    expanded: !currentlyOpen,
+  });
 }

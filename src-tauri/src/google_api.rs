@@ -590,7 +590,7 @@ where
 async fn flush_offline_queue_with<F, Fut>(dir: &Path, mut execute: F) -> Result<(), ApiError>
 where
     F: FnMut(OfflineOp) -> Fut,
-    Fut: Future<Output = Result<(), ApiError>>,
+    Fut: Future<Output = Result<Option<TaskItem>, ApiError>>,
 {
     loop {
         let next_op = {
@@ -602,10 +602,28 @@ where
         };
 
         match execute(op.clone()).await {
-            Ok(()) | Err(ApiError::NotFound(_)) => {
-                // Remove each flushed op immediately so a mid-flush network drop never duplicates it.
+            Ok(created_task) => {
+                // Remove each flushed op immediately (and swap temp_id -> real Google ID) so a mid-flush failure never duplicates or orphans it.
                 storage::update_cache_in_dir(dir, |cache| {
                     storage::remove_offline_op(&mut cache.offline_queue, &op);
+                    if let (OfflineOp::CreateTask { temp_id, .. }, Some(created)) =
+                        (&op, created_task.clone())
+                    {
+                        if let Some(existing) = cache.tasks.iter_mut().find(|t| t.id == *temp_id) {
+                            *existing = created;
+                        } else if !cache.tasks.iter().any(|t| t.id == created.id) {
+                            cache.tasks.push(created);
+                        }
+                    }
+                })
+                .map_err(ApiError::Other)?;
+            }
+            Err(ApiError::NotFound(_)) => {
+                storage::update_cache_in_dir(dir, |cache| {
+                    storage::remove_offline_op(&mut cache.offline_queue, &op);
+                    if let OfflineOp::CreateTask { temp_id, .. } = &op {
+                        cache.tasks.retain(|t| t.id != *temp_id);
+                    }
                 })
                 .map_err(ApiError::Other)?;
             }
@@ -688,11 +706,13 @@ pub async fn sync_google_data() -> Result<AppCache, String> {
                         ..
                     } => create_task_remote(&token, &project_id, &title, due_date.as_deref())
                         .await
-                        .map(|_| ()),
+                        .map(Some),
                     OfflineOp::CompleteTask {
                         project_id,
                         task_id,
-                    } => complete_task_remote(&token, &project_id, &task_id).await,
+                    } => complete_task_remote(&token, &project_id, &task_id)
+                        .await
+                        .map(|()| None),
                 }
             }
         })
@@ -724,6 +744,7 @@ pub async fn create_task(
     title: String,
     due_date: Option<String>,
 ) -> Result<WriteResult, String> {
+    let _sync_guard = sync_lock().lock().await;
     let dir = storage::app_data_dir()?;
     let trimmed_title = title.trim().to_string();
     if trimmed_title.is_empty() {
@@ -759,9 +780,13 @@ pub async fn create_task(
                 queued_offline: false,
             })
         }
-        Err(ApiError::Network(_)) => {
+        Err(ref err @ (ApiError::Network(_) | ApiError::AuthExpired(_))) => {
+            let is_network = matches!(err, ApiError::Network(_));
             let temp_id = next_offline_temp_id();
             let cache = storage::update_cache_in_dir(&dir, |cache| {
+                if !is_network {
+                    cache.auth_expired = true;
+                }
                 storage::enqueue_create(
                     &mut cache.offline_queue,
                     temp_id.clone(),
@@ -783,35 +808,7 @@ pub async fn create_task(
             })?;
             Ok(WriteResult {
                 cache,
-                queued_offline: true,
-            })
-        }
-        Err(ApiError::AuthExpired(_)) => {
-            let temp_id = next_offline_temp_id();
-            let cache = storage::update_cache_in_dir(&dir, |cache| {
-                cache.auth_expired = true;
-                storage::enqueue_create(
-                    &mut cache.offline_queue,
-                    temp_id.clone(),
-                    project_id.clone(),
-                    trimmed_title.clone(),
-                    normalized_due.clone(),
-                );
-                cache.tasks.push(TaskItem {
-                    id: temp_id,
-                    project_id: project_id.clone(),
-                    title: trimmed_title,
-                    notes: None,
-                    due_date: normalized_due,
-                    parent_id: None,
-                    completed: false,
-                });
-                cache.last_used_project_id = Some(project_id.clone());
-                cache.expanded_projects.insert(project_id, true);
-            })?;
-            Ok(WriteResult {
-                cache,
-                queued_offline: false,
+                queued_offline: is_network,
             })
         }
         Err(err) => Err(err.to_string()),
@@ -820,6 +817,7 @@ pub async fn create_task(
 
 #[tauri::command]
 pub async fn complete_task(project_id: String, task_id: String) -> Result<WriteResult, String> {
+    let _sync_guard = sync_lock().lock().await;
     let dir = storage::app_data_dir()?;
     complete_task_in_dir_with(&dir, project_id, task_id, |pid, tid| async move {
         with_auth_retry(move |token| {
@@ -1048,7 +1046,7 @@ mod tests {
         let mut executed = Vec::new();
         let result = tauri::async_runtime::block_on(flush_offline_queue_with(&dir, |op| {
             executed.push(op);
-            async { Ok(()) }
+            async { Ok(None) }
         }));
 
         assert!(result.is_ok());
@@ -1072,6 +1070,15 @@ mod tests {
             "Op pertama".to_string(),
             None,
         );
+        cache.tasks.push(TaskItem {
+            id: "offline-1".to_string(),
+            project_id: "list-1".to_string(),
+            title: "Op pertama".to_string(),
+            notes: None,
+            due_date: None,
+            parent_id: None,
+            completed: false,
+        });
         storage::enqueue_complete(
             &mut cache.offline_queue,
             "list-1".to_string(),
@@ -1094,7 +1101,15 @@ mod tests {
                 if current == 2 {
                     Err(ApiError::Network("timeout".to_string()))
                 } else {
-                    Ok(())
+                    Ok(Some(TaskItem {
+                        id: "google-real-1".to_string(),
+                        project_id: "list-1".to_string(),
+                        title: "Op pertama".to_string(),
+                        notes: None,
+                        due_date: None,
+                        parent_id: None,
+                        completed: false,
+                    }))
                 }
             }
         }));
@@ -1103,6 +1118,8 @@ mod tests {
         assert_eq!(call_count, 2);
 
         let after = storage::load_cache_from_dir(&dir).expect("reload cache");
+        assert_eq!(after.tasks.len(), 1);
+        assert_eq!(after.tasks[0].id, "google-real-1");
         assert_eq!(
             after.offline_queue,
             vec![

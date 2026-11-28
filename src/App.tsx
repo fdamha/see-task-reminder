@@ -159,24 +159,40 @@ function App() {
               return;
             }
             if (isAuthExpiredError(err)) {
-              loadCache().then(applyCache).catch(() => {});
-              setErrorMessage(null);
+              try {
+                const reloaded = await loadCache();
+                if (isMountedRef.current) {
+                  applyCache(reloaded);
+                }
+              } catch {
+                // Keep current cached view if reload fails.
+              }
+              if (isMountedRef.current) {
+                setErrorMessage(null);
+              }
               pendingSyncRef.current = null;
               break;
             }
+            try {
+              const reloaded = await loadCache();
+              if (isMountedRef.current) {
+                applyCache(reloaded);
+              }
+            } catch {
+              // Keep current cached view if reload fails.
+            }
+            if (!isMountedRef.current) {
+              return;
+            }
             if (isNetworkError(err)) {
               setIsOffline(true);
-              loadCache().then(applyCache).catch(() => {});
               if (source === "manual") {
                 setErrorMessage(
                   "Tidak dapat terhubung ke Google. Memakai data lokal."
                 );
               }
-            } else {
-              loadCache().then(applyCache).catch(() => {});
-              if (source === "manual") {
-                setErrorMessage(`Gagal menyinkronkan data: ${String(err)}`);
-              }
+            } else if (source === "manual") {
+              setErrorMessage(`Gagal menyinkronkan data: ${String(err)}`);
             }
           }
 

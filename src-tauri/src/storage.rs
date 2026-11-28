@@ -175,6 +175,16 @@ pub fn apply_pending_offline_ops(tasks: &mut Vec<TaskItem>, queue: &[OfflineOp])
     }
 }
 
+pub fn set_project_expanded_in_dir(
+    dir: &Path,
+    project_id: String,
+    expanded: bool,
+) -> Result<AppCache, String> {
+    update_cache_in_dir(dir, |cache| {
+        cache.expanded_projects.insert(project_id, expanded);
+    })
+}
+
 #[tauri::command]
 pub fn load_cache() -> Result<AppCache, String> {
     let dir = app_data_dir()?;
@@ -185,6 +195,12 @@ pub fn load_cache() -> Result<AppCache, String> {
 pub fn save_cache(cache: AppCache) -> Result<(), String> {
     let dir = app_data_dir()?;
     save_cache_to_dir(&dir, &cache)
+}
+
+#[tauri::command]
+pub fn set_project_expanded(project_id: String, expanded: bool) -> Result<AppCache, String> {
+    let dir = app_data_dir()?;
+    set_project_expanded_in_dir(&dir, project_id, expanded)
 }
 
 #[cfg(test)]
@@ -428,5 +444,35 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn set_project_expanded_preserves_tasks_and_offline_queue() {
+        let dir = make_temp_dir("set_project_expanded");
+        let seed = AppCache {
+            tasks: vec![TaskItem {
+                id: "remote-1".to_string(),
+                project_id: "p1".to_string(),
+                title: "Keep me".to_string(),
+                notes: None,
+                due_date: None,
+                parent_id: None,
+                completed: false,
+            }],
+            offline_queue: vec![OfflineOp::CompleteTask {
+                project_id: "p1".to_string(),
+                task_id: "remote-9".to_string(),
+            }],
+            ..AppCache::default()
+        };
+        save_cache_to_dir(&dir, &seed).expect("save seed cache");
+
+        let updated =
+            set_project_expanded_in_dir(&dir, "p1".to_string(), false).expect("toggle expanded");
+        assert_eq!(updated.expanded_projects.get("p1"), Some(&false));
+        assert_eq!(updated.tasks, seed.tasks);
+        assert_eq!(updated.offline_queue, seed.offline_queue);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -39,6 +39,7 @@ pub fn run() {
             window_ctrl::get_sidebar_open,
             storage::load_cache,
             storage::save_cache,
+            storage::set_project_expanded,
             google_auth::google_login,
             google_auth::get_auth_status,
             google_api::sync_google_data,
