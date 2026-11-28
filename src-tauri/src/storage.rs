@@ -35,10 +35,7 @@ pub fn load_cache_from_dir(dir: &Path) -> Result<AppCache, String> {
     }
 }
 
-pub fn save_cache_to_dir(dir: &Path, cache: &AppCache) -> Result<(), String> {
-    let _guard = CACHE_WRITE_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+fn write_cache_unlocked(dir: &Path, cache: &AppCache) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| format!("Failed to create cache dir: {e}"))?;
     let json = serde_json::to_string_pretty(cache)
         .map_err(|e| format!("Failed to serialize cache: {e}"))?;
@@ -49,6 +46,22 @@ pub fn save_cache_to_dir(dir: &Path, cache: &AppCache) -> Result<(), String> {
     fs::write(&tmp_path, json).map_err(|e| format!("Failed to write temp cache: {e}"))?;
     fs::rename(&tmp_path, &target_path).map_err(|e| format!("Failed to commit cache: {e}"))?;
     Ok(())
+}
+
+pub fn save_cache_to_dir(dir: &Path, cache: &AppCache) -> Result<(), String> {
+    let _guard = CACHE_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    write_cache_unlocked(dir, cache)
+}
+
+pub fn update_cache_auth_expired_in_dir(dir: &Path, expired: bool) -> Result<(), String> {
+    let _guard = CACHE_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut cache = load_cache_from_dir(dir)?;
+    cache.auth_expired = expired;
+    write_cache_unlocked(dir, &cache)
 }
 
 // Phase 4 offline sync queue helpers (unit-tested in Phase 3.4).

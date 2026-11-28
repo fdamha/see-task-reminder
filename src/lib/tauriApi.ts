@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { AppCache, TaskItem } from "../types";
+import type { AppCache, AuthStatus, TaskItem } from "../types";
 
 export function ping(): Promise<string> {
   return invoke<string>("ping");
@@ -68,6 +68,14 @@ export function loadCache(): Promise<AppCache> {
 
 export function saveCache(cache: AppCache): Promise<void> {
   return invoke<void>("save_cache", { cache });
+}
+
+export function googleLogin(): Promise<AuthStatus> {
+  return invoke<AuthStatus>("google_login");
+}
+
+export function getAuthStatus(): Promise<AuthStatus> {
+  return invoke<AuthStatus>("get_auth_status");
 }
 
 export function getLocalDateString(offsetDays = 0): string {
@@ -231,13 +239,11 @@ export async function syncNow(current: AppCache): Promise<AppCache> {
 }
 
 export async function reloginGoogle(current: AppCache): Promise<AppCache> {
-  const updated: AppCache = {
+  const status = await googleLogin();
+  return {
     ...current,
-    authExpired: false,
-    lastSyncedAt: new Date().toISOString(),
+    authExpired: status.authExpired,
   };
-  await saveCache(updated);
-  return updated;
 }
 
 export async function addTask(

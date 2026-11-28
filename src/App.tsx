@@ -9,12 +9,14 @@ import {
   fetchInitialData,
   getLocalDateString,
   getSidebarOpen,
+  googleLogin,
   loadCache,
   onPowerAutoPopup,
   onPowerSyncResume,
   onSidebarStateChanged,
   onTrayReloginGoogle,
   onTraySyncNow,
+  reloginGoogle,
   saveCache,
 } from "./lib/tauriApi";
 import type { AppCache, TaskItem } from "./types";
@@ -48,6 +50,7 @@ function App() {
 
   const cacheRef = useRef<AppCache | null>(null);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const reloginInFlightRef = useRef<boolean>(false);
   const hoverTimerRef = useRef<number | null>(null);
   const autoPopupTimerRef = useRef<number | null>(null);
   const autoPopupRemainingMsRef = useRef<number>(0);
@@ -134,17 +137,29 @@ function App() {
   }, [commitCache, loadInitial]);
 
   const handleRelogin = useCallback(async () => {
-    const prev = cacheRef.current;
-    if (!prev) {
+    if (reloginInFlightRef.current) {
       return;
     }
-    const next: AppCache = {
-      ...prev,
-      authExpired: false,
-      lastSyncedAt: new Date().toISOString(),
-    };
-    await commitCache(prev, next, "Gagal login ulang Google");
-  }, [commitCache]);
+    reloginInFlightRef.current = true;
+    setIsSyncing(true);
+    setErrorMessage(null);
+    try {
+      const current = cacheRef.current;
+      if (current) {
+        const updated = await reloginGoogle(current);
+        const latest = cacheRef.current ?? updated;
+        applyCache({ ...latest, authExpired: updated.authExpired });
+      } else {
+        await googleLogin();
+        await loadInitial();
+      }
+    } catch (err) {
+      setErrorMessage(`Gagal login ulang Google: ${String(err)}`);
+    } finally {
+      reloginInFlightRef.current = false;
+      setIsSyncing(false);
+    }
+  }, [applyCache, loadInitial]);
 
   const handleAddTask = useCallback(
     async (projectId: string, rawTitle: string): Promise<boolean> => {

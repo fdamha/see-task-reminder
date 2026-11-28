@@ -1,3 +1,4 @@
+mod google_auth;
 mod models;
 mod power_watch;
 mod storage;
@@ -37,6 +38,8 @@ pub fn run() {
             window_ctrl::get_sidebar_open,
             storage::load_cache,
             storage::save_cache,
+            google_auth::google_login,
+            google_auth::get_auth_status,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -45,3 +45,8 @@ export interface AppCache {
   offlineQueue: OfflineOp[];
   authExpired: boolean;
 }
+
+export interface AuthStatus {
+  hasTokens: boolean;
+  authExpired: boolean;
+}

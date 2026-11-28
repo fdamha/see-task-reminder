@@ -3,8 +3,8 @@
 Update this file at the end of every execution session so the next agent (Antigravity, Claude Code, Codex) resumes without re-discovering state.
 
 ## Current Status
-- **Active Phase:** Phase 3 Complete — Ready for Phase 3 Review / Phase 4 (Live Google Integration & Offline Queue)
-- **Next Action:** Review Phase 3 end-to-end (`npm run tauri dev`), then start Phase 4.1 (`google_auth.rs`: local OAuth2 flow, `tokens.json`, 7-day expiry banner).
+- **Active Phase:** Phase 4 (Live Google Integration & Offline Queue) — F4.1 complete
+- **Next Action:** Implement Phase 4.2 (`google_api.rs`: fetch all Task Lists + `primary` Calendar today, wire to `tauriApi.ts`).
 
 ## Environment Check (Last Verified)
 - `git`: installed (`2.56.0`) — repo initialized with `.gitignore` and initial commit (`2bb4709`)
@@ -35,7 +35,7 @@ Update this file at the end of every execution session so the next agent (Antigr
 - [x] UI (`ProjectList`, `QuickAdd`, `CalendarDrawer`, `StatusBar`) via `lib/tauriApi.ts` dummy + `storage.rs` (`cache.json`)
 
 ### Phase 4 — Live Google Integration & Offline Queue
-- [ ] `google_auth.rs`: local OAuth2 flow, `tokens.json`, 7-day expiry banner
+- [x] `google_auth.rs`: local OAuth2 flow, `tokens.json`, 7-day expiry banner
 - [ ] `google_api.rs`: fetch all Task Lists (1 list = 1 project) + `primary` Calendar today
 - [ ] Auto-refresh 2–3 min (paused on lock/sleep, immediate on wake/unlock) + manual Refresh button
 - [ ] `storage.rs`: FIFO offline write queue (create + complete, cancel offline-created tasks completed before sync)
@@ -53,3 +53,4 @@ Update this file at the end of every execution session so the next agent (Antigr
 - **2026-11-28:** Completed Phase 3.3: implemented `src-tauri/src/power_watch.rs` (hidden top-level Win32 window for `WM_POWERBROADCAST` suspend/resume + `WTSRegisterSessionNotification` lock/unlock, 2s wake deduplication, emits `power-sync-pause`/`power-sync-resume`/`power-auto-popup`, expands sidebar without stealing focus), wired startup in `src-tauri/src/lib.rs`, exposed event wrappers in `src/lib/tauriApi.ts`, and added the 15s auto-popup countdown (paused on hover/typing, cancelled on collapse) in `src/App.tsx`. Verified `npm run build`, `cargo check`, and `cargo test` (9/9 tests passing) with zero errors/warnings.
 - **2026-11-28:** Completed Phase 3.4: implemented `src-tauri/src/models.rs` and `src-tauri/src/storage.rs` (atomic `%APPDATA%\SeeTaskReminder\cache.json` read/write via temp file + rename, corrupt/missing fallback, FIFO offline queue helpers with offline-create-then-complete cancellation), wired `load_cache`/`save_cache` in `src-tauri/src/lib.rs`, added 1:1 `src/types.ts` and Phase 3 dummy data gateway in `src/lib/tauriApi.ts`, and built `ProjectList`, `QuickAdd`, `CalendarDrawer`, `StatusBar`, and `App.tsx`/`App.css` while preserving 4px/300ms hover expand and 15s auto-popup pause. Verified `npm run build`, `cargo check --offline`, and `cargo test --offline` (13/13 tests passing) with zero errors/warnings.
 - **2026-11-28:** Phase 3 review fixes: flushed pending task completions on `ProjectList` unmount and held `completingIds` until settle; serialized `saveCache` IPC calls with optimistic updates + error rollback/reload in `App.tsx` (plus `onPowerSyncResume` refresh and 4px strip click-to-expand) and guarded `save_cache_to_dir` with `CACHE_WRITE_LOCK` while propagating non-`NotFound` IO errors in `storage.rs`; preserved `QuickAdd` input when save fails; fixed tray blur-collapse bounce-open, `set_sidebar_open` state desync, expand/collapse move-resize order, lazy monitor lookup, and exposed `redock_current` in `window_ctrl.rs`; removed `PBT_APMRESUMEAUTOMATIC` wake false-positives and added `WM_DISPLAYCHANGE`/`SPI_SETWORKAREA` re-docking in `power_watch.rs`.
+- **2026-11-28:** Completed Phase 4.1: implemented `src-tauri/src/google_auth.rs` (Google Desktop OAuth2 PKCE S256 + state + `127.0.0.1:0` loopback with 180s timeout, concurrent login guard, atomic `%APPDATA%\SeeTaskReminder\tokens.json` save/load, serialized `get_valid_access_token` auto-refresh with 60s skew, `invalid_grant` 7-day expiry detection marking `auth_expired = true` without wiping `cache.json`/`offline_queue`), added `update_cache_auth_expired_in_dir` in `storage.rs`, wired `google_login`/`get_auth_status` in `lib.rs`, `src/types.ts`, `src/lib/tauriApi.ts`, and `src/App.tsx`. Verified `npm run build`, `cargo check`, and `cargo test` (20/20 tests passing) with zero warnings/errors.
