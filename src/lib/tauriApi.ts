@@ -98,11 +98,56 @@ export function getLocalDateString(offsetDays = 0): string {
 export function countActiveTasks(tasks: TaskItem[]): number {
   let count = 0;
   for (const task of tasks) {
-    if (!task.completed) {
+    if (!task.completed && !task.parentId) {
       count += 1;
     }
   }
   return count;
+}
+
+export const PROJECT_COLOR_IDS = [
+  "amber",
+  "blue",
+  "coral",
+  "plum",
+  "sage",
+  "teal",
+] as const;
+
+export type ProjectColorId = (typeof PROJECT_COLOR_IDS)[number];
+
+export function resolveProjectColorId(
+  projectId: string,
+  projectColors: Record<string, string>,
+  fallbackIndex: number
+): ProjectColorId {
+  const saved = projectColors[projectId];
+  if (
+    saved &&
+    (PROJECT_COLOR_IDS as readonly string[]).includes(saved)
+  ) {
+    return saved as ProjectColorId;
+  }
+  const safeIdx =
+    ((fallbackIndex % PROJECT_COLOR_IDS.length) + PROJECT_COLOR_IDS.length) %
+    PROJECT_COLOR_IDS.length;
+  return PROJECT_COLOR_IDS[safeIdx];
+}
+
+export function daysUntilAutoDelete(
+  completedAt: string | null | undefined,
+  nowMs = Date.now(),
+  retentionDays = 7
+): number | null {
+  if (!completedAt || !completedAt.trim()) {
+    return null;
+  }
+  const completedMs = Date.parse(completedAt);
+  if (Number.isNaN(completedMs)) {
+    return null;
+  }
+  const elapsedDays = Math.max(0, Math.floor((nowMs - completedMs) / 86_400_000));
+  return Math.max(1, retentionDays - elapsedDays);
 }
 
 export function countOverdueAndTodayTasks(
@@ -160,12 +205,16 @@ export function shouldPauseAutoClose(state: {
   isHovered: boolean;
   isTyping: boolean;
   hasPendingUndo?: boolean;
+  hasPendingComplete?: boolean;
+  hasOpenMenu?: boolean;
 }): boolean {
   return (
     state.isPinned ||
     state.isHovered ||
     state.isTyping ||
-    Boolean(state.hasPendingUndo)
+    Boolean(state.hasPendingUndo) ||
+    Boolean(state.hasPendingComplete) ||
+    Boolean(state.hasOpenMenu)
   );
 }
 
@@ -236,6 +285,13 @@ export function completeTask(
   taskId: string
 ): Promise<WriteResult> {
   return invoke<WriteResult>("complete_task", { projectId, taskId });
+}
+
+export function uncompleteTask(
+  projectId: string,
+  taskId: string
+): Promise<WriteResult> {
+  return invoke<WriteResult>("uncomplete_task", { projectId, taskId });
 }
 
 export function deleteTask(

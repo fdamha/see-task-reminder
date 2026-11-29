@@ -1,82 +1,58 @@
-import { Fragment, useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, ChevronRight, FileText, Trash2 } from "lucide-react";
-import { getLocalDateString, prefersReducedMotion } from "../lib/tauriApi";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  daysUntilAutoDelete,
+  getLocalDateString,
+  prefersReducedMotion,
+  PROJECT_COLOR_IDS,
+  resolveProjectColorId,
+  type ProjectColorId,
+} from "../lib/tauriApi";
 import type { Project, TaskItem } from "../types";
 
 interface ProjectListProps {
   projects: Project[];
   tasks: TaskItem[];
-  expandedProjects: Record<string, boolean>;
   projectColors: Record<string, string>;
+  activeCategory: string;
+  panelOpenSeq: number;
   recentAddedTaskId?: string | null;
-  onToggleProject: (projectId: string) => void;
+  flushPendingCompletesSignal?: number;
+  onSelectCategory: (categoryId: string) => void;
   onSetProjectColor: (projectId: string, color: string | null) => void;
   onCompleteTask: (taskId: string) => void | Promise<void>;
+  onUncompleteTask: (taskId: string) => void | Promise<void>;
+  onToggleSubtask: (subtask: TaskItem) => void | Promise<void>;
+  onDeleteSubtask: (subtask: TaskItem) => void | Promise<void>;
   onRequestDeleteTask: (task: TaskItem) => void;
+  onClearCompleted: () => void | Promise<void>;
+  onCopyText: (text: string) => void;
+  onPendingCompleteChange?: (hasPending: boolean) => void;
+  onMenuOpenChange?: (isOpen: boolean) => void;
 }
 
-interface ColorPreset {
-  id: string;
-  label: string;
-  cardClass: string;
-  dotColor: string;
-}
+const COLOR_HEX: Record<ProjectColorId, string> = {
+  amber: "#f4d18c",
+  blue: "#b7d4f6",
+  coral: "#f3b9aa",
+  plum: "#f4bdd3",
+  sage: "#d9e3ac",
+  teal: "#a7e3d6",
+};
 
-const PROJECT_COLOR_PRESETS: readonly ColorPreset[] = [
-  {
-    id: "default",
-    label: "Netral",
-    cardClass: "border-white/[0.1] bg-white/[0.04]",
-    dotColor: "#9AA4B2",
-  },
-  {
-    id: "blue",
-    label: "Biru",
-    cardClass: "border-[#4EA8DE]/[0.3] bg-[#4EA8DE]/[0.1]",
-    dotColor: "#4EA8DE",
-  },
-  {
-    id: "sage",
-    label: "Hijau",
-    cardClass: "border-[#3FB950]/[0.3] bg-[#3FB950]/[0.1]",
-    dotColor: "#3FB950",
-  },
-  {
-    id: "amber",
-    label: "Amber",
-    cardClass: "border-[#F59E0B]/[0.3] bg-[#F59E0B]/[0.1]",
-    dotColor: "#F59E0B",
-  },
-  {
-    id: "coral",
-    label: "Koral",
-    cardClass: "border-[#F87171]/[0.3] bg-[#F87171]/[0.1]",
-    dotColor: "#F87171",
-  },
-  {
-    id: "plum",
-    label: "Ungu",
-    cardClass: "border-[#A78BFA]/[0.3] bg-[#A78BFA]/[0.1]",
-    dotColor: "#A78BFA",
-  },
-  {
-    id: "teal",
-    label: "Teal",
-    cardClass: "border-[#2DD4BF]/[0.3] bg-[#2DD4BF]/[0.1]",
-    dotColor: "#2DD4BF",
-  },
-];
+const COLOR_LABELS: Record<ProjectColorId, string> = {
+  amber: "Amber",
+  blue: "Biru",
+  coral: "Koral",
+  plum: "Plum",
+  sage: "Sage",
+  teal: "Teal",
+};
 
-function resolveColorPreset(colorKey: string | undefined): ColorPreset {
-  return (
-    PROJECT_COLOR_PRESETS.find((preset) => preset.id === colorKey) ??
-    PROJECT_COLOR_PRESETS[0]
-  );
-}
+const ALL_CATEGORY_FILL = "#d9e3ac";
+const COMPLETED_CATEGORY_FILL = "#cfd4dc";
+const COMPLETE_UNDO_DELAY_MS = 3000;
+const STAGGER_RESET_MS = 460;
 
-const COMPLETE_STRIKE_MS = 850;
-const COMPLETE_EXIT_MS = 200;
-const TRASH_EXIT_MS = 180;
 const SHORT_MONTHS = [
   "Jan",
   "Feb",
@@ -116,13 +92,15 @@ function formatDueBadge(
     return null;
   }
   const urgency = getDateUrgency(dueDate, today);
+  if (urgency === "overdue") {
+    return { label: "Terlewat", urgency };
+  }
   if (urgency === "today") {
     return { label: "Hari ini", urgency };
   }
   if (dueDate === tomorrow) {
     return { label: "Besok", urgency };
   }
-
   const parts = dueDate.split("-");
   const day = Number(parts[2]);
   const monthIdx = Number(parts[1]) - 1;
@@ -130,21 +108,16 @@ function formatDueBadge(
     Number.isFinite(day) && SHORT_MONTHS[monthIdx]
       ? `${day} ${SHORT_MONTHS[monthIdx]}`
       : dueDate;
-
-  if (urgency === "overdue") {
-    return { label: `Terlambat, ${formatted}`, urgency };
-  }
   return { label: formatted, urgency };
 }
 
-function sortTasksByDueDate(list: TaskItem[], today: string): TaskItem[] {
+function sortActiveTasks(list: TaskItem[], today: string): TaskItem[] {
   const rank: Record<DateUrgency, number> = {
     overdue: 0,
     today: 1,
     future: 2,
     none: 3,
   };
-
   return [...list].sort((a, b) => {
     const ua = getDateUrgency(a.dueDate, today);
     const ub = getDateUrgency(b.dueDate, today);
@@ -158,72 +131,150 @@ function sortTasksByDueDate(list: TaskItem[], today: string): TaskItem[] {
   });
 }
 
+function sortCompletedTasks(list: TaskItem[]): TaskItem[] {
+  return [...list].sort((a, b) => {
+    const ta = a.completedAt ? Date.parse(a.completedAt) : 0;
+    const tb = b.completedAt ? Date.parse(b.completedAt) : 0;
+    if (tb !== ta) {
+      return tb - ta;
+    }
+    return a.title.localeCompare(b.title);
+  });
+}
+
 export function ProjectList({
   projects,
   tasks,
-  expandedProjects,
   projectColors,
+  activeCategory,
+  panelOpenSeq,
   recentAddedTaskId = null,
-  onToggleProject,
+  flushPendingCompletesSignal = 0,
+  onSelectCategory,
   onSetProjectColor,
   onCompleteTask,
+  onUncompleteTask,
+  onToggleSubtask,
+  onDeleteSubtask,
   onRequestDeleteTask,
+  onClearCompleted,
+  onCopyText,
+  onPendingCompleteChange,
+  onMenuOpenChange,
 }: ProjectListProps) {
-  const [expandedNotes, setExpandedNotes] = useState<Record<string, boolean>>({});
-  const [completingIds, setCompletingIds] = useState<Record<string, boolean>>({});
-  const [exitingCompleteIds, setExitingCompleteIds] = useState<
+  const [pendingCompleteIds, setPendingCompleteIds] = useState<
     Record<string, boolean>
   >({});
-  const [trashingIds, setTrashingIds] = useState<Record<string, boolean>>({});
-  const [openPaletteProjectId, setOpenPaletteProjectId] = useState<string | null>(
-    null
-  );
-  const completeTimersRef = useRef<Map<string, number>>(new Map());
-  const trashTimersRef = useRef<Map<string, { timerId: number; task: TaskItem }>>(
-    new Map()
-  );
+  const [staggerBatch, setStaggerBatch] = useState<number>(0);
+  const [isStaggerActive, setIsStaggerActive] = useState<boolean>(false);
+  const [contextMenu, setContextMenu] = useState<{
+    taskId: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [colorPopover, setColorPopover] = useState<{
+    projectId: string;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  const pendingTimersRef = useRef<Map<string, number>>(new Map());
   const onCompleteRef = useRef(onCompleteTask);
   onCompleteRef.current = onCompleteTask;
-  const onRequestDeleteRef = useRef(onRequestDeleteTask);
-  onRequestDeleteRef.current = onRequestDeleteTask;
-  const activePaletteRef = useRef<HTMLDivElement | null>(null);
+  const onPendingChangeRef = useRef(onPendingCompleteChange);
+  onPendingChangeRef.current = onPendingCompleteChange;
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
+  const colorPopoverRef = useRef<HTMLDivElement | null>(null);
+
+  const flushAllPendingCompletes = useCallback(() => {
+    const timers = pendingTimersRef.current;
+    if (timers.size === 0) {
+      return;
+    }
+    const ids = Array.from(timers.keys());
+    timers.forEach((timerId) => window.clearTimeout(timerId));
+    timers.clear();
+    setPendingCompleteIds({});
+    onPendingChangeRef.current?.(false);
+    for (const id of ids) {
+      void onCompleteRef.current(id);
+    }
+  }, []);
 
   useEffect(() => {
-    const completeTimers = completeTimersRef.current;
-    const trashTimers = trashTimersRef.current;
     return () => {
-      completeTimers.forEach((timerId, taskId) => {
-        window.clearTimeout(timerId);
-        void onCompleteRef.current(taskId);
-      });
-      completeTimers.clear();
-      trashTimers.forEach(({ timerId, task }) => {
-        window.clearTimeout(timerId);
-        onRequestDeleteRef.current(task);
-      });
-      trashTimers.clear();
+      const timers = pendingTimersRef.current;
+      if (timers.size === 0) {
+        return;
+      }
+      const ids = Array.from(timers.keys());
+      timers.forEach((timerId) => window.clearTimeout(timerId));
+      timers.clear();
+      for (const id of ids) {
+        void onCompleteRef.current(id);
+      }
     };
   }, []);
 
   useEffect(() => {
-    if (!openPaletteProjectId) {
+    if (flushPendingCompletesSignal > 0) {
+      flushAllPendingCompletes();
+    }
+  }, [flushPendingCompletesSignal, flushAllPendingCompletes]);
+
+  useEffect(() => {
+    const hasPending = Object.keys(pendingCompleteIds).length > 0;
+    onPendingChangeRef.current?.(hasPending);
+  }, [pendingCompleteIds]);
+
+  useEffect(() => {
+    onMenuOpenChange?.(Boolean(contextMenu || colorPopover));
+  }, [contextMenu, colorPopover, onMenuOpenChange]);
+
+  // Replay staggered card entrance only when opening the panel or switching categories.
+  useEffect(() => {
+    if (prefersReducedMotion()) {
+      setIsStaggerActive(false);
+      return;
+    }
+    setStaggerBatch((prev) => prev + 1);
+    setIsStaggerActive(true);
+    const timer = window.setTimeout(() => {
+      setIsStaggerActive(false);
+    }, STAGGER_RESET_MS);
+    return () => window.clearTimeout(timer);
+  }, [panelOpenSeq, activeCategory]);
+
+  useEffect(() => {
+    if (!contextMenu && !colorPopover) {
       return;
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        setOpenPaletteProjectId(null);
+        setContextMenu(null);
+        setColorPopover(null);
       }
     };
 
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target;
+      if (!(target instanceof Node)) {
+        return;
+      }
       if (
-        target instanceof Node &&
-        activePaletteRef.current &&
-        !activePaletteRef.current.contains(target)
+        contextMenu &&
+        contextMenuRef.current &&
+        !contextMenuRef.current.contains(target)
       ) {
-        setOpenPaletteProjectId(null);
+        setContextMenu(null);
+      }
+      if (
+        colorPopover &&
+        colorPopoverRef.current &&
+        !colorPopoverRef.current.contains(target)
+      ) {
+        setColorPopover(null);
       }
     };
 
@@ -233,369 +284,744 @@ export function ProjectList({
       window.removeEventListener("keydown", handleKeyDown);
       document.removeEventListener("pointerdown", handlePointerDown);
     };
-  }, [openPaletteProjectId]);
+  }, [contextMenu, colorPopover]);
+
+  const projectMetaMap = useMemo(() => {
+    const map = new Map<
+      string,
+      { project: Project; colorId: ProjectColorId; hex: string }
+    >();
+    projects.forEach((project, idx) => {
+      const colorId = resolveProjectColorId(project.id, projectColors, idx);
+      map.set(project.id, { project, colorId, hex: COLOR_HEX[colorId] });
+    });
+    return map;
+  }, [projects, projectColors]);
+
+  const { topLevelTasks, subtasksByParent } = useMemo(() => {
+    const allIds = new Set(tasks.map((t) => t.id));
+    const byParent = new Map<string, TaskItem[]>();
+    const topLevel: TaskItem[] = [];
+
+    for (const task of tasks) {
+      if (task.parentId && allIds.has(task.parentId)) {
+        const list = byParent.get(task.parentId) ?? [];
+        list.push(task);
+        byParent.set(task.parentId, list);
+      } else {
+        topLevel.push(task);
+      }
+    }
+    return { topLevelTasks: topLevel, subtasksByParent: byParent };
+  }, [tasks]);
 
   const today = getLocalDateString(0);
   const tomorrow = getLocalDateString(1);
 
-  const handleCheckTask = (taskId: string) => {
-    if (completingIds[taskId] || trashingIds[taskId]) {
-      return;
+  const completedTopLevel = useMemo(
+    () =>
+      sortCompletedTasks(
+        topLevelTasks.filter((t) => t.completed && !pendingCompleteIds[t.id])
+      ),
+    [topLevelTasks, pendingCompleteIds]
+  );
+
+  const visibleCards = useMemo(() => {
+    if (activeCategory === "completed") {
+      return completedTopLevel;
     }
-
-    const finalizeComplete = () => {
-      void Promise.resolve(onCompleteRef.current(taskId)).finally(() => {
-        setCompletingIds((prev) => {
-          if (!prev[taskId]) {
-            return prev;
-          }
-          const next = { ...prev };
-          delete next[taskId];
-          return next;
-        });
-        setExitingCompleteIds((prev) => {
-          if (!prev[taskId]) {
-            return prev;
-          }
-          const next = { ...prev };
-          delete next[taskId];
-          return next;
-        });
-      });
-    };
-
-    setCompletingIds((prev) => ({ ...prev, [taskId]: true }));
-    const strikeTimerId = window.setTimeout(() => {
-      if (prefersReducedMotion()) {
-        completeTimersRef.current.delete(taskId);
-        finalizeComplete();
-        return;
+    const filtered = topLevelTasks.filter((t) => {
+      const isVisibleActive = !t.completed || Boolean(pendingCompleteIds[t.id]);
+      if (!isVisibleActive) {
+        return false;
       }
-      setExitingCompleteIds((prev) => ({ ...prev, [taskId]: true }));
-      const exitTimerId = window.setTimeout(() => {
-        completeTimersRef.current.delete(taskId);
-        finalizeComplete();
-      }, COMPLETE_EXIT_MS);
-      completeTimersRef.current.set(taskId, exitTimerId);
-    }, COMPLETE_STRIKE_MS);
+      return activeCategory === "all" || t.projectId === activeCategory;
+    });
+    return sortActiveTasks(filtered, today);
+  }, [activeCategory, completedTopLevel, topLevelTasks, pendingCompleteIds, today]);
 
-    completeTimersRef.current.set(taskId, strikeTimerId);
-  };
-
-  const handleTrashTask = (task: TaskItem) => {
-    if (completingIds[task.id] || trashingIds[task.id]) {
+  const startPendingComplete = (taskId: string) => {
+    setIsStaggerActive(false);
+    if (pendingTimersRef.current.has(taskId)) {
       return;
     }
-
-    if (prefersReducedMotion()) {
-      onRequestDeleteRef.current(task);
-      return;
-    }
-
-    setTrashingIds((prev) => ({ ...prev, [task.id]: true }));
+    setPendingCompleteIds((prev) => ({ ...prev, [taskId]: true }));
     const timerId = window.setTimeout(() => {
-      trashTimersRef.current.delete(task.id);
-      setTrashingIds((prev) => {
-        if (!prev[task.id]) {
+      pendingTimersRef.current.delete(taskId);
+      setPendingCompleteIds((prev) => {
+        if (!prev[taskId]) {
           return prev;
         }
         const next = { ...prev };
-        delete next[task.id];
+        delete next[taskId];
         return next;
       });
-      onRequestDeleteRef.current(task);
-    }, TRASH_EXIT_MS);
-
-    trashTimersRef.current.set(task.id, { timerId, task });
+      void onCompleteRef.current(taskId);
+    }, COMPLETE_UNDO_DELAY_MS);
+    pendingTimersRef.current.set(taskId, timerId);
   };
 
-  const toggleNotes = (taskId: string) => {
-    setExpandedNotes((prev) => ({ ...prev, [taskId]: !prev[taskId] }));
+  const cancelPendingComplete = (taskId: string) => {
+    const timerId = pendingTimersRef.current.get(taskId);
+    if (timerId !== undefined) {
+      window.clearTimeout(timerId);
+      pendingTimersRef.current.delete(taskId);
+    }
+    setPendingCompleteIds((prev) => {
+      if (!prev[taskId]) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[taskId];
+      return next;
+    });
   };
 
-  if (projects.length === 0) {
+  const handleToggleTopLevel = (task: TaskItem) => {
+    if (pendingCompleteIds[task.id]) {
+      cancelPendingComplete(task.id);
+      return;
+    }
+    if (task.completed) {
+      setIsStaggerActive(false);
+      void onUncompleteTask(task.id);
+      return;
+    }
+    startPendingComplete(task.id);
+  };
+
+  const handleCopyCard = (task: TaskItem) => {
+    const notes = task.notes?.trim();
+    onCopyText(notes ? `${task.title}\n${notes}` : task.title);
+  };
+
+  const openCardContextMenu = (
+    event: React.MouseEvent,
+    taskId: string
+  ) => {
+    event.preventDefault();
+    setColorPopover(null);
+    const menuWidth = 176;
+    const menuHeight = 112;
+    const x = Math.max(8, Math.min(event.clientX, window.innerWidth - menuWidth));
+    const y = Math.max(8, Math.min(event.clientY, window.innerHeight - menuHeight));
+    setContextMenu({ taskId, x, y });
+  };
+
+  const openProjectColorPopover = (
+    event: React.MouseEvent,
+    projectId: string
+  ) => {
+    event.preventDefault();
+    setContextMenu(null);
+    const popWidth = 176;
+    const popHeight = 44;
+    const x = Math.max(8, Math.min(event.clientX, window.innerWidth - popWidth));
+    const y = Math.max(8, Math.min(event.clientY, window.innerHeight - popHeight));
+    setColorPopover({ projectId, x, y });
+  };
+
+  const renderSubtasks = (parentId: string) => {
+    const subtasks = subtasksByParent.get(parentId);
+    if (!subtasks || subtasks.length === 0) {
+      return null;
+    }
     return (
-      <div className="rounded-xl border border-white/[0.1] bg-white/[0.04] px-3 py-4 text-xs text-[#B1BAC4]">
-        Belum ada daftar proyek. Klik Refresh di atas untuk memuat ulang data.
-      </div>
-    );
-  }
-
-  const renderTaskRow = (task: TaskItem, isSubtask: boolean) => {
-    const isCompleting = Boolean(completingIds[task.id]);
-    const isExitingComplete = Boolean(exitingCompleteIds[task.id]);
-    const isTrashing = Boolean(trashingIds[task.id]);
-    const isRecentAdded = recentAddedTaskId === task.id;
-    const isBusy = isCompleting || isTrashing;
-    const hasNotes = Boolean(task.notes && task.notes.trim().length > 0);
-    const notesOpen = Boolean(expandedNotes[task.id]);
-    const badge = formatDueBadge(task.dueDate, today, tomorrow);
-    const motionClass = isTrashing
-      ? "task-trash-exit"
-      : isExitingComplete
-        ? "task-exit"
-        : isRecentAdded
-          ? "task-enter"
-          : "";
-
-    return (
-      <li
-        key={task.id}
-        className={`group rounded-md transition-colors hover:bg-white/[0.06] ${motionClass} ${
-          isSubtask ? "ml-5 border-l border-white/[0.12] pl-2.5" : ""
-        }`}
-      >
-        <div className="flex items-start gap-2 px-1.5 py-1.5">
-          <input
-            type="checkbox"
-            checked={isCompleting}
-            onChange={() => handleCheckTask(task.id)}
-            disabled={isBusy}
-            aria-label={`Tandai selesai: ${task.title}`}
-            className="mt-0.5 h-4 w-4 shrink-0 rounded border-white/30 bg-black/30 accent-[#4EA8DE]"
-          />
-
-          <div className="min-w-0 flex-1">
-            {hasNotes ? (
-              <button
-                type="button"
-                onClick={() => toggleNotes(task.id)}
-                aria-expanded={notesOpen}
-                className="w-full text-left"
-              >
-                <span
-                  className={`block text-[13px] leading-snug ${
-                    isCompleting
-                      ? "text-[#B1BAC4] line-through"
-                      : "text-[#E6EDF3]"
-                  }`}
-                >
-                  {task.title}
-                </span>
-              </button>
-            ) : (
+      <div className="mt-1.5 space-y-1 border-t border-[#1e1f22]/10 pt-1.5">
+        {subtasks.map((sub) => (
+          <div
+            key={sub.id}
+            className="group/sub flex items-center justify-between gap-1"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setIsStaggerActive(false);
+                void onToggleSubtask(sub);
+              }}
+              aria-pressed={sub.completed}
+              aria-label={
+                sub.completed
+                  ? `Batalkan selesai subtask ${sub.title}`
+                  : `Tandai selesai subtask ${sub.title}`
+              }
+              className="flex min-w-0 flex-1 items-center gap-1.5 rounded text-left text-[10.5px] leading-tight focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+            >
               <span
-                className={`block text-[13px] leading-snug ${
-                  isCompleting ? "text-[#B1BAC4] line-through" : "text-[#E6EDF3]"
+                className="flex h-3 w-3 shrink-0 items-center justify-center rounded-full"
+                style={{
+                  backgroundColor: sub.completed
+                    ? "#1e1f22"
+                    : "rgba(30, 31, 34, 0.18)",
+                }}
+              >
+                {sub.completed && (
+                  <svg
+                    className="h-2 w-2 text-white"
+                    viewBox="0 0 16 16"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <path d="M6.2 12.2L2 8l1.4-1.4 2.8 2.8 6.4-6.4L14 4.4l-7.8 7.8z" />
+                  </svg>
+                )}
+              </span>
+              <span
+                className={`truncate ${
+                  sub.completed ? "line-through opacity-60" : ""
                 }`}
               >
-                {task.title}
+                {sub.title}
               </span>
-            )}
+            </button>
 
-            {(badge || hasNotes) && (
-              <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px]">
-                {badge && (
+            <button
+              type="button"
+              onClick={() => {
+                setIsStaggerActive(false);
+                void onDeleteSubtask(sub);
+              }}
+              aria-label={`Hapus subtask ${sub.title}`}
+              title="Hapus subtask"
+              className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-[#1e1f22]/15 text-[#1e1f22] opacity-0 transition hover:bg-[#991b1b] hover:text-white group-hover/sub:opacity-100 group-focus-within/sub:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+            >
+              <svg
+                className="h-2 w-2"
+                viewBox="0 0 16 16"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path d="M4.2 2.8L8 6.6l3.8-3.8 1.4 1.4L9.4 8l3.8 3.8-1.4 1.4L8 9.4l-3.8 3.8-1.4-1.4L6.6 8 2.8 4.2l1.4-1.4z" />
+              </svg>
+            </button>
+          </div>
+        ))}
+      </div>
+    );
+  };
+
+  const contextTask = contextMenu
+    ? tasks.find((t) => t.id === contextMenu.taskId) ?? null
+    : null;
+  const colorTargetMeta = colorPopover
+    ? projectMetaMap.get(colorPopover.projectId) ?? null
+    : null;
+  const isScrollableCategories = projects.length > 3;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-1.5">
+      {/* Colored category tabs (text only) + slim Completed tab */}
+      <nav
+        aria-label="Kategori proyek"
+        className="flex shrink-0 items-stretch gap-1.5"
+      >
+        <div
+          className={`flex min-w-0 flex-1 items-stretch gap-1.5 ${
+            isScrollableCategories ? "category-scroll overflow-x-auto pb-0.5" : ""
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => onSelectCategory("all")}
+            aria-pressed={activeCategory === "all"}
+            title="Semua"
+            style={{ backgroundColor: ALL_CATEGORY_FILL, color: "#1e1f22" }}
+            className={`flex flex-col items-center justify-center rounded-xl px-1.5 py-1.5 transition focus-visible:outline-2 focus-visible:outline-[#ecece8] ${
+              isScrollableCategories ? "min-w-[64px] shrink-0" : "min-w-0 flex-1"
+            } ${
+              activeCategory === "all"
+                ? "font-bold ring-2 ring-[#ecece8]"
+                : "font-semibold opacity-70 hover:opacity-95"
+            }`}
+          >
+            <span className="max-w-full truncate text-[10.5px] leading-none tracking-tight">
+              Semua
+            </span>
+            {activeCategory === "all" && (
+              <span
+                className="mt-1 h-0.5 w-4 rounded-full bg-[#1e1f22]/75"
+                aria-hidden="true"
+              />
+            )}
+          </button>
+
+          {projects.map((project, idx) => {
+            const meta = projectMetaMap.get(project.id);
+            const fill =
+              meta?.hex ??
+              COLOR_HEX[resolveProjectColorId(project.id, projectColors, idx)];
+            const isActive = activeCategory === project.id;
+            return (
+              <button
+                key={project.id}
+                type="button"
+                onClick={() => onSelectCategory(project.id)}
+                onContextMenu={(e) => openProjectColorPopover(e, project.id)}
+                aria-pressed={isActive}
+                title={`${project.title} (klik kanan untuk ubah warna)`}
+                style={{ backgroundColor: fill, color: "#1e1f22" }}
+                className={`flex flex-col items-center justify-center rounded-xl px-1.5 py-1.5 transition focus-visible:outline-2 focus-visible:outline-[#ecece8] ${
+                  isScrollableCategories
+                    ? "min-w-[70px] shrink-0"
+                    : "min-w-0 flex-1"
+                } ${
+                  isActive
+                    ? "font-bold ring-2 ring-[#ecece8]"
+                    : "font-semibold opacity-70 hover:opacity-95"
+                }`}
+              >
+                <span className="max-w-full truncate text-[10.5px] leading-none tracking-tight">
+                  {project.title}
+                </span>
+                {isActive && (
                   <span
-                    className={
-                      badge.urgency === "overdue"
-                        ? "font-medium text-[#FCA5A5]"
-                        : badge.urgency === "today"
-                          ? "font-medium text-[#7CC4EE]"
-                          : "text-[#B1BAC4]"
-                    }
-                  >
-                    {badge.label}
-                  </span>
+                    className="mt-1 h-0.5 w-4 rounded-full bg-[#1e1f22]/75"
+                    aria-hidden="true"
+                  />
                 )}
-                {hasNotes && (
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onSelectCategory("completed")}
+          aria-pressed={activeCategory === "completed"}
+          aria-label="Completed Task"
+          title="Completed Task (Auto-hapus 7 hari)"
+          style={{ backgroundColor: COMPLETED_CATEGORY_FILL, color: "#1e1f22" }}
+          className={`flex w-8 flex-none flex-col items-center justify-center rounded-xl py-1.5 transition focus-visible:outline-2 focus-visible:outline-[#ecece8] ${
+            activeCategory === "completed"
+              ? "ring-2 ring-[#ecece8]"
+              : "opacity-70 hover:opacity-95"
+          }`}
+        >
+          <svg
+            className="h-3.5 w-3.5"
+            viewBox="0 0 16 16"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <path d="M6.2 12.2L2 8l1.4-1.4 2.8 2.8 6.4-6.4L14 4.4l-7.8 7.8z" />
+          </svg>
+          {activeCategory === "completed" && (
+            <span
+              className="mt-1 h-0.5 w-3 rounded-full bg-[#1e1f22]/75"
+              aria-hidden="true"
+            />
+          )}
+        </button>
+      </nav>
+
+      {/* Completed retention strip */}
+      {activeCategory === "completed" && (
+        <div className="flex shrink-0 items-center justify-between gap-2 rounded-xl bg-[#202226] px-2.5 py-1.5 text-[10.5px] text-[#b4b8c2]">
+          <span className="truncate">Auto-hapus 7 hari setelah selesai</span>
+          <button
+            type="button"
+            onClick={() => void onClearCompleted()}
+            disabled={completedTopLevel.length === 0}
+            aria-label="Bersihkan semua item selesai"
+            className="shrink-0 rounded-full bg-[#2e3138] px-2 py-0.5 font-semibold text-[#ecece8] transition hover:bg-[#b91c1c] hover:text-white focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-45"
+          >
+            Bersihkan Semua
+          </button>
+        </div>
+      )}
+
+      {/* 2-column Dark Bento feed */}
+      <div className="bento-scroll min-h-0 flex-1 overflow-y-auto grid grid-cols-2 auto-rows-min content-start gap-1.5">
+        {projects.length === 0 ? (
+          <div className="col-span-2 rounded-xl bg-[#202226] px-3 py-8 text-center text-xs font-medium text-[#b4b8c2]">
+            Belum ada daftar proyek. Klik Sync di atas untuk memuat data Google Tasks.
+          </div>
+        ) : visibleCards.length === 0 ? (
+          <div className="col-span-2 rounded-xl bg-[#202226] px-3 py-8 text-center text-xs font-medium text-[#b4b8c2]">
+            {activeCategory === "completed"
+              ? "Belum ada catatan atau tugas selesai."
+              : "Belum ada catatan atau tugas aktif di kategori ini."}
+          </div>
+        ) : (
+          visibleCards.map((task, idx) => {
+            const meta = projectMetaMap.get(task.projectId);
+            const bgColor = meta?.hex ?? COLOR_HEX.amber;
+            const projectLabel = meta?.project.title ?? "Tugas";
+            const hasNotes = Boolean(task.notes && task.notes.trim().length > 0);
+            const isPendingComplete = Boolean(pendingCompleteIds[task.id]);
+            const isNewlyAdded = recentAddedTaskId === task.id;
+            const shouldAnimate = isStaggerActive || isNewlyAdded;
+            const delayMs = isStaggerActive ? Math.min(idx, 6) * 28 : 0;
+            const animKey = isStaggerActive
+              ? `${task.id}-b${staggerBatch}`
+              : task.id;
+            const subtasks = subtasksByParent.get(task.id) ?? [];
+            const doneSub = subtasks.filter((s) => s.completed).length;
+            const totalSub = subtasks.length;
+            const dueBadge = !task.completed
+              ? formatDueBadge(task.dueDate, today, tomorrow)
+              : null;
+            const daysLeft =
+              task.completed && !isPendingComplete
+                ? daysUntilAutoDelete(task.completedAt)
+                : null;
+
+            const undoOverlay = isPendingComplete ? (
+              <button
+                type="button"
+                onClick={() => cancelPendingComplete(task.id)}
+                title="Urungkan"
+                aria-label={`Urungkan selesai ${task.title}`}
+                className="group/undo absolute inset-0 z-10 flex h-full w-full items-center justify-center rounded-xl bg-[#16171a]/82 transition hover:bg-[#16171a]/75 focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+              >
+                <svg
+                  style={{ color: bgColor }}
+                  className="h-8 w-8 transition-transform group-hover/undo:scale-110"
+                  viewBox="0 0 16 16"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <path d="M6 2L1 6.5 6 11V8h3.5a3 3 0 0 1 0 6H7v2h2.5a5 5 0 0 0 0-10H6V2z" />
+                </svg>
+              </button>
+            ) : null;
+
+            if (hasNotes) {
+              return (
+                <article
+                  key={animKey}
+                  onContextMenu={(e) => openCardContextMenu(e, task.id)}
+                  style={{
+                    backgroundColor: bgColor,
+                    animationDelay: shouldAnimate ? `${delayMs}ms` : undefined,
+                  }}
+                  className={`group relative col-span-2 rounded-xl px-3 py-2 text-[#1e1f22] ${
+                    shouldAnimate ? "bento-item-in" : ""
+                  } ${task.completed && !isPendingComplete ? "opacity-75" : ""}`}
+                >
+                  {undoOverlay}
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleTopLevel(task)}
+                        aria-pressed={task.completed}
+                        aria-label={
+                          task.completed
+                            ? `Kembalikan ke aktif ${task.title}`
+                            : `Tandai selesai ${task.title}`
+                        }
+                        style={{
+                          backgroundColor: task.completed
+                            ? "#1e1f22"
+                            : "rgba(30, 31, 34, 0.2)",
+                        }}
+                        className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+                      >
+                        {task.completed && (
+                          <svg
+                            className="h-2.5 w-2.5 text-white"
+                            viewBox="0 0 16 16"
+                            fill="currentColor"
+                            aria-hidden="true"
+                          >
+                            <path d="M6.2 12.2L2 8l1.4-1.4 2.8 2.8 6.4-6.4L14 4.4l-7.8 7.8z" />
+                          </svg>
+                        )}
+                      </button>
+
+                      <span className="truncate text-[9.5px] font-bold uppercase tracking-wider text-[#1e1f22]/75">
+                        {projectLabel}
+                      </span>
+
+                      {daysLeft !== null && (
+                        <span className="shrink-0 rounded-full bg-[#1e1f22]/15 px-1.5 py-0.5 text-[8.5px] font-bold">
+                          Auto-hapus {daysLeft}h lagi
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100">
+                      <button
+                        type="button"
+                        onClick={() => handleCopyCard(task)}
+                        aria-label={`Salin catatan ${task.title}`}
+                        title="Salin"
+                        className="flex h-5 w-5 items-center justify-center rounded-full bg-[#1e1f22] text-[#ecece8] transition hover:scale-105 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+                      >
+                        <svg
+                          className="h-2.5 w-2.5"
+                          viewBox="0 0 16 16"
+                          fill="currentColor"
+                          aria-hidden="true"
+                        >
+                          <path d="M5 1h8v10h-2V3H5V1zM2 4h8v11H2V4z" />
+                        </svg>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsStaggerActive(false);
+                          onRequestDeleteTask(task);
+                        }}
+                        aria-label={`Hapus catatan ${task.title}`}
+                        title="Hapus"
+                        className="flex h-5 w-5 items-center justify-center rounded-full bg-[#1e1f22] text-[#ecece8] transition hover:bg-[#b91c1c] hover:text-white focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+                      >
+                        <svg
+                          className="h-2.5 w-2.5"
+                          viewBox="0 0 16 16"
+                          fill="currentColor"
+                          aria-hidden="true"
+                        >
+                          <path d="M5 1h6v2h3v2H2V3h3V1zm-2 5h10v9H3V6z" />
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+
+                  <h3
+                    className={`mb-0.5 text-[12.5px] font-bold leading-snug text-[#1e1f22] ${
+                      task.completed ? "line-through" : ""
+                    }`}
+                  >
+                    {task.title}
+                  </h3>
+                  <p
+                    className={`select-text whitespace-pre-line text-[11px] font-normal leading-snug text-[#1e1f22]/90 ${
+                      task.completed ? "line-through opacity-75" : ""
+                    }`}
+                  >
+                    {task.notes}
+                  </p>
+                  {renderSubtasks(task.id)}
+                </article>
+              );
+            }
+
+            return (
+              <div
+                key={animKey}
+                onContextMenu={(e) => openCardContextMenu(e, task.id)}
+                style={{
+                  backgroundColor: bgColor,
+                  animationDelay: shouldAnimate ? `${delayMs}ms` : undefined,
+                }}
+                className={`group relative col-span-1 flex flex-col justify-between gap-1.5 rounded-xl px-2.5 py-2 text-[#1e1f22] ${
+                  shouldAnimate ? "bento-item-in" : ""
+                } ${task.completed && !isPendingComplete ? "opacity-75" : ""}`}
+              >
+                {undoOverlay}
+                <div className="flex items-start justify-between gap-1.5">
                   <button
                     type="button"
-                    onClick={() => toggleNotes(task.id)}
-                    aria-expanded={notesOpen}
+                    onClick={() => handleToggleTopLevel(task)}
+                    aria-pressed={task.completed}
                     aria-label={
-                      notesOpen
-                        ? `Sembunyikan catatan: ${task.title}`
-                        : `Lihat catatan: ${task.title}`
+                      task.completed
+                        ? `Kembalikan ke aktif ${task.title}`
+                        : `Tandai selesai ${task.title}`
                     }
-                    className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[#B1BAC4] transition-colors hover:bg-white/[0.08] hover:text-[#E6EDF3]"
+                    className="flex min-w-0 flex-1 items-start gap-2 rounded text-left focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
                   >
-                    <FileText size={11} aria-hidden="true" className="shrink-0" />
-                    <span>{notesOpen ? "Tutup catatan" : "Catatan"}</span>
+                    <span
+                      style={{
+                        backgroundColor: task.completed
+                          ? "#1e1f22"
+                          : "rgba(30, 31, 34, 0.2)",
+                      }}
+                      className="mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full transition"
+                    >
+                      {task.completed && (
+                        <svg
+                          className="h-2 w-2 text-white"
+                          viewBox="0 0 16 16"
+                          fill="currentColor"
+                          aria-hidden="true"
+                        >
+                          <path d="M6.2 12.2L2 8l1.4-1.4 2.8 2.8 6.4-6.4L14 4.4l-7.8 7.8z" />
+                        </svg>
+                      )}
+                    </span>
+                    <span
+                      className={`text-[11.5px] font-semibold leading-tight text-[#1e1f22] ${
+                        task.completed ? "line-through" : ""
+                      }`}
+                    >
+                      {task.title}
+                    </span>
                   </button>
-                )}
-              </div>
-            )}
 
-            {hasNotes && notesOpen && (
-              <p className="mt-1.5 whitespace-pre-line rounded-md border border-white/[0.1] bg-black/25 px-2 py-1.5 text-xs leading-relaxed text-[#B1BAC4]">
-                {task.notes}
-              </p>
-            )}
-          </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsStaggerActive(false);
+                      onRequestDeleteTask(task);
+                    }}
+                    aria-label={`Hapus tugas ${task.title}`}
+                    title="Hapus"
+                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#1e1f22] text-[#ecece8] opacity-0 transition hover:bg-[#b91c1c] hover:text-white group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+                  >
+                    <svg
+                      className="h-2.5 w-2.5"
+                      viewBox="0 0 16 16"
+                      fill="currentColor"
+                      aria-hidden="true"
+                    >
+                      <path d="M5 1h6v2h3v2H2V3h3V1zm-2 5h10v9H3V6z" />
+                    </svg>
+                  </button>
+                </div>
+
+                {renderSubtasks(task.id)}
+
+                <div className="flex items-center justify-between gap-1 pl-5">
+                  <span className="truncate text-[9px] font-bold uppercase tracking-wider text-[#1e1f22]/75">
+                    {projectLabel}
+                  </span>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {totalSub > 0 && (
+                      <span className="rounded-full bg-[#1e1f22]/14 px-1.5 py-0.5 text-[8.5px] font-bold tabular-nums">
+                        {doneSub}/{totalSub}
+                      </span>
+                    )}
+                    {dueBadge && (
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[8.5px] font-bold ${
+                          dueBadge.urgency === "overdue"
+                            ? "bg-[#991b1b] text-white"
+                            : "bg-[#1e1f22]/15 text-[#1e1f22]"
+                        }`}
+                      >
+                        {dueBadge.label}
+                      </span>
+                    )}
+                    {daysLeft !== null && (
+                      <span className="rounded-full bg-[#1e1f22]/15 px-1.5 py-0.5 text-[8.5px] font-bold">
+                        {daysLeft}h
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Right-click context menu for cards */}
+      {contextMenu && contextTask && (
+        <div
+          ref={contextMenuRef}
+          role="menu"
+          aria-label={`Aksi untuk ${contextTask.title}`}
+          style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
+          className="fixed z-50 min-w-[168px] rounded-xl border border-white/10 bg-[#27292e] p-1 text-xs text-[#ecece8]"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              handleToggleTopLevel(contextTask);
+              setContextMenu(null);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-[#353840] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+          >
+            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#d9e3ac] text-[#1e1f22]">
+              <svg
+                className="h-2.5 w-2.5"
+                viewBox="0 0 16 16"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path d="M6.2 12.2L2 8l1.4-1.4 2.8 2.8 6.4-6.4L14 4.4l-7.8 7.8z" />
+              </svg>
+            </span>
+            <span>
+              {contextTask.completed
+                ? "Kembalikan ke Aktif"
+                : "Tandai Selesai"}
+            </span>
+          </button>
 
           <button
             type="button"
-            onClick={() => handleTrashTask(task)}
-            disabled={isBusy}
-            aria-label={`Hapus tugas ${task.title}`}
-            title="Hapus tugas"
-            className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[#B1BAC4] opacity-0 transition-opacity hover:bg-red-500/15 hover:text-[#FCA5A5] active:bg-red-500/25 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 disabled:opacity-40"
+            role="menuitem"
+            onClick={() => {
+              handleCopyCard(contextTask);
+              setContextMenu(null);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-[#353840] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
           >
-            <Trash2 size={13} aria-hidden="true" />
+            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#f4d18c] text-[#1e1f22]">
+              <svg
+                className="h-2.5 w-2.5"
+                viewBox="0 0 16 16"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path d="M5 1h8v10h-2V3H5V1zM2 4h8v11H2V4z" />
+              </svg>
+            </span>
+            <span>Salin Teks</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setIsStaggerActive(false);
+              onRequestDeleteTask(contextTask);
+              setContextMenu(null);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-[#991b1b] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+          >
+            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#f3b9aa] text-[#1e1f22]">
+              <svg
+                className="h-2.5 w-2.5"
+                viewBox="0 0 16 16"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path d="M5 1h6v2h3v2H2V3h3V1zm-2 5h10v9H3V6z" />
+              </svg>
+            </span>
+            <span>Hapus</span>
           </button>
         </div>
-      </li>
-    );
-  };
+      )}
 
-  return (
-    <div className="space-y-2.5">
-      {projects.map((project) => {
-        const isExpanded = expandedProjects[project.id] ?? true;
-        const preset = resolveColorPreset(projectColors[project.id]);
-        const isPaletteOpen = openPaletteProjectId === project.id;
-        const activeTasks = tasks.filter(
-          (t) => t.projectId === project.id && !t.completed
-        );
-        const activeIds = new Set(activeTasks.map((t) => t.id));
-
-        const subtasksByParent = new Map<string, TaskItem[]>();
-        const topLevelTasks: TaskItem[] = [];
-
-        for (const task of activeTasks) {
-          if (task.parentId && activeIds.has(task.parentId)) {
-            const list = subtasksByParent.get(task.parentId) ?? [];
-            list.push(task);
-            subtasksByParent.set(task.parentId, list);
-          } else {
-            topLevelTasks.push(task);
-          }
-        }
-
-        const sortedTopLevel = sortTasksByDueDate(topLevelTasks, today);
-
-        return (
-          <section
-            key={project.id}
-            aria-label={project.title}
-            className={`rounded-xl border p-2 transition-colors ${preset.cardClass}`}
-          >
-            <div
-              ref={isPaletteOpen ? activePaletteRef : undefined}
-              className="relative flex items-center justify-between gap-1.5"
-            >
+      {/* Right-click 6-swatch color palette popover for project tabs */}
+      {colorPopover && colorTargetMeta && (
+        <div
+          ref={colorPopoverRef}
+          role="dialog"
+          aria-label={`Pilih warna untuk ${colorTargetMeta.project.title}`}
+          style={{ left: `${colorPopover.x}px`, top: `${colorPopover.y}px` }}
+          className="fixed z-50 flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#27292e] p-2"
+        >
+          {PROJECT_COLOR_IDS.map((colorId) => {
+            const isSelected = colorTargetMeta.colorId === colorId;
+            return (
               <button
+                key={colorId}
                 type="button"
-                onClick={() => onToggleProject(project.id)}
-                aria-expanded={isExpanded}
-                className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-1 text-left transition-colors hover:bg-white/[0.06] active:bg-white/[0.1]"
-              >
-                {isExpanded ? (
-                  <ChevronDown
-                    size={14}
-                    aria-hidden="true"
-                    className="shrink-0 text-[#B1BAC4]"
-                  />
-                ) : (
-                  <ChevronRight
-                    size={14}
-                    aria-hidden="true"
-                    className="shrink-0 text-[#B1BAC4]"
-                  />
-                )}
-                <span className="truncate text-xs font-semibold text-[#E6EDF3]">
-                  {project.title}
-                </span>
-              </button>
-
-              <div className="flex shrink-0 items-center gap-1.5 pr-1">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setOpenPaletteProjectId((prev) =>
-                      prev === project.id ? null : project.id
-                    )
-                  }
-                  aria-label={`Ubah warna proyek ${project.title}`}
-                  aria-expanded={isPaletteOpen}
-                  aria-haspopup="dialog"
-                  title="Ubah warna project"
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-transparent transition-colors hover:border-white/[0.16] hover:bg-white/[0.08] active:bg-white/[0.14]"
-                >
-                  <span
-                    aria-hidden="true"
-                    className="h-2.5 w-2.5 rounded-full ring-1 ring-white/30"
-                    style={{ backgroundColor: preset.dotColor }}
-                  />
-                </button>
-
-                <span className="min-w-[1.25rem] text-right text-xs tabular-nums text-[#B1BAC4]">
-                  {activeTasks.length}
-                </span>
-              </div>
-
-              {isPaletteOpen && (
-                <div
-                  role="dialog"
-                  aria-label={`Pilih warna untuk ${project.title}`}
-                  className="absolute right-0 top-full z-20 mt-1.5 flex items-center gap-1.5 rounded-lg border border-white/[0.16] bg-[#161A22] p-2 shadow-lg"
-                >
-                  {PROJECT_COLOR_PRESETS.map((option) => {
-                    const isSelected = option.id === preset.id;
-                    return (
-                      <button
-                        key={option.id}
-                        type="button"
-                        onClick={() => {
-                          onSetProjectColor(
-                            project.id,
-                            option.id === "default" ? null : option.id
-                          );
-                          setOpenPaletteProjectId(null);
-                        }}
-                        aria-label={`Warna ${option.label}`}
-                        aria-pressed={isSelected}
-                        title={option.label}
-                        className={`inline-flex h-6 w-6 items-center justify-center rounded-full transition-transform hover:scale-110 active:scale-95 ${
-                          isSelected
-                            ? "ring-2 ring-[#E6EDF3] ring-offset-1 ring-offset-[#161A22]"
-                            : "ring-1 ring-white/25"
-                        }`}
-                        style={{ backgroundColor: option.dotColor }}
-                      >
-                        {isSelected && (
-                          <Check
-                            size={12}
-                            strokeWidth={2.75}
-                            aria-hidden="true"
-                            className="text-[#12151B]"
-                          />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {isExpanded && (
-              <div className="mt-1">
-                {sortedTopLevel.length === 0 ? (
-                  <p className="px-2 py-1.5 text-xs text-[#B1BAC4]">
-                    Semua tugas di proyek ini sudah selesai.
-                  </p>
-                ) : (
-                  <ul className="space-y-0.5">
-                    {sortedTopLevel.map((task) => {
-                      const children = sortTasksByDueDate(
-                        subtasksByParent.get(task.id) ?? [],
-                        today
-                      );
-                      return (
-                        <Fragment key={task.id}>
-                          {renderTaskRow(task, false)}
-                          {children.map((sub) => renderTaskRow(sub, true))}
-                        </Fragment>
-                      );
-                    })}
-                  </ul>
-                )}
-              </div>
-            )}
-          </section>
-        );
-      })}
+                onClick={() => {
+                  onSetProjectColor(colorPopover.projectId, colorId);
+                  setColorPopover(null);
+                }}
+                aria-label={`Pilih warna ${COLOR_LABELS[colorId]}`}
+                aria-pressed={isSelected}
+                title={COLOR_LABELS[colorId]}
+                style={{ backgroundColor: COLOR_HEX[colorId] }}
+                className={`h-5 w-5 rounded-full transition hover:scale-110 focus-visible:outline-2 focus-visible:outline-[#ecece8] ${
+                  isSelected ? "ring-2 ring-[#ecece8]" : ""
+                }`}
+              />
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

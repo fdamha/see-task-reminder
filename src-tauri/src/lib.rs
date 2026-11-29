@@ -48,6 +48,7 @@ pub fn run() {
             google_api::sync_google_data,
             google_api::create_task,
             google_api::complete_task,
+            google_api::uncomplete_task,
             google_api::delete_task,
         ])
         .run(tauri::generate_context!())

@@ -815,6 +815,7 @@ mod tests {
                 due_date: Some("2026-11-28".to_string()),
                 parent_id: None,
                 completed: false,
+                completed_at: None,
             }],
             offline_queue: vec![OfflineOp::CreateTask {
                 temp_id: "local-1".to_string(),

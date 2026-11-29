@@ -19,6 +19,7 @@ const CALENDAR_PRIMARY_EVENTS_URL: &str =
     "https://www.googleapis.com/calendar/v3/calendars/primary/events";
 const UNTITLED_FALLBACK: &str = "(Tanpa judul)";
 const MAX_PAGES: usize = 50;
+const COMPLETED_AUTO_DELETE_DAYS: i64 = 7;
 
 static HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 static SYNC_LOCK: OnceLock<tauri::async_runtime::Mutex<()>> = OnceLock::new();
@@ -110,7 +111,9 @@ struct GoogleTask {
     due: Option<String>,
     parent: Option<String>,
     status: Option<String>,
+    completed: Option<String>,
     deleted: Option<bool>,
+    hidden: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -147,6 +150,12 @@ struct CreateTaskPayload<'a> {
 #[derive(Serialize)]
 struct CompleteTaskPayload<'a> {
     status: &'a str,
+}
+
+#[derive(Serialize)]
+struct UncompleteTaskPayload<'a> {
+    status: &'a str,
+    completed: Option<&'a str>,
 }
 
 fn http_client() -> &'static reqwest::Client {
@@ -225,11 +234,35 @@ fn parse_task_lists_page(body: &str) -> Result<(Vec<Project>, Option<String>), A
     Ok((projects, non_empty_trimmed(page.next_page_token.as_deref())))
 }
 
+pub fn is_completed_older_than_days(
+    completed_at: Option<&str>,
+    now: DateTime<Utc>,
+    days: i64,
+) -> bool {
+    let Some(raw) = completed_at.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let Ok(parsed) = DateTime::parse_from_rfc3339(raw) else {
+        return false;
+    };
+    now.signed_duration_since(parsed.with_timezone(&Utc)) > chrono::Duration::days(days)
+}
+
 fn map_google_task(project_id: &str, item: GoogleTask) -> Option<TaskItem> {
-    if item.deleted == Some(true) || item.status.as_deref() == Some("completed") {
+    if item.deleted == Some(true) {
+        return None;
+    }
+    let completed = item.status.as_deref() == Some("completed");
+    // Google Tasks marks cleared completed items as hidden=true; retain them for the Completed tab.
+    if item.hidden == Some(true) && !completed {
         return None;
     }
     let id = non_empty_trimmed(item.id.as_deref())?;
+    let completed_at = if completed {
+        non_empty_trimmed(item.completed.as_deref())
+    } else {
+        None
+    };
     Some(TaskItem {
         id,
         project_id: project_id.to_string(),
@@ -237,7 +270,8 @@ fn map_google_task(project_id: &str, item: GoogleTask) -> Option<TaskItem> {
         notes: non_empty_trimmed(item.notes.as_deref()),
         due_date: extract_due_date(item.due.as_deref()),
         parent_id: non_empty_trimmed(item.parent.as_deref()),
-        completed: false,
+        completed,
+        completed_at,
     })
 }
 
@@ -419,8 +453,8 @@ async fn fetch_tasks_for_list_remote(
         let mut url = tasks_list_url(project_id, None)?;
         {
             let mut query = url.query_pairs_mut();
-            query.append_pair("showCompleted", "false");
-            query.append_pair("showHidden", "false");
+            query.append_pair("showCompleted", "true");
+            query.append_pair("showHidden", "true");
             query.append_pair("maxResults", "100");
             if let Some(ref pt) = page_token {
                 query.append_pair("pageToken", pt);
@@ -559,6 +593,40 @@ pub(crate) async fn complete_task_remote(
     Ok(())
 }
 
+pub(crate) async fn uncomplete_task_remote(
+    token: &str,
+    project_id: &str,
+    task_id: &str,
+) -> Result<(), ApiError> {
+    let url = tasks_list_url(project_id, Some(task_id))?;
+    let payload = UncompleteTaskPayload {
+        status: "needsAction",
+        completed: None,
+    };
+
+    let response = http_client()
+        .patch(url)
+        .bearer_auth(token)
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| ApiError::Network(format!("Gagal mengembalikan tugas di Google: {e}")))?;
+
+    let status = response.status();
+    let body = response
+        .text()
+        .await
+        .map_err(|e| ApiError::Network(format!("Gagal membaca respons kembalikan tugas: {e}")))?;
+
+    if status == StatusCode::NOT_FOUND {
+        return Ok(());
+    }
+    if !status.is_success() {
+        return Err(classify_http_error(status, &body));
+    }
+    Ok(())
+}
+
 pub(crate) async fn delete_task_remote(
     token: &str,
     project_id: &str,
@@ -666,50 +734,40 @@ where
     }
 }
 
-async fn remove_task_in_dir_with<F, Fut>(
-    dir: &Path,
-    project_id: String,
-    task_id: String,
-    enqueue_op: fn(&mut Vec<OfflineOp>, String, String),
-    remote_op: F,
-) -> Result<WriteResult, String>
-where
-    F: FnOnce(String, String) -> Fut,
+async fn prune_expired_completed_tasks_with<F, Fut>(
+    tasks: &mut Vec<TaskItem>,
+    now: DateTime<Utc>,
+    days: i64,
+    mut delete_remote: F,
+) where
+    F: FnMut(String, String) -> Fut,
     Fut: Future<Output = Result<(), ApiError>>,
 {
-    if let Some(cache) = storage::cancel_offline_create_in_dir(dir, &task_id)? {
-        return Ok(WriteResult {
-            cache,
-            queued_offline: false,
-        });
-    }
+    let active_parent_ids: std::collections::HashSet<String> = tasks
+        .iter()
+        .filter(|t| !t.completed)
+        .map(|t| t.id.clone())
+        .collect();
 
-    match remote_op(project_id.clone(), task_id.clone()).await {
-        Ok(()) => {
-            let cache = storage::update_cache_in_dir(dir, |cache| {
-                cache.tasks.retain(|t| t.id != task_id);
-                cache.auth_expired = false;
-            })?;
-            Ok(WriteResult {
-                cache,
-                queued_offline: false,
-            })
+    let expired: Vec<(String, String)> = tasks
+        .iter()
+        .filter(|t| {
+            if !t.completed || !is_completed_older_than_days(t.completed_at.as_deref(), now, days) {
+                return false;
+            }
+            // Keep completed subtasks whose parent task is still active.
+            match t.parent_id.as_deref() {
+                Some(parent_id) => !active_parent_ids.contains(parent_id),
+                None => true,
+            }
+        })
+        .map(|t| (t.project_id.clone(), t.id.clone()))
+        .collect();
+
+    for (project_id, task_id) in expired {
+        if delete_remote(project_id, task_id.clone()).await.is_ok() {
+            storage::remove_task_and_children(tasks, &task_id);
         }
-        Err(ref err @ (ApiError::Network(_) | ApiError::AuthExpired(_))) => {
-            let is_network = matches!(err, ApiError::Network(_));
-            let cache = storage::update_cache_in_dir(dir, |cache| {
-                if !is_network {
-                    cache.auth_expired = true;
-                }
-                enqueue_op(&mut cache.offline_queue, project_id, task_id.clone());
-                cache.tasks.retain(|t| t.id != task_id);
-            })?;
-            Ok(WriteResult {
-                cache,
-                queued_offline: is_network,
-            })
-        }
-        Err(err) => Err(err.to_string()),
     }
 }
 
@@ -723,14 +781,90 @@ where
     F: FnOnce(String, String) -> Fut,
     Fut: Future<Output = Result<(), ApiError>>,
 {
-    remove_task_in_dir_with(
-        dir,
-        project_id,
-        task_id,
-        storage::enqueue_complete,
-        complete_remote,
-    )
-    .await
+    if let Some(cache) = storage::cancel_offline_create_in_dir(dir, &task_id)? {
+        return Ok(WriteResult {
+            cache,
+            queued_offline: false,
+        });
+    }
+
+    let completed_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+    match complete_remote(project_id.clone(), task_id.clone()).await {
+        Ok(()) => {
+            let cache = storage::update_cache_in_dir(dir, |cache| {
+                storage::mark_task_completed(
+                    &mut cache.tasks,
+                    &task_id,
+                    true,
+                    Some(completed_at),
+                );
+                cache.auth_expired = false;
+            })?;
+            Ok(WriteResult {
+                cache,
+                queued_offline: false,
+            })
+        }
+        Err(ref err @ (ApiError::Network(_) | ApiError::AuthExpired(_))) => {
+            let is_network = matches!(err, ApiError::Network(_));
+            let cache = storage::update_cache_in_dir(dir, |cache| {
+                if !is_network {
+                    cache.auth_expired = true;
+                }
+                storage::enqueue_complete(&mut cache.offline_queue, project_id, task_id.clone());
+                storage::mark_task_completed(
+                    &mut cache.tasks,
+                    &task_id,
+                    true,
+                    Some(completed_at),
+                );
+            })?;
+            Ok(WriteResult {
+                cache,
+                queued_offline: is_network,
+            })
+        }
+        Err(err) => Err(err.to_string()),
+    }
+}
+
+async fn uncomplete_task_in_dir_with<F, Fut>(
+    dir: &Path,
+    project_id: String,
+    task_id: String,
+    uncomplete_remote: F,
+) -> Result<WriteResult, String>
+where
+    F: FnOnce(String, String) -> Fut,
+    Fut: Future<Output = Result<(), ApiError>>,
+{
+    match uncomplete_remote(project_id.clone(), task_id.clone()).await {
+        Ok(()) => {
+            let cache = storage::update_cache_in_dir(dir, |cache| {
+                storage::mark_task_completed(&mut cache.tasks, &task_id, false, None);
+                cache.auth_expired = false;
+            })?;
+            Ok(WriteResult {
+                cache,
+                queued_offline: false,
+            })
+        }
+        Err(ref err @ (ApiError::Network(_) | ApiError::AuthExpired(_))) => {
+            let is_network = matches!(err, ApiError::Network(_));
+            let cache = storage::update_cache_in_dir(dir, |cache| {
+                if !is_network {
+                    cache.auth_expired = true;
+                }
+                storage::enqueue_uncomplete(&mut cache.offline_queue, project_id, task_id.clone());
+                storage::mark_task_completed(&mut cache.tasks, &task_id, false, None);
+            })?;
+            Ok(WriteResult {
+                cache,
+                queued_offline: is_network,
+            })
+        }
+        Err(err) => Err(err.to_string()),
+    }
 }
 
 async fn delete_task_in_dir_with<F, Fut>(
@@ -743,14 +877,40 @@ where
     F: FnOnce(String, String) -> Fut,
     Fut: Future<Output = Result<(), ApiError>>,
 {
-    remove_task_in_dir_with(
-        dir,
-        project_id,
-        task_id,
-        storage::enqueue_delete,
-        delete_remote,
-    )
-    .await
+    if let Some(cache) = storage::cancel_offline_create_in_dir(dir, &task_id)? {
+        return Ok(WriteResult {
+            cache,
+            queued_offline: false,
+        });
+    }
+
+    match delete_remote(project_id.clone(), task_id.clone()).await {
+        Ok(()) => {
+            let cache = storage::update_cache_in_dir(dir, |cache| {
+                storage::remove_task_and_children(&mut cache.tasks, &task_id);
+                cache.auth_expired = false;
+            })?;
+            Ok(WriteResult {
+                cache,
+                queued_offline: false,
+            })
+        }
+        Err(ref err @ (ApiError::Network(_) | ApiError::AuthExpired(_))) => {
+            let is_network = matches!(err, ApiError::Network(_));
+            let cache = storage::update_cache_in_dir(dir, |cache| {
+                if !is_network {
+                    cache.auth_expired = true;
+                }
+                storage::enqueue_delete(&mut cache.offline_queue, project_id, task_id.clone());
+                storage::remove_task_and_children(&mut cache.tasks, &task_id);
+            })?;
+            Ok(WriteResult {
+                cache,
+                queued_offline: is_network,
+            })
+        }
+        Err(err) => Err(err.to_string()),
+    }
 }
 
 #[tauri::command]
@@ -777,6 +937,12 @@ pub async fn sync_google_data() -> Result<AppCache, String> {
                     } => complete_task_remote(&token, &project_id, &task_id)
                         .await
                         .map(|()| None),
+                    OfflineOp::UncompleteTask {
+                        project_id,
+                        task_id,
+                    } => uncomplete_task_remote(&token, &project_id, &task_id)
+                        .await
+                        .map(|()| None),
                     OfflineOp::DeleteTask {
                         project_id,
                         task_id,
@@ -796,7 +962,23 @@ pub async fn sync_google_data() -> Result<AppCache, String> {
             .await
             .map_err(|e| e.to_string())?;
 
-    let synced_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+    let now = Utc::now();
+    prune_expired_completed_tasks_with(
+        &mut tasks,
+        now,
+        COMPLETED_AUTO_DELETE_DAYS,
+        |project_id, task_id| async move {
+            with_auth_retry(move |token| {
+                let project_id = project_id.clone();
+                let task_id = task_id.clone();
+                async move { delete_task_remote(&token, &project_id, &task_id).await }
+            })
+            .await
+        },
+    )
+    .await;
+
+    let synced_at = now.to_rfc3339_opts(SecondsFormat::Secs, true);
     storage::update_cache_in_dir(&dir, |cache| {
         // Re-apply any offline ops queued while the remote fetch was in flight.
         storage::apply_pending_offline_ops(&mut tasks, &cache.offline_queue);
@@ -872,6 +1054,7 @@ pub async fn create_task(
                     due_date: normalized_due,
                     parent_id: None,
                     completed: false,
+                    completed_at: None,
                 });
                 cache.last_used_project_id = Some(project_id.clone());
                 cache.expanded_projects.insert(project_id, true);
@@ -894,6 +1077,21 @@ pub async fn complete_task(project_id: String, task_id: String) -> Result<WriteR
             let pid = pid.clone();
             let tid = tid.clone();
             async move { complete_task_remote(&token, &pid, &tid).await }
+        })
+        .await
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn uncomplete_task(project_id: String, task_id: String) -> Result<WriteResult, String> {
+    let _sync_guard = sync_lock().lock().await;
+    let dir = storage::app_data_dir()?;
+    uncomplete_task_in_dir_with(&dir, project_id, task_id, |pid, tid| async move {
+        with_auth_retry(move |token| {
+            let pid = pid.clone();
+            let tid = tid.clone();
+            async move { uncomplete_task_remote(&token, &pid, &tid).await }
         })
         .await
     })
@@ -949,7 +1147,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_tasks_maps_subtasks_due_notes_and_filters_completed_deleted() {
+    fn parse_tasks_maps_subtasks_completed_and_filters_deleted() {
         let json = r#"{
             "items": [
                 {
@@ -969,12 +1167,20 @@ mod tests {
                 {
                     "id": "t-done",
                     "title": "Sudah selesai",
-                    "status": "completed"
+                    "status": "completed",
+                    "completed": "2026-11-27T08:00:00.000Z",
+                    "hidden": true
+                },
+                {
+                    "id": "t-hidden-active",
+                    "title": "Tersembunyi",
+                    "status": "needsAction",
+                    "hidden": true
                 },
                 {
                     "id": "t-del",
                     "title": "Terhapus",
-                    "status": "needsAction",
+                    "status": "completed",
                     "deleted": true
                 }
             ]
@@ -993,6 +1199,7 @@ mod tests {
                     due_date: Some("2026-11-28".to_string()),
                     parent_id: None,
                     completed: false,
+                    completed_at: None,
                 },
                 TaskItem {
                     id: "t-1a".to_string(),
@@ -1002,9 +1209,57 @@ mod tests {
                     due_date: None,
                     parent_id: Some("t-1".to_string()),
                     completed: false,
+                    completed_at: None,
+                },
+                TaskItem {
+                    id: "t-done".to_string(),
+                    project_id: "list-1".to_string(),
+                    title: "Sudah selesai".to_string(),
+                    notes: None,
+                    due_date: None,
+                    parent_id: None,
+                    completed: true,
+                    completed_at: Some("2026-11-27T08:00:00.000Z".to_string()),
                 },
             ]
         );
+    }
+
+    #[test]
+    fn is_completed_older_than_days_checks_cutoff_and_invalid_values() {
+        let now = DateTime::parse_from_rfc3339("2026-11-29T12:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+
+        // Strictly older than 7 days -> true
+        assert!(is_completed_older_than_days(
+            Some("2026-11-22T11:59:59Z"),
+            now,
+            7
+        ));
+        assert!(is_completed_older_than_days(
+            Some("2026-11-20T00:00:00.000Z"),
+            now,
+            7
+        ));
+
+        // Exactly 7 days or newer -> false
+        assert!(!is_completed_older_than_days(
+            Some("2026-11-22T12:00:00Z"),
+            now,
+            7
+        ));
+        assert!(!is_completed_older_than_days(
+            Some("2026-11-28T12:00:00Z"),
+            now,
+            7
+        ));
+
+        // Missing, empty, or invalid timestamps -> false (never auto-delete)
+        assert!(!is_completed_older_than_days(None, now, 7));
+        assert!(!is_completed_older_than_days(Some(""), now, 7));
+        assert!(!is_completed_older_than_days(Some("   "), now, 7));
+        assert!(!is_completed_older_than_days(Some("not-a-date"), now, 7));
     }
 
     #[test]
@@ -1163,6 +1418,7 @@ mod tests {
             due_date: None,
             parent_id: None,
             completed: false,
+            completed_at: None,
         });
         storage::enqueue_complete(
             &mut cache.offline_queue,
@@ -1194,6 +1450,7 @@ mod tests {
                         due_date: None,
                         parent_id: None,
                         completed: false,
+                        completed_at: None,
                     }))
                 }
             }
@@ -1299,6 +1556,7 @@ mod tests {
             due_date: Some("2026-11-28".to_string()),
             parent_id: None,
             completed: false,
+            completed_at: None,
         });
         storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
 
@@ -1340,6 +1598,7 @@ mod tests {
             due_date: Some("2026-11-28".to_string()),
             parent_id: None,
             completed: false,
+            completed_at: None,
         });
         storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
 
@@ -1374,6 +1633,7 @@ mod tests {
             due_date: None,
             parent_id: None,
             completed: false,
+            completed_at: None,
         });
         storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
 
@@ -1442,6 +1702,169 @@ mod tests {
 
         let after = storage::load_cache_from_dir(&dir).expect("reload cache");
         assert!(after.offline_queue.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prune_expired_completed_tasks_deletes_only_old_completed_items() {
+        let now = DateTime::parse_from_rfc3339("2026-11-29T12:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let mut tasks = vec![
+            TaskItem {
+                id: "active-parent".to_string(),
+                project_id: "list-1".to_string(),
+                title: "Parent aktif".to_string(),
+                notes: None,
+                due_date: None,
+                parent_id: None,
+                completed: false,
+                completed_at: None,
+            },
+            TaskItem {
+                id: "old-sub-of-active".to_string(),
+                project_id: "list-1".to_string(),
+                title: "Subtask selesai 10h lalu".to_string(),
+                notes: None,
+                due_date: None,
+                parent_id: Some("active-parent".to_string()),
+                completed: true,
+                completed_at: Some("2026-11-19T00:00:00Z".to_string()),
+            },
+            TaskItem {
+                id: "expired-done".to_string(),
+                project_id: "list-1".to_string(),
+                title: "Selesai 8h lalu".to_string(),
+                notes: None,
+                due_date: None,
+                parent_id: None,
+                completed: true,
+                completed_at: Some("2026-11-21T11:59:59Z".to_string()),
+            },
+            TaskItem {
+                id: "expired-done-child".to_string(),
+                project_id: "list-1".to_string(),
+                title: "Child dari expired".to_string(),
+                notes: None,
+                due_date: None,
+                parent_id: Some("expired-done".to_string()),
+                completed: true,
+                completed_at: Some("2026-11-28T00:00:00Z".to_string()),
+            },
+            TaskItem {
+                id: "recent-done".to_string(),
+                project_id: "list-1".to_string(),
+                title: "Selesai 6h lalu".to_string(),
+                notes: None,
+                due_date: None,
+                parent_id: None,
+                completed: true,
+                completed_at: Some("2026-11-23T12:00:00Z".to_string()),
+            },
+            TaskItem {
+                id: "invalid-ts-done".to_string(),
+                project_id: "list-1".to_string(),
+                title: "Tanpa timestamp".to_string(),
+                notes: None,
+                due_date: None,
+                parent_id: None,
+                completed: true,
+                completed_at: None,
+            },
+        ];
+
+        let mut deleted_ids = Vec::new();
+        tauri::async_runtime::block_on(prune_expired_completed_tasks_with(
+            &mut tasks,
+            now,
+            7,
+            |_pid, tid| {
+                deleted_ids.push(tid);
+                async { Ok(()) }
+            },
+        ));
+
+        assert_eq!(deleted_ids, vec!["expired-done"]);
+        let remaining: Vec<&str> = tasks.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(
+            remaining,
+            vec![
+                "active-parent",
+                "old-sub-of-active",
+                "recent-done",
+                "invalid-ts-done",
+            ]
+        );
+    }
+
+    #[test]
+    fn complete_uncomplete_and_delete_update_subtasks_in_cache() {
+        let dir = make_temp_dir("subtask_ops");
+        let mut cache = AppCache::default();
+        cache.tasks.push(TaskItem {
+            id: "parent-1".to_string(),
+            project_id: "list-1".to_string(),
+            title: "Parent".to_string(),
+            notes: None,
+            due_date: None,
+            parent_id: None,
+            completed: false,
+            completed_at: None,
+        });
+        cache.tasks.push(TaskItem {
+            id: "sub-1".to_string(),
+            project_id: "list-1".to_string(),
+            title: "Subtask 1".to_string(),
+            notes: None,
+            due_date: None,
+            parent_id: Some("parent-1".to_string()),
+            completed: false,
+            completed_at: None,
+        });
+        storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
+
+        let res_complete = tauri::async_runtime::block_on(complete_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            "sub-1".to_string(),
+            |_, _| async { Ok(()) },
+        ))
+        .expect("complete subtask");
+        let sub = res_complete
+            .cache
+            .tasks
+            .iter()
+            .find(|t| t.id == "sub-1")
+            .expect("subtask remains in cache");
+        assert!(sub.completed);
+        assert!(sub.completed_at.is_some());
+
+        let res_uncomplete = tauri::async_runtime::block_on(uncomplete_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            "sub-1".to_string(),
+            |_, _| async { Ok(()) },
+        ))
+        .expect("uncomplete subtask");
+        let sub = res_uncomplete
+            .cache
+            .tasks
+            .iter()
+            .find(|t| t.id == "sub-1")
+            .expect("subtask still in cache");
+        assert!(!sub.completed);
+        assert_eq!(sub.completed_at, None);
+
+        let res_delete = tauri::async_runtime::block_on(delete_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            "sub-1".to_string(),
+            |_, _| async { Ok(()) },
+        ))
+        .expect("delete subtask");
+        let remaining: Vec<&str> = res_delete.cache.tasks.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(remaining, vec!["parent-1"]);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -19,6 +19,8 @@ pub struct TaskItem {
     pub due_date: Option<String>,
     pub parent_id: Option<String>,
     pub completed: bool,
+    #[serde(default)]
+    pub completed_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -43,6 +45,11 @@ pub enum OfflineOp {
     },
     #[serde(rename_all = "camelCase")]
     CompleteTask {
+        project_id: String,
+        task_id: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    UncompleteTask {
         project_id: String,
         task_id: String,
     },

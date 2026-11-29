@@ -11,6 +11,7 @@ export interface TaskItem {
   dueDate: string | null;
   parentId: string | null;
   completed: boolean;
+  completedAt: string | null;
 }
 
 export interface CalendarEvent {
@@ -31,6 +32,11 @@ export type OfflineOp =
     }
   | {
       type: "completeTask";
+      projectId: string;
+      taskId: string;
+    }
+  | {
+      type: "uncompleteTask";
       projectId: string;
       taskId: string;
     }

@@ -1,5 +1,4 @@
 import { useState, type FormEvent } from "react";
-import { Plus } from "lucide-react";
 import type { Project } from "../types";
 
 interface QuickAddProps {
@@ -26,7 +25,8 @@ export function QuickAdd({
     "";
 
   const isDisabled = disabled || isSubmitting || projects.length === 0;
-  const canSubmit = !isDisabled && title.trim().length > 0 && effectiveProjectId.length > 0;
+  const canSubmit =
+    !isDisabled && title.trim().length > 0 && effectiveProjectId.length > 0;
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -49,7 +49,7 @@ export function QuickAdd({
   return (
     <form
       onSubmit={handleSubmit}
-      className="flex items-center gap-1.5"
+      className="flex shrink-0 items-center gap-1.5 rounded-xl bg-[#202226] p-1"
       aria-label="Tambah tugas cepat"
     >
       <label htmlFor="quick-add-input" className="sr-only">
@@ -62,7 +62,7 @@ export function QuickAdd({
         onChange={(e) => setTitle(e.target.value)}
         placeholder="Tambah tugas hari ini..."
         disabled={isDisabled}
-        className="min-w-0 flex-1 rounded-md border border-white/[0.14] bg-white/[0.06] px-2.5 py-1.5 text-sm text-[#E6EDF3] placeholder:text-[#B1BAC4] transition-colors focus:border-[#4EA8DE] disabled:opacity-50"
+        className="min-w-0 flex-1 rounded-lg bg-[#16171a] px-2.5 py-1.5 text-xs text-[#ecece8] placeholder:text-[#9ea3ae] transition focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
       />
 
       <label htmlFor="quick-add-project" className="sr-only">
@@ -73,13 +73,13 @@ export function QuickAdd({
         value={effectiveProjectId}
         onChange={(e) => onSelectProject(e.target.value)}
         disabled={isDisabled}
-        className="max-w-[104px] shrink-0 truncate rounded-md border border-white/[0.14] bg-white/[0.06] px-2 py-1.5 text-xs text-[#E6EDF3] transition-colors focus:border-[#4EA8DE] disabled:opacity-50"
+        className="max-w-[96px] shrink-0 truncate rounded-lg bg-[#16171a] px-2 py-1.5 text-[11px] font-medium text-[#ecece8] transition focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
       >
         {projects.map((project) => (
           <option
             key={project.id}
             value={project.id}
-            className="bg-[#181C22] text-[#E6EDF3]"
+            className="bg-[#202226] text-[#ecece8]"
           >
             {project.title}
           </option>
@@ -91,9 +91,16 @@ export function QuickAdd({
         disabled={!canSubmit}
         aria-label="Tambah tugas"
         title="Tambah tugas hari ini (Enter)"
-        className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-md border border-[#4EA8DE]/70 bg-[#4EA8DE]/20 text-[#E6EDF3] transition-colors hover:border-[#4EA8DE] hover:bg-[#4EA8DE]/30 active:bg-[#4EA8DE]/40 disabled:border-white/[0.1] disabled:bg-white/[0.04] disabled:text-[#B1BAC4]/60"
+        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#ecece8] text-[#16171a] transition hover:bg-white active:scale-95 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:bg-[#2e3138] disabled:text-[#7c818d]"
       >
-        <Plus size={15} aria-hidden="true" />
+        <svg
+          className="h-3.5 w-3.5"
+          viewBox="0 0 16 16"
+          fill="currentColor"
+          aria-hidden="true"
+        >
+          <path d="M7 2h2v5h5v2H9v5H7V9H2V7h5V2z" />
+        </svg>
       </button>
     </form>
   );

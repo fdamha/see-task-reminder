@@ -108,17 +108,60 @@ fn remove_pending_offline_create(queue: &mut Vec<OfflineOp>, task_id: &str) -> b
     }
 }
 
+pub fn mark_task_completed(
+    tasks: &mut [TaskItem],
+    task_id: &str,
+    completed: bool,
+    completed_at: Option<String>,
+) -> bool {
+    if let Some(task) = tasks.iter_mut().find(|t| t.id == task_id) {
+        task.completed = completed;
+        task.completed_at = if completed {
+            completed_at.or_else(|| task.completed_at.clone())
+        } else {
+            None
+        };
+        true
+    } else {
+        false
+    }
+}
+
+pub fn remove_task_and_children(tasks: &mut Vec<TaskItem>, task_id: &str) {
+    tasks.retain(|t| t.id != task_id && t.parent_id.as_deref() != Some(task_id));
+}
+
 pub fn enqueue_complete(queue: &mut Vec<OfflineOp>, project_id: String, task_id: String) {
     // If an offline-created task is completed before sync, cancel it instead of syncing both ops.
     if remove_pending_offline_create(queue, &task_id) {
         return;
     }
 
+    queue.retain(|op| {
+        !matches!(op, OfflineOp::UncompleteTask { task_id: existing, .. } if existing == &task_id)
+    });
+
     let already_queued = queue.iter().any(|op| {
         matches!(op, OfflineOp::CompleteTask { task_id: existing, .. } if existing == &task_id)
     });
     if !already_queued {
         queue.push(OfflineOp::CompleteTask {
+            project_id,
+            task_id,
+        });
+    }
+}
+
+pub fn enqueue_uncomplete(queue: &mut Vec<OfflineOp>, project_id: String, task_id: String) {
+    queue.retain(|op| {
+        !matches!(op, OfflineOp::CompleteTask { task_id: existing, .. } if existing == &task_id)
+    });
+
+    let already_queued = queue.iter().any(|op| {
+        matches!(op, OfflineOp::UncompleteTask { task_id: existing, .. } if existing == &task_id)
+    });
+    if !already_queued {
+        queue.push(OfflineOp::UncompleteTask {
             project_id,
             task_id,
         });
@@ -132,7 +175,12 @@ pub fn enqueue_delete(queue: &mut Vec<OfflineOp>, project_id: String, task_id: S
     }
 
     queue.retain(|op| {
-        !matches!(op, OfflineOp::CompleteTask { task_id: existing, .. } if existing == &task_id)
+        !matches!(
+            op,
+            OfflineOp::CompleteTask { task_id: existing, .. }
+                | OfflineOp::UncompleteTask { task_id: existing, .. }
+                if existing == &task_id
+        )
     });
 
     let already_queued = queue.iter().any(|op| {
@@ -166,7 +214,7 @@ pub fn cancel_offline_create_in_dir(
     if !remove_pending_offline_create(&mut cache.offline_queue, task_id) {
         return Ok(None);
     }
-    cache.tasks.retain(|t| t.id != task_id);
+    remove_task_and_children(&mut cache.tasks, task_id);
     write_cache_unlocked(dir, &cache)?;
     Ok(Some(cache))
 }
@@ -189,11 +237,18 @@ pub fn apply_pending_offline_ops(tasks: &mut Vec<TaskItem>, queue: &[OfflineOp])
                         due_date: due_date.clone(),
                         parent_id: None,
                         completed: false,
+                        completed_at: None,
                     });
                 }
             }
-            OfflineOp::CompleteTask { task_id, .. } | OfflineOp::DeleteTask { task_id, .. } => {
-                tasks.retain(|t| t.id != *task_id);
+            OfflineOp::CompleteTask { task_id, .. } => {
+                mark_task_completed(tasks, task_id, true, None);
+            }
+            OfflineOp::UncompleteTask { task_id, .. } => {
+                mark_task_completed(tasks, task_id, false, None);
+            }
+            OfflineOp::DeleteTask { task_id, .. } => {
+                remove_task_and_children(tasks, task_id);
             }
         }
     }
@@ -303,6 +358,7 @@ mod tests {
                 due_date: Some("2026-11-28".to_string()),
                 parent_id: None,
                 completed: false,
+                completed_at: None,
             }],
             calendar_events: vec![CalendarEvent {
                 id: "e1".to_string(),
@@ -445,7 +501,7 @@ mod tests {
     }
 
     #[test]
-    fn apply_pending_offline_ops_handles_create_complete_and_delete() {
+    fn apply_pending_offline_ops_handles_create_complete_uncomplete_and_delete() {
         let mut tasks = vec![
             TaskItem {
                 id: "t-keep".to_string(),
@@ -455,6 +511,7 @@ mod tests {
                 due_date: None,
                 parent_id: None,
                 completed: false,
+                completed_at: None,
             },
             TaskItem {
                 id: "t-complete".to_string(),
@@ -464,6 +521,17 @@ mod tests {
                 due_date: None,
                 parent_id: None,
                 completed: false,
+                completed_at: None,
+            },
+            TaskItem {
+                id: "t-sub-1".to_string(),
+                project_id: "p1".to_string(),
+                title: "Subtask selesai".to_string(),
+                notes: None,
+                due_date: None,
+                parent_id: Some("t-keep".to_string()),
+                completed: true,
+                completed_at: Some("2026-11-28T10:00:00Z".to_string()),
             },
             TaskItem {
                 id: "t-delete".to_string(),
@@ -473,6 +541,17 @@ mod tests {
                 due_date: None,
                 parent_id: None,
                 completed: false,
+                completed_at: None,
+            },
+            TaskItem {
+                id: "t-delete-sub".to_string(),
+                project_id: "p1".to_string(),
+                title: "Subtask ikut terhapus".to_string(),
+                notes: None,
+                due_date: None,
+                parent_id: Some("t-delete".to_string()),
+                completed: false,
+                completed_at: None,
             },
         ];
 
@@ -487,6 +566,10 @@ mod tests {
                 project_id: "p1".to_string(),
                 task_id: "t-complete".to_string(),
             },
+            OfflineOp::UncompleteTask {
+                project_id: "p1".to_string(),
+                task_id: "t-sub-1".to_string(),
+            },
             OfflineOp::DeleteTask {
                 project_id: "p1".to_string(),
                 task_id: "t-delete".to_string(),
@@ -495,7 +578,11 @@ mod tests {
 
         apply_pending_offline_ops(&mut tasks, &queue);
         let ids: Vec<&str> = tasks.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(ids, vec!["t-keep", "offline-1"]);
+        assert_eq!(ids, vec!["t-keep", "t-complete", "t-sub-1", "offline-1"]);
+        assert!(tasks.iter().find(|t| t.id == "t-complete").unwrap().completed);
+        let sub = tasks.iter().find(|t| t.id == "t-sub-1").unwrap();
+        assert!(!sub.completed);
+        assert_eq!(sub.completed_at, None);
     }
 
     #[test]
@@ -518,6 +605,7 @@ mod tests {
             due_date: Some("2026-11-28".to_string()),
             parent_id: None,
             completed: false,
+            completed_at: None,
         });
         cache.tasks.push(TaskItem {
             id: "remote-1".to_string(),
@@ -527,6 +615,7 @@ mod tests {
             due_date: None,
             parent_id: None,
             completed: false,
+            completed_at: None,
         });
         save_cache_to_dir(&dir, &cache).expect("save seed cache");
 
@@ -606,6 +695,7 @@ mod tests {
                 due_date: None,
                 parent_id: None,
                 completed: false,
+                completed_at: None,
             }],
             offline_queue: vec![OfflineOp::CompleteTask {
                 project_id: "p1".to_string(),
@@ -638,6 +728,7 @@ mod tests {
                 due_date: None,
                 parent_id: None,
                 completed: false,
+                completed_at: None,
             }],
             expanded_projects: expanded,
             offline_queue: vec![OfflineOp::CompleteTask {

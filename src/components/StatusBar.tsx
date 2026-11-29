@@ -1,5 +1,3 @@
-import { Pin, PinOff, RefreshCw, X } from "lucide-react";
-
 interface StatusBarProps {
   authExpired: boolean;
   offlineQueueCount: number;
@@ -8,11 +6,37 @@ interface StatusBarProps {
   isPinned: boolean;
   lastSyncedAt: string | null;
   errorMessage: string | null;
+  wakeSecondsLeft: number | null;
   onRefresh: () => void;
   onTogglePin: () => void;
   onClose: () => void;
   onRelogin: () => void;
+  onHoldWake: () => void;
   onDismissError: () => void;
+}
+
+const SHORT_DAYS = ["MIN", "SEN", "SEL", "RAB", "KAM", "JUM", "SAB"];
+const SHORT_MONTHS = [
+  "JAN",
+  "FEB",
+  "MAR",
+  "APR",
+  "MEI",
+  "JUN",
+  "JUL",
+  "AGU",
+  "SEP",
+  "OKT",
+  "NOV",
+  "DES",
+];
+
+function formatTodayBadge(): string {
+  const now = new Date();
+  const dayName = SHORT_DAYS[now.getDay()] ?? "";
+  const dayNum = now.getDate();
+  const monthName = SHORT_MONTHS[now.getMonth()] ?? "";
+  return `${dayName} ${dayNum} ${monthName}`;
 }
 
 function formatSyncTooltip(iso: string | null): string {
@@ -36,14 +60,16 @@ export function StatusBar({
   isPinned,
   lastSyncedAt,
   errorMessage,
+  wakeSecondsLeft,
   onRefresh,
   onTogglePin,
   onClose,
   onRelogin,
+  onHoldWake,
   onDismissError,
 }: StatusBarProps) {
   const statusLabel = isSyncing
-    ? "Sinkronisasi..."
+    ? "Sinkron..."
     : isOffline
       ? offlineQueueCount > 0
         ? `Offline (${offlineQueueCount})`
@@ -52,84 +78,100 @@ export function StatusBar({
         ? `Antrean (${offlineQueueCount})`
         : lastSyncedAt
           ? "Tersinkron"
-          : "Belum sinkron";
+          : "Lokal";
 
-  const dotClass = isSyncing
-    ? "bg-[#4EA8DE]"
+  const dotColor = isSyncing
+    ? "bg-[#b7d4f6]"
     : isOffline || offlineQueueCount > 0 || authExpired
-      ? "bg-[#F59E0B]"
-      : "bg-[#3FB950]";
+      ? "bg-[#f4d18c]"
+      : "bg-[#9ec97f]";
 
-  const iconButtonBase =
-    "inline-flex h-7 w-7 items-center justify-center rounded-md border text-[#E6EDF3] transition-colors disabled:opacity-50";
+  const todayLabel = formatTodayBadge();
 
   return (
-    <header aria-label="Bilah status dan kontrol" className="space-y-2">
-      <h1 className="sr-only">Daftar Tugas</h1>
+    <header aria-label="Bilah status dan kontrol" className="shrink-0 space-y-1.5">
+      <h1 className="sr-only">Daftar Catatan dan Tugas</h1>
 
-      <div className="flex items-center justify-between gap-2 border-b border-white/[0.1] pb-2">
+      <div className="grid grid-cols-12 gap-1.5">
         <div
-          className="flex min-w-0 items-center gap-1.5 text-xs text-[#B1BAC4]"
+          className="col-span-8 flex min-w-0 items-center gap-2 rounded-xl bg-[#202226] px-2.5 py-1.5"
           title={formatSyncTooltip(lastSyncedAt)}
         >
           <span
             aria-hidden="true"
-            className={`h-2 w-2 shrink-0 rounded-full ${dotClass}`}
+            className={`h-2 w-2 shrink-0 rounded-full ${dotColor}`}
           />
-          <span className="truncate font-medium">{statusLabel}</span>
+          <div className="flex min-w-0 items-center gap-1.5 truncate text-[10.5px] font-semibold tracking-tight">
+            <span className="font-bold text-[#ecece8]">{todayLabel}</span>
+            <span aria-hidden="true" className="text-[#7c818d]">
+              ·
+            </span>
+            <span className="truncate text-[#b4b8c2]">{statusLabel}</span>
+          </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="col-span-4 flex items-center justify-evenly gap-1 rounded-xl bg-[#202226] p-1">
           <button
             type="button"
             onClick={onRefresh}
             disabled={isSyncing}
-            aria-label="Sinkron sekarang"
-            title={isSyncing ? "Sedang menyinkronkan..." : "Sinkron sekarang"}
-            className={`${iconButtonBase} border-white/[0.12] bg-white/[0.06] hover:border-[#4EA8DE]/80 hover:bg-white/[0.11] active:bg-white/[0.16]`}
+            aria-label="Sync Sekarang"
+            title={isSyncing ? "Sedang menyinkronkan..." : "Sync Sekarang"}
+            className="flex h-6 w-6 items-center justify-center rounded-full bg-[#2e3138] text-[#ecece8] transition hover:bg-[#3b3f48] active:bg-[#464b55] focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
           >
-            <RefreshCw
-              size={14}
+            <svg
+              className={`h-3 w-3 ${isSyncing ? "animate-spin" : ""}`}
+              viewBox="0 0 16 16"
+              fill="currentColor"
               aria-hidden="true"
-              className={isSyncing ? "animate-spin" : ""}
-            />
+            >
+              <path d="M8 2a6 6 0 0 1 5.2 3H11v2h5V2h-2v1.8A8 8 0 0 0 0 8h2a6 6 0 0 1 6-6zm6 6a6 6 0 0 1-11.2 3H5V9H0v5h2v-1.8A8 8 0 0 0 16 8h-2z" />
+            </svg>
           </button>
 
           <button
             type="button"
             onClick={onTogglePin}
             aria-pressed={isPinned}
-            aria-label={
-              isPinned
-                ? "Lepas pin sidebar"
-                : "Pin sidebar agar tetap terbuka"
-            }
+            aria-label={isPinned ? "Lepas pin panel" : "Pin panel"}
             title={
               isPinned
                 ? "Dipin. Klik untuk melepas pin"
-                : "Pin sidebar agar tetap terbuka"
+                : "Pin panel agar tetap terbuka"
             }
-            className={`${iconButtonBase} ${
+            className={`flex h-6 w-6 items-center justify-center rounded-full transition focus-visible:outline-2 focus-visible:outline-[#ecece8] ${
               isPinned
-                ? "border-[#4EA8DE] bg-[#4EA8DE]/20 text-[#E6EDF3] hover:bg-[#4EA8DE]/30 active:bg-[#4EA8DE]/35"
-                : "border-white/[0.12] bg-white/[0.06] hover:border-[#4EA8DE]/80 hover:bg-white/[0.11] active:bg-white/[0.16]"
+                ? "bg-[#f4d18c] text-[#1e1f22] hover:bg-[#ecc474]"
+                : "bg-[#2e3138] text-[#ecece8] hover:bg-[#3b3f48] active:bg-[#464b55]"
             }`}
           >
-            {isPinned ? (
-              <PinOff size={14} aria-hidden="true" />
-            ) : (
-              <Pin size={14} aria-hidden="true" />
-            )}
+            <svg
+              className={`h-3 w-3 transition-transform duration-200 ${
+                isPinned ? "-rotate-20" : ""
+              }`}
+              viewBox="0 0 16 16"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <path d="M9.8 1.5l4.7 4.7-1.4 1.4-1-.4-2.6 2.6.5 2.5-1.4 1.4-2.7-2.7-3.4 3.5-1-1 3.5-3.4L2.3 7.4 3.7 6l2.5.5 2.6-2.6-.4-1 1.4-1.4z" />
+            </svg>
           </button>
 
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup sidebar"
-            title="Tutup sidebar (Alt+Shift+T)"
-            className={`${iconButtonBase} border-white/[0.12] bg-white/[0.06] hover:border-[#4EA8DE]/80 hover:bg-white/[0.11] active:bg-white/[0.16]`}
+            aria-label="Tutup panel"
+            title="Tutup panel (Alt+Shift+T)"
+            className="flex h-6 w-6 items-center justify-center rounded-full bg-[#2e3138] text-[#ecece8] transition hover:bg-[#f3b9aa] hover:text-[#1e1f22] active:bg-[#eba896] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
           >
-            <X size={14} aria-hidden="true" />
+            <svg
+              className="h-3 w-3"
+              viewBox="0 0 16 16"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <path d="M4.2 2.8L8 6.6l3.8-3.8 1.4 1.4L9.4 8l3.8 3.8-1.4 1.4L8 9.4l-3.8 3.8-1.4-1.4L6.6 8 2.8 4.2l1.4-1.4z" />
+            </svg>
           </button>
         </div>
       </div>
@@ -137,15 +179,50 @@ export function StatusBar({
       {authExpired && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-2 rounded-md border border-[#78561A] bg-[#2A2212]/95 px-2.5 py-2 text-xs text-[#FCD34D]"
+          className="flex items-center justify-between gap-2 rounded-xl bg-[#f3b9aa] px-2.5 py-1.5 text-xs text-[#1e1f22]"
         >
-          <span>Sesi Google habis. Login ulang</span>
+          <span className="truncate text-[10.5px] font-bold">
+            Sesi Google habis
+          </span>
           <button
             type="button"
             onClick={onRelogin}
-            className="shrink-0 rounded border border-[#A67C2E] bg-[#3B2F18] px-2 py-0.5 font-medium text-[#FCD34D] transition-colors hover:bg-[#4A3B1E] active:bg-[#574524]"
+            aria-label="Login ulang Google"
+            className="shrink-0 rounded-full bg-[#1e1f22] px-2.5 py-0.5 text-[10px] font-bold text-[#f3b9aa] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
           >
             Login ulang
+          </button>
+        </div>
+      )}
+
+      {wakeSecondsLeft !== null && wakeSecondsLeft > 0 && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center justify-between gap-2 rounded-xl bg-[#f4d18c] px-2.5 py-1.5 text-xs text-[#1e1f22]"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#1e1f22] text-[#f4d18c]">
+              <svg
+                className="h-2.5 w-2.5"
+                viewBox="0 0 16 16"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path d="M8 1a4 4 0 0 0-4 4v3.5L2.5 10.5V12h11v-1.5L12 8.5V5a4 4 0 0 0-4-4zm-2 12a2 2 0 1 0 4 0H6z" />
+              </svg>
+            </span>
+            <span className="truncate text-[11px] font-bold tracking-wide tabular-nums">
+              Waktunya cek tugas · {wakeSecondsLeft}s
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onHoldWake}
+            aria-label="Tahan panel tetap terbuka"
+            className="shrink-0 rounded-full bg-[#1e1f22] px-2.5 py-0.5 text-[10px] font-bold uppercase text-[#f4d18c] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+          >
+            Tahan
           </button>
         </div>
       )}
@@ -153,7 +230,7 @@ export function StatusBar({
       {errorMessage && (
         <div
           role="alert"
-          className="flex items-start justify-between gap-2 rounded-md border border-[#7F2F2F] bg-[#2A1618]/95 px-2.5 py-2 text-xs text-[#FCA5A5]"
+          className="flex items-start justify-between gap-2 rounded-xl bg-[#2a191b] px-2.5 py-1.5 text-[11px] text-[#f3b9aa]"
         >
           <span className="min-w-0 flex-1">{errorMessage}</span>
           <button
@@ -161,9 +238,16 @@ export function StatusBar({
             onClick={onDismissError}
             aria-label="Tutup pesan error"
             title="Tutup pesan error"
-            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-[#FCA5A5] transition-colors hover:bg-[#3E2023] active:bg-[#4F282C]"
+            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#3e2226] text-[#f3b9aa] transition hover:bg-[#522d32] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
           >
-            <X size={13} aria-hidden="true" />
+            <svg
+              className="h-2.5 w-2.5"
+              viewBox="0 0 16 16"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <path d="M4.2 2.8L8 6.6l3.8-3.8 1.4 1.4L9.4 8l3.8 3.8-1.4 1.4L8 9.4l-3.8 3.8-1.4-1.4L6.6 8 2.8 4.2l1.4-1.4z" />
+            </svg>
           </button>
         </div>
       )}

@@ -27,19 +27,13 @@
   }
 
   :focus-visible {
-    outline: 2px solid #4ea8de;
+    outline: 2px solid #ecece8;
     outline-offset: 2px;
   }
 }
 
-.opaque-glass-panel {
-  background:
-    linear-gradient(160deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0) 42%),
-    rgba(18, 21, 27, 0.88);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow:
-    inset 1px 0 0 rgba(255, 255, 255, 0.08),
-    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+.dark-bento-panel {
+  background: #16171a;
 }
 
 @keyframes notch-charge {
@@ -98,66 +92,45 @@
   animation: sidebar-morph-close 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-@keyframes task-enter {
+@keyframes bentoItemIn {
   from {
     opacity: 0;
-    transform: translateY(-6px);
+    transform: translateY(8px) scale(0.975);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translateY(0) scale(1);
   }
 }
 
-@keyframes task-exit {
-  from {
-    opacity: 1;
-    transform: translateY(0);
-  }
-  to {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
+.bento-item-in {
+  animation: bentoItemIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-@keyframes task-trash-exit {
-  from {
-    opacity: 1;
-    transform: translateX(0);
-  }
-  to {
-    opacity: 0;
-    transform: translateX(14px);
-  }
+.bento-scroll {
+  scrollbar-width: none;
 }
 
-.task-enter {
-  animation: task-enter 200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+.bento-scroll::-webkit-scrollbar {
+  display: none;
 }
 
-.task-exit {
-  animation: task-exit 200ms cubic-bezier(0.4, 0, 1, 1) forwards;
+.category-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(236, 236, 232, 0.2) transparent;
 }
 
-.task-trash-exit {
-  animation: task-trash-exit 180ms cubic-bezier(0.4, 0, 1, 1) forwards;
+.category-scroll::-webkit-scrollbar {
+  height: 3px;
 }
 
-::-webkit-scrollbar {
-  width: 6px;
-}
-
-::-webkit-scrollbar-track {
+.category-scroll::-webkit-scrollbar-track {
   background: transparent;
 }
 
-::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.16);
-  border-radius: 3px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.3);
+.category-scroll::-webkit-scrollbar-thumb {
+  background: rgba(236, 236, 232, 0.22);
+  border-radius: 999px;
 }
 
 @media (prefers-reduced-motion: reduce) {

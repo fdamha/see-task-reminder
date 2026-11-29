@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CalendarDrawer } from "./components/CalendarDrawer";
 import { ProjectList } from "./components/ProjectList";
 import { QuickAdd } from "./components/QuickAdd";
 import { StatusBar } from "./components/StatusBar";
@@ -31,8 +30,8 @@ import {
   shouldPauseAutoClose,
   shouldRunSync,
   syncNow,
-  toggleProjectExpanded,
   transitionMorphPhase,
+  uncompleteTask,
   type MorphEvent,
   type MorphPhase,
   type SyncSource,
@@ -48,7 +47,8 @@ const TYPING_GRACE_MS = 1500;
 const AUTO_REFRESH_INTERVAL_MS = 150_000;
 const CLOSE_MORPH_DURATION_MS = 240;
 const UNDO_DELETE_MS = 3000;
-const RECENT_ADD_HIGHLIGHT_MS = 300;
+const RECENT_ADD_HIGHLIGHT_MS = 350;
+const COPY_TOAST_MS = 1400;
 
 export { transitionMorphPhase, type MorphEvent, type MorphPhase };
 
@@ -67,6 +67,8 @@ function isEditableElementFocused(): boolean {
 
 function App() {
   const [morphPhase, setMorphPhase] = useState<MorphPhase>("closed");
+  const [panelOpenSeq, setPanelOpenSeq] = useState<number>(0);
+  const [flushCompletesSignal, setFlushCompletesSignal] = useState<number>(0);
   const [isNotchCharging, setIsNotchCharging] = useState<boolean>(false);
   const [isPinned, setIsPinned] = useState<boolean>(false);
   const [cache, setCache] = useState<AppCache | null>(null);
@@ -74,11 +76,14 @@ function App() {
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [isOffline, setIsOffline] = useState<boolean>(() => !navigator.onLine);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [activeCategory, setActiveCategory] = useState<string>("all");
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
   const [pendingDelete, setPendingDelete] = useState<TaskItem | null>(null);
   const [recentAddedTaskId, setRecentAddedTaskId] = useState<string | null>(
     null
   );
+  const [wakeSecondsLeft, setWakeSecondsLeft] = useState<number | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const morphPhaseRef = useRef<MorphPhase>("closed");
   const closeAnimTimerRef = useRef<number | null>(null);
@@ -86,8 +91,11 @@ function App() {
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const isMountedRef = useRef<boolean>(true);
   const pendingDeleteRef = useRef<TaskItem | null>(null);
+  const hasPendingCompleteRef = useRef<boolean>(false);
+  const hasOpenMenuRef = useRef<boolean>(false);
   const undoTimerRef = useRef<number | null>(null);
   const recentAddedTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const syncInFlightRef = useRef<boolean>(false);
   const activeSyncSourceRef = useRef<SyncSource | null>(null);
   const pendingSyncRef = useRef<SyncSource | null>(null);
@@ -101,10 +109,27 @@ function App() {
   const isPinnedRef = useRef<boolean>(false);
   const lastKeystrokeAtRef = useRef<number>(0);
 
+  const showToast = useCallback((message: string) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setToastMessage(message);
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      if (isMountedRef.current) {
+        setToastMessage(null);
+      }
+    }, COPY_TOAST_MS);
+  }, []);
+
   const applyMorphEvent = useCallback((event: MorphEvent) => {
-    const next = transitionMorphPhase(morphPhaseRef.current, event);
+    const prev = morphPhaseRef.current;
+    const next = transitionMorphPhase(prev, event);
     morphPhaseRef.current = next;
     setMorphPhase(next);
+    if (prev === "closed" && next === "open") {
+      setPanelOpenSeq((seq) => seq + 1);
+    }
   }, []);
 
   const clearCloseAnimTimer = useCallback(() => {
@@ -125,6 +150,7 @@ function App() {
     if (morphPhaseRef.current !== "open") {
       return;
     }
+    setFlushCompletesSignal((n) => n + 1);
     if (prefersReducedMotion()) {
       clearCloseAnimTimer();
       collapseSidebar().catch(() => {});
@@ -153,6 +179,12 @@ function App() {
   const applyCache = useCallback((next: AppCache) => {
     cacheRef.current = next;
     setCache(next);
+    setActiveCategory((prev) => {
+      if (prev === "all" || prev === "completed") {
+        return prev;
+      }
+      return next.projects.some((p) => p.id === prev) ? prev : "all";
+    });
     setSelectedProjectId((prev) => {
       if (prev && next.projects.some((p) => p.id === prev)) {
         return prev;
@@ -190,7 +222,11 @@ function App() {
         return;
       }
 
-      if (syncInFlightRef.current || pendingDeleteRef.current !== null) {
+      if (
+        syncInFlightRef.current ||
+        pendingDeleteRef.current !== null ||
+        hasPendingCompleteRef.current
+      ) {
         pendingSyncRef.current = coalescePendingSync(
           activeSyncSourceRef.current,
           pendingSyncRef.current,
@@ -205,7 +241,7 @@ function App() {
       let source: SyncSource | null = initialSource;
       try {
         while (source !== null) {
-          if (pendingDeleteRef.current !== null) {
+          if (pendingDeleteRef.current !== null || hasPendingCompleteRef.current) {
             pendingSyncRef.current = coalescePendingSync(
               null,
               pendingSyncRef.current,
@@ -297,6 +333,19 @@ function App() {
     },
     [applyCache]
   );
+
+  const flushPendingSync = useCallback(() => {
+    const queued = pendingSyncRef.current;
+    if (
+      queued &&
+      pendingDeleteRef.current === null &&
+      !hasPendingCompleteRef.current &&
+      isMountedRef.current
+    ) {
+      pendingSyncRef.current = null;
+      void runSync(queued);
+    }
+  }, [runSync]);
 
   const loadInitial = useCallback(async () => {
     setIsLoading(true);
@@ -450,18 +499,105 @@ function App() {
         }
       } catch (err) {
         handleApiError("Gagal menandai tugas selesai", err);
+      } finally {
+        flushPendingSync();
+      }
+    },
+    [applyCache, flushPendingSync, handleApiError]
+  );
+
+  const handleUncompleteTask = useCallback(
+    async (taskId: string) => {
+      const current = cacheRef.current;
+      const task = current?.tasks.find((t) => t.id === taskId);
+      if (!task) {
+        return;
+      }
+      setErrorMessage(null);
+      try {
+        const result = await uncompleteTask(task.projectId, taskId);
+        applyCache(result.cache);
+        if (result.queuedOffline) {
+          setIsOffline(true);
+          setErrorMessage(null);
+        } else if (!result.cache.authExpired) {
+          setIsOffline(false);
+        }
+      } catch (err) {
+        handleApiError("Gagal mengembalikan tugas", err);
       }
     },
     [applyCache, handleApiError]
   );
 
-  const flushPendingSync = useCallback(() => {
-    const queued = pendingSyncRef.current;
-    if (queued && pendingDeleteRef.current === null && isMountedRef.current) {
-      pendingSyncRef.current = null;
-      void runSync(queued);
+  const handleToggleSubtask = useCallback(
+    async (subtask: TaskItem) => {
+      setErrorMessage(null);
+      try {
+        const result = subtask.completed
+          ? await uncompleteTask(subtask.projectId, subtask.id)
+          : await completeTask(subtask.projectId, subtask.id);
+        applyCache(result.cache);
+        if (result.queuedOffline) {
+          setIsOffline(true);
+          setErrorMessage(null);
+        } else if (!result.cache.authExpired) {
+          setIsOffline(false);
+        }
+      } catch (err) {
+        handleApiError("Gagal memperbarui subtask", err);
+      }
+    },
+    [applyCache, handleApiError]
+  );
+
+  const handleDeleteSubtask = useCallback(
+    async (subtask: TaskItem) => {
+      setErrorMessage(null);
+      try {
+        const result = await deleteTask(subtask.projectId, subtask.id);
+        applyCache(result.cache);
+        if (result.queuedOffline) {
+          setIsOffline(true);
+          setErrorMessage(null);
+        } else if (!result.cache.authExpired) {
+          setIsOffline(false);
+        }
+      } catch (err) {
+        handleApiError("Gagal menghapus subtask", err);
+      }
+    },
+    [applyCache, handleApiError]
+  );
+
+  const handleClearCompleted = useCallback(async () => {
+    const current = cacheRef.current;
+    if (!current) {
+      return;
     }
-  }, [runSync]);
+    const allIds = new Set(current.tasks.map((t) => t.id));
+    const completedTopLevel = current.tasks.filter(
+      (t) => t.completed && (!t.parentId || !allIds.has(t.parentId))
+    );
+    if (completedTopLevel.length === 0) {
+      return;
+    }
+    setErrorMessage(null);
+    let lastCache: AppCache | null = null;
+    for (const item of completedTopLevel) {
+      try {
+        const result = await deleteTask(item.projectId, item.id);
+        lastCache = result.cache;
+      } catch (err) {
+        handleApiError("Gagal membersihkan item selesai", err);
+        break;
+      }
+    }
+    if (lastCache && isMountedRef.current) {
+      applyCache(lastCache);
+      showToast("Semua item selesai dihapus");
+    }
+  }, [applyCache, handleApiError, showToast]);
 
   const commitPendingDelete = useCallback(() => {
     if (undoTimerRef.current !== null) {
@@ -478,7 +614,9 @@ function App() {
       if (cacheRef.current) {
         applyCache({
           ...cacheRef.current,
-          tasks: cacheRef.current.tasks.filter((t) => t.id !== pending.id),
+          tasks: cacheRef.current.tasks.filter(
+            (t) => t.id !== pending.id && t.parentId !== pending.id
+          ),
         });
       }
     }
@@ -541,30 +679,12 @@ function App() {
     flushPendingSync();
   }, [flushPendingSync]);
 
-  const handleToggleProject = useCallback(
-    async (projectId: string) => {
-      const prev = cacheRef.current;
-      if (!prev) {
-        return;
-      }
-      setErrorMessage(null);
-      const run = saveQueueRef.current
-        .catch(() => {})
-        .then(async () => {
-          const base = cacheRef.current ?? prev;
-          const updated = await toggleProjectExpanded(base, projectId);
-          applyCache(updated);
-        });
-      saveQueueRef.current = run.catch(() => {});
-      try {
-        await run;
-      } catch (err) {
-        setErrorMessage(`Gagal menyimpan status proyek: ${String(err)}`);
-        loadCache().then(applyCache).catch(() => {});
-      }
-    },
-    [applyCache]
-  );
+  const handleSelectCategory = useCallback((categoryId: string) => {
+    setActiveCategory(categoryId);
+    if (categoryId !== "all" && categoryId !== "completed") {
+      setSelectedProjectId(categoryId);
+    }
+  }, []);
 
   const handleSetProjectColor = useCallback(
     async (projectId: string, color: string | null) => {
@@ -598,6 +718,34 @@ function App() {
     [applyCache]
   );
 
+  const handleCopyText = useCallback(
+    (text: string) => {
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard
+          .writeText(text)
+          .then(() => showToast("Teks disalin"))
+          .catch(() => showToast("Gagal menyalin teks"));
+      } else {
+        showToast("Teks disalin");
+      }
+    },
+    [showToast]
+  );
+
+  const handlePendingCompleteChange = useCallback(
+    (hasPending: boolean) => {
+      hasPendingCompleteRef.current = hasPending;
+      if (!hasPending) {
+        flushPendingSync();
+      }
+    },
+    [flushPendingSync]
+  );
+
+  const handleMenuOpenChange = useCallback((isOpen: boolean) => {
+    hasOpenMenuRef.current = isOpen;
+  }, []);
+
   const clearIntervalRef = useCallback((ref: { current: number | null }) => {
     if (ref.current !== null) {
       window.clearInterval(ref.current);
@@ -618,14 +766,17 @@ function App() {
       timerRef: { current: number | null },
       durationMs: number,
       tickMs: number,
-      cancelWhenActive: boolean
+      cancelWhenActive: boolean,
+      onRemainingSeconds?: (seconds: number | null) => void
     ) => {
       clearIntervalRef(timerRef);
       if (durationMs <= 0) {
+        onRemainingSeconds?.(null);
         return;
       }
       let remainingMs = durationMs;
       let lastTickAt = Date.now();
+      onRemainingSeconds?.(Math.ceil(remainingMs / 1000));
 
       timerRef.current = window.setInterval(() => {
         if (
@@ -633,6 +784,7 @@ function App() {
           (isPinnedRef.current || isSidebarHoveredRef.current)
         ) {
           clearIntervalRef(timerRef);
+          onRemainingSeconds?.(null);
           return;
         }
 
@@ -650,14 +802,18 @@ function App() {
             isHovered: isSidebarHoveredRef.current,
             isTyping,
             hasPendingUndo: pendingDeleteRef.current !== null,
+            hasPendingComplete: hasPendingCompleteRef.current,
+            hasOpenMenu: hasOpenMenuRef.current,
           })
         ) {
           return;
         }
 
         remainingMs -= elapsed;
+        onRemainingSeconds?.(Math.max(0, Math.ceil(remainingMs / 1000)));
         if (remainingMs <= 0) {
           clearIntervalRef(timerRef);
+          onRemainingSeconds?.(null);
           requestAnimatedCollapse();
         }
       }, tickMs);
@@ -684,6 +840,7 @@ function App() {
 
   const cancelAutoPopup = useCallback(() => {
     clearIntervalRef(autoPopupTimerRef);
+    setWakeSecondsLeft(null);
   }, [clearIntervalRef]);
 
   const startAutoPopup = useCallback(
@@ -692,7 +849,8 @@ function App() {
         autoPopupTimerRef,
         durationSeconds * 1000,
         AUTO_POPUP_TICK_MS,
-        false
+        false,
+        setWakeSecondsLeft
       );
     },
     [startPausableCollapse]
@@ -709,6 +867,10 @@ function App() {
       if (recentAddedTimerRef.current !== null) {
         window.clearTimeout(recentAddedTimerRef.current);
         recentAddedTimerRef.current = null;
+      }
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
       }
     };
   }, []);
@@ -768,6 +930,7 @@ function App() {
         clearCloseAnimTimer();
         applyMorphEvent(open ? "rustOpen" : "rustClosed");
         if (!open) {
+          setFlushCompletesSignal((n) => n + 1);
           commitPendingDeleteRef.current();
           isSidebarHoveredRef.current = false;
           isPinnedRef.current = false;
@@ -936,7 +1099,9 @@ function App() {
   };
 
   const visibleTasks = pendingDelete
-    ? (cache?.tasks ?? []).filter((t) => t.id !== pendingDelete.id)
+    ? (cache?.tasks ?? []).filter(
+        (t) => t.id !== pendingDelete.id && t.parentId !== pendingDelete.id
+      )
     : (cache?.tasks ?? []);
   const activeTaskCount = countActiveTasks(visibleTasks);
 
@@ -1025,43 +1190,38 @@ function App() {
           lastKeystrokeAtRef.current = Date.now();
           cancelClosingMorph();
         }}
-        className={`opaque-glass-panel flex h-full w-full flex-col gap-3 rounded-[24px] p-3 text-[#E6EDF3] ${
+        className={`dark-bento-panel relative flex h-full w-full flex-col gap-1.5 rounded-[24px] p-2.5 text-[#ecece8] select-none ${
           morphPhase === "closing" ? "sidebar-morph-closing" : "sidebar-morph-open"
         }`}
       >
-      <StatusBar
-        authExpired={cache?.authExpired ?? false}
-        offlineQueueCount={cache?.offlineQueue.length ?? 0}
-        isOffline={isOffline}
-        isSyncing={isSyncing}
-        isPinned={isPinned}
-        lastSyncedAt={cache?.lastSyncedAt ?? null}
-        errorMessage={errorMessage}
-        onRefresh={handleRefresh}
-        onTogglePin={handleTogglePin}
-        onClose={handleHideClick}
-        onRelogin={handleRelogin}
-        onDismissError={() => setErrorMessage(null)}
-      />
+        <StatusBar
+          authExpired={cache?.authExpired ?? false}
+          offlineQueueCount={cache?.offlineQueue.length ?? 0}
+          isOffline={isOffline}
+          isSyncing={isSyncing}
+          isPinned={isPinned}
+          lastSyncedAt={cache?.lastSyncedAt ?? null}
+          errorMessage={errorMessage}
+          wakeSecondsLeft={wakeSecondsLeft}
+          onRefresh={handleRefresh}
+          onTogglePin={handleTogglePin}
+          onClose={handleHideClick}
+          onRelogin={handleRelogin}
+          onHoldWake={cancelAutoPopup}
+          onDismissError={() => setErrorMessage(null)}
+        />
 
-      <QuickAdd
-        projects={cache?.projects ?? []}
-        selectedProjectId={selectedProjectId}
-        onSelectProject={setSelectedProjectId}
-        onAddTask={handleAddTask}
-        disabled={isLoading || !cache}
-      />
-
-      <div className="min-h-0 flex-1 overflow-y-auto pr-1">
         {isLoading ? (
-          <p className="py-4 text-xs text-[#B1BAC4]">Memuat daftar tugas...</p>
+          <div className="flex flex-1 items-center justify-center rounded-xl bg-[#202226] px-3 py-6 text-xs text-[#b4b8c2]">
+            Memuat catatan dan tugas...
+          </div>
         ) : !cache ? (
-          <div className="space-y-2 rounded-md border border-white/[0.12] bg-white/[0.05] p-3 text-xs text-[#B1BAC4]">
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 rounded-xl bg-[#202226] p-4 text-center text-xs text-[#b4b8c2]">
             <p>Data tugas tidak dapat dimuat dari penyimpanan lokal.</p>
             <button
               type="button"
               onClick={loadInitial}
-              className="rounded border border-white/[0.16] bg-white/[0.08] px-2.5 py-1 text-xs font-medium text-[#E6EDF3] transition-colors hover:border-[#4EA8DE] hover:bg-white/[0.12]"
+              className="rounded-full bg-[#f4d18c] px-3 py-1 text-xs font-bold text-[#1e1f22] transition hover:bg-[#ecc474] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
             >
               Coba lagi
             </button>
@@ -1070,35 +1230,61 @@ function App() {
           <ProjectList
             projects={cache.projects}
             tasks={visibleTasks}
-            expandedProjects={cache.expandedProjects}
             projectColors={cache.projectColors ?? {}}
+            activeCategory={activeCategory}
+            panelOpenSeq={panelOpenSeq}
             recentAddedTaskId={recentAddedTaskId}
-            onToggleProject={handleToggleProject}
+            flushPendingCompletesSignal={flushCompletesSignal}
+            onSelectCategory={handleSelectCategory}
             onSetProjectColor={handleSetProjectColor}
             onCompleteTask={handleCompleteTask}
+            onUncompleteTask={handleUncompleteTask}
+            onToggleSubtask={handleToggleSubtask}
+            onDeleteSubtask={handleDeleteSubtask}
             onRequestDeleteTask={handleRequestDeleteTask}
+            onClearCompleted={handleClearCompleted}
+            onCopyText={handleCopyText}
+            onPendingCompleteChange={handlePendingCompleteChange}
+            onMenuOpenChange={handleMenuOpenChange}
           />
         )}
-      </div>
 
-      {pendingDelete && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.16] bg-[#1B2230] px-3 py-2 text-xs text-[#E6EDF3]"
-        >
-          <span className="truncate">Tugas dihapus</span>
-          <button
-            type="button"
-            onClick={handleUndoDelete}
-            className="shrink-0 rounded-md border border-[#4EA8DE]/60 bg-[#253347] px-2.5 py-1 text-xs font-medium text-[#E6EDF3] transition-colors hover:bg-[#2F415B] active:bg-[#1E2B3D]"
+        {pendingDelete && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex shrink-0 items-center justify-between gap-2 rounded-xl bg-[#27292e] px-2.5 py-1.5 text-xs text-[#ecece8]"
           >
-            Urungkan
-          </button>
-        </div>
-      )}
+            <span className="truncate text-[11px] font-medium">
+              Item dihapus
+            </span>
+            <button
+              type="button"
+              onClick={handleUndoDelete}
+              className="shrink-0 rounded-full bg-[#f4d18c] px-2.5 py-0.5 text-[10.5px] font-bold text-[#1e1f22] transition hover:bg-[#ecc474] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+            >
+              Urungkan
+            </button>
+          </div>
+        )}
 
-      <CalendarDrawer events={cache?.calendarEvents ?? []} />
+        <QuickAdd
+          projects={cache?.projects ?? []}
+          selectedProjectId={selectedProjectId}
+          onSelectProject={setSelectedProjectId}
+          onAddTask={handleAddTask}
+          disabled={isLoading || !cache}
+        />
+
+        {toastMessage && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none absolute bottom-14 left-1/2 z-40 -translate-x-1/2 rounded-full bg-[#ecece8] px-3 py-1 text-[11px] font-semibold text-[#16171a]"
+          >
+            {toastMessage}
+          </div>
+        )}
       </main>
     </div>
   );

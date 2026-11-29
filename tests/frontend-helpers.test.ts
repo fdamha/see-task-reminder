@@ -3,6 +3,8 @@ import { describe, it } from "node:test";
 import {
   countActiveTasks,
   countOverdueAndTodayTasks,
+  daysUntilAutoDelete,
+  resolveProjectColorId,
   shouldPauseAutoClose,
   transitionMorphPhase,
 } from "../src/lib/tauriApi.ts";
@@ -17,16 +19,18 @@ function makeTask(overrides: Partial<TaskItem> = {}): TaskItem {
     dueDate: null,
     parentId: null,
     completed: false,
+    completedAt: null,
     ...overrides,
   };
 }
 
 describe("countActiveTasks", () => {
-  it("counts all incomplete tasks regardless of due date or notes", () => {
+  it("counts all incomplete top-level tasks regardless of due date or notes", () => {
     const tasks: TaskItem[] = [
       makeTask({ id: "todo-due", dueDate: "2026-11-28" }),
       makeTask({ id: "note-no-due", notes: "Catatan penting", dueDate: null }),
       makeTask({ id: "future", dueDate: "2026-12-05" }),
+      makeTask({ id: "subtask-1", parentId: "todo-due" }),
       makeTask({ id: "done-1", completed: true }),
       makeTask({ id: "done-2", notes: "Selesai", completed: true }),
     ];
@@ -88,6 +92,47 @@ describe("shouldPauseAutoClose", () => {
       }),
       true
     );
+    assert.equal(
+      shouldPauseAutoClose({
+        isPinned: false,
+        isHovered: false,
+        isTyping: false,
+        hasPendingComplete: true,
+      }),
+      true
+    );
+    assert.equal(
+      shouldPauseAutoClose({
+        isPinned: false,
+        isHovered: false,
+        isTyping: false,
+        hasOpenMenu: true,
+      }),
+      true
+    );
+  });
+});
+
+describe("daysUntilAutoDelete", () => {
+  it("computes remaining days and returns null for missing or invalid timestamps", () => {
+    const now = Date.parse("2026-11-29T12:00:00Z");
+    assert.equal(daysUntilAutoDelete("2026-11-29T10:00:00Z", now), 7);
+    assert.equal(daysUntilAutoDelete("2026-11-27T10:00:00Z", now), 5);
+    assert.equal(daysUntilAutoDelete("2026-11-23T10:00:00Z", now), 1);
+    assert.equal(daysUntilAutoDelete("2026-11-20T10:00:00Z", now), 1);
+    assert.equal(daysUntilAutoDelete(null, now), null);
+    assert.equal(daysUntilAutoDelete("", now), null);
+    assert.equal(daysUntilAutoDelete("invalid", now), null);
+  });
+});
+
+describe("resolveProjectColorId", () => {
+  it("uses valid saved preset and falls back deterministically by index", () => {
+    const colors = { p1: "plum", p2: "invalid" };
+    assert.equal(resolveProjectColorId("p1", colors, 0), "plum");
+    assert.equal(resolveProjectColorId("p2", colors, 1), "blue");
+    assert.equal(resolveProjectColorId("p3", colors, 0), "amber");
+    assert.equal(resolveProjectColorId("p4", colors, 6), "amber");
   });
 });
 
