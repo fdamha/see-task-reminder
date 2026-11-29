@@ -3,6 +3,7 @@ import {
   daysUntilAutoDelete,
   getLocalDateString,
   prefersReducedMotion,
+  PROJECT_COLOR_HEX,
   PROJECT_COLOR_IDS,
   resolveProjectColorId,
   type ProjectColorId,
@@ -21,6 +22,11 @@ interface ProjectListProps {
   onSetProjectColor: (projectId: string, color: string | null) => void;
   onCompleteTask: (taskId: string) => void | Promise<void>;
   onUncompleteTask: (taskId: string) => void | Promise<void>;
+  onCreateSubtask: (
+    projectId: string,
+    parentTaskId: string,
+    title: string
+  ) => Promise<boolean>;
   onToggleSubtask: (subtask: TaskItem) => void | Promise<void>;
   onDeleteSubtask: (subtask: TaskItem) => void | Promise<void>;
   onRequestDeleteTask: (task: TaskItem) => void;
@@ -30,14 +36,7 @@ interface ProjectListProps {
   onMenuOpenChange?: (isOpen: boolean) => void;
 }
 
-const COLOR_HEX: Record<ProjectColorId, string> = {
-  amber: "#f4d18c",
-  blue: "#b7d4f6",
-  coral: "#f3b9aa",
-  plum: "#f4bdd3",
-  sage: "#d9e3ac",
-  teal: "#a7e3d6",
-};
+const COLOR_HEX = PROJECT_COLOR_HEX;
 
 const COLOR_LABELS: Record<ProjectColorId, string> = {
   amber: "Amber",
@@ -154,6 +153,7 @@ export function ProjectList({
   onSetProjectColor,
   onCompleteTask,
   onUncompleteTask,
+  onCreateSubtask,
   onToggleSubtask,
   onDeleteSubtask,
   onRequestDeleteTask,
@@ -177,6 +177,11 @@ export function ProjectList({
     x: number;
     y: number;
   } | null>(null);
+  const [inlineSubtaskTargetId, setInlineSubtaskTargetId] = useState<
+    string | null
+  >(null);
+  const [inlineSubtaskText, setInlineSubtaskText] = useState("");
+  const [isSubmittingSubtask, setIsSubmittingSubtask] = useState(false);
 
   const pendingTimersRef = useRef<Map<string, number>>(new Map());
   const onCompleteRef = useRef(onCompleteTask);
@@ -185,6 +190,15 @@ export function ProjectList({
   onPendingChangeRef.current = onPendingCompleteChange;
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const colorPopoverRef = useRef<HTMLDivElement | null>(null);
+  const inlineSubtaskInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (inlineSubtaskTargetId) {
+      window.requestAnimationFrame(() => {
+        inlineSubtaskInputRef.current?.focus();
+      });
+    }
+  }, [inlineSubtaskTargetId]);
 
   const flushAllPendingCompletes = useCallback(() => {
     const timers = pendingTimersRef.current;
@@ -402,7 +416,7 @@ export function ProjectList({
     event.preventDefault();
     setColorPopover(null);
     const menuWidth = 176;
-    const menuHeight = 112;
+    const menuHeight = 148;
     const x = Math.max(8, Math.min(event.clientX, window.innerWidth - menuWidth));
     const y = Math.max(8, Math.min(event.clientY, window.innerHeight - menuHeight));
     setContextMenu({ taskId, x, y });
@@ -421,9 +435,39 @@ export function ProjectList({
     setColorPopover({ projectId, x, y });
   };
 
-  const renderSubtasks = (parentId: string) => {
-    const subtasks = subtasksByParent.get(parentId);
-    if (!subtasks || subtasks.length === 0) {
+  const closeInlineSubtask = () => {
+    setInlineSubtaskTargetId(null);
+    setInlineSubtaskText("");
+  };
+
+  const submitInlineSubtask = async (parentTask: TaskItem) => {
+    const trimmed = inlineSubtaskText.trim();
+    if (!trimmed || isSubmittingSubtask) {
+      return;
+    }
+    setIsStaggerActive(false);
+    setIsSubmittingSubtask(true);
+    try {
+      const saved = await onCreateSubtask(
+        parentTask.projectId,
+        parentTask.id,
+        trimmed
+      );
+      if (saved) {
+        setInlineSubtaskText("");
+        window.requestAnimationFrame(() => {
+          inlineSubtaskInputRef.current?.focus();
+        });
+      }
+    } finally {
+      setIsSubmittingSubtask(false);
+    }
+  };
+
+  const renderSubtasks = (parentTask: TaskItem) => {
+    const subtasks = subtasksByParent.get(parentTask.id) ?? [];
+    const isAddingHere = inlineSubtaskTargetId === parentTask.id;
+    if (subtasks.length === 0 && !isAddingHere) {
       return null;
     }
     return (
@@ -496,6 +540,43 @@ export function ProjectList({
             </button>
           </div>
         ))}
+
+        {isAddingHere && (
+          <div>
+            <label
+              htmlFor={`inline-subtask-${parentTask.id}`}
+              className="sr-only"
+            >
+              Subtask baru untuk {parentTask.title}
+            </label>
+            <input
+              id={`inline-subtask-${parentTask.id}`}
+              ref={inlineSubtaskInputRef}
+              type="text"
+              value={inlineSubtaskText}
+              disabled={isSubmittingSubtask}
+              onChange={(e) => setInlineSubtaskText(e.target.value)}
+              placeholder="Subtask baru (Enter simpan, Esc tutup)..."
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  closeInlineSubtask();
+                  return;
+                }
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void submitInlineSubtask(parentTask);
+                }
+              }}
+              onBlur={() => {
+                if (!isSubmittingSubtask) {
+                  closeInlineSubtask();
+                }
+              }}
+              className="w-full select-text rounded-lg bg-[#1e1f22]/12 px-2 py-1 text-[10.5px] text-[#1e1f22] placeholder:text-[#1e1f22]/65 outline-none focus-visible:ring-1 focus-visible:ring-[#1e1f22] disabled:opacity-50"
+            />
+          </div>
+        )}
       </div>
     );
   };
@@ -794,7 +875,7 @@ export function ProjectList({
                   >
                     {task.notes}
                   </p>
-                  {renderSubtasks(task.id)}
+                  {renderSubtasks(task)}
                 </article>
               );
             }
@@ -873,7 +954,7 @@ export function ProjectList({
                   </button>
                 </div>
 
-                {renderSubtasks(task.id)}
+                {renderSubtasks(task)}
 
                 <div className="flex items-center justify-between gap-1 pl-5">
                   <span className="truncate text-[9px] font-bold uppercase tracking-wider text-[#1e1f22]/75">
@@ -942,6 +1023,29 @@ export function ProjectList({
                 ? "Kembalikan ke Aktif"
                 : "Tandai Selesai"}
             </span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setInlineSubtaskTargetId(contextTask.id);
+              setInlineSubtaskText("");
+              setContextMenu(null);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-[#353840] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+          >
+            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#b7d4f6] text-[#1e1f22]">
+              <svg
+                className="h-2.5 w-2.5"
+                viewBox="0 0 16 16"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path d="M7 2h2v5h5v2H9v5H7V9H2V7h5V2z" />
+              </svg>
+            </span>
+            <span>Tambah Subtask</span>
           </button>
 
           <button

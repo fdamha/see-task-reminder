@@ -116,6 +116,15 @@ export const PROJECT_COLOR_IDS = [
 
 export type ProjectColorId = (typeof PROJECT_COLOR_IDS)[number];
 
+export const PROJECT_COLOR_HEX: Record<ProjectColorId, string> = {
+  amber: "#f4d18c",
+  blue: "#b7d4f6",
+  coral: "#f3b9aa",
+  plum: "#f4bdd3",
+  sage: "#d9e3ac",
+  teal: "#a7e3d6",
+};
+
 export function resolveProjectColorId(
   projectId: string,
   projectColors: Record<string, string>,
@@ -268,15 +277,54 @@ export async function reloginGoogle(current: AppCache): Promise<AppCache> {
   };
 }
 
-export function addTask(
+export function parseNoteQuickAdd(raw: string): { title: string; notes: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { title: "", notes: "" };
+  }
+  const lines = trimmed.split(/\r?\n/);
+  if (lines.length > 1) {
+    const title = lines[0].trim();
+    const rest = lines.slice(1).join("\n").trim();
+    return { title, notes: rest.length > 0 ? rest : title };
+  }
+  const title = trimmed.split(/\s+/).slice(0, 5).join(" ");
+  return { title, notes: trimmed };
+}
+
+export function parseTodoQuickAdd(raw: string): {
+  title: string;
+  subtasks: string[];
+} {
+  const lines = raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (lines.length === 0) {
+    return { title: "", subtasks: [] };
+  }
+  const title = lines[0];
+  const subtasks = lines
+    .slice(1)
+    .map((line) => line.replace(/^[-*](?:\s+|$)/, "").trim())
+    .filter((line) => line.length > 0);
+  return { title, subtasks };
+}
+
+export function createTask(
   projectId: string,
-  rawTitle: string
+  rawTitle: string,
+  dueDate: string | null = null,
+  notes: string | null = null,
+  parentId: string | null = null
 ): Promise<WriteResult> {
   const title = rawTitle.trim();
   return invoke<WriteResult>("create_task", {
     projectId,
     title,
-    dueDate: getLocalDateString(0),
+    dueDate,
+    notes,
+    parentId,
   });
 }
 

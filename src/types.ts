@@ -29,6 +29,8 @@ export type OfflineOp =
       projectId: string;
       title: string;
       dueDate: string | null;
+      notes?: string | null;
+      parentId?: string | null;
     }
   | {
       type: "completeTask";

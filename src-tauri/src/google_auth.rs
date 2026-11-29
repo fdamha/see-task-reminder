@@ -822,6 +822,8 @@ mod tests {
                 project_id: "p1".to_string(),
                 title: "Tugas offline".to_string(),
                 due_date: Some("2026-11-28".to_string()),
+                notes: None,
+                parent_id: None,
             }],
             auth_expired: false,
             ..AppCache::default()
@@ -849,6 +851,8 @@ mod tests {
                 project_id: "p1".to_string(),
                 title: "Tetap aman".to_string(),
                 due_date: None,
+                notes: None,
+                parent_id: None,
             }],
             auth_expired: false,
             ..AppCache::default()

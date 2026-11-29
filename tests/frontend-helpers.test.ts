@@ -4,6 +4,8 @@ import {
   countActiveTasks,
   countOverdueAndTodayTasks,
   daysUntilAutoDelete,
+  parseNoteQuickAdd,
+  parseTodoQuickAdd,
   resolveProjectColorId,
   shouldPauseAutoClose,
   transitionMorphPhase,
@@ -146,5 +148,58 @@ describe("transitionMorphPhase", () => {
     assert.equal(transitionMorphPhase("closed", "cancelClosing"), "closed");
     assert.equal(transitionMorphPhase("closing", "rustClosed"), "closed");
     assert.equal(transitionMorphPhase("open", "rustClosed"), "closed");
+  });
+});
+
+describe("parseNoteQuickAdd", () => {
+  it("uses first 5 words as title and full text as notes for single-line input", () => {
+    assert.deepEqual(
+      parseNoteQuickAdd("  Pastikan pintu airlock pakai interlock mekanis hari ini  "),
+      {
+        title: "Pastikan pintu airlock pakai interlock",
+        notes: "Pastikan pintu airlock pakai interlock mekanis hari ini",
+      }
+    );
+    assert.deepEqual(parseNoteQuickAdd("Catatan singkat"), {
+      title: "Catatan singkat",
+      notes: "Catatan singkat",
+    });
+  });
+
+  it("splits first line as title and remaining lines as notes for multi-line input", () => {
+    assert.deepEqual(
+      parseNoteQuickAdd("Isolasi Zona B\r\nCek ducting HEPA H14\r\nKoordinasi ME"),
+      {
+        title: "Isolasi Zona B",
+        notes: "Cek ducting HEPA H14\nKoordinasi ME",
+      }
+    );
+    assert.deepEqual(parseNoteQuickAdd("Judul saja\n   \n  "), {
+      title: "Judul saja",
+      notes: "Judul saja",
+    });
+    assert.deepEqual(parseNoteQuickAdd("   "), { title: "", notes: "" });
+  });
+});
+
+describe("parseTodoQuickAdd", () => {
+  it("returns empty subtasks for single-line todo", () => {
+    assert.deepEqual(parseTodoQuickAdd("  Beli kopi Arabika  "), {
+      title: "Beli kopi Arabika",
+      subtasks: [],
+    });
+    assert.deepEqual(parseTodoQuickAdd("   "), { title: "", subtasks: [] });
+  });
+
+  it("extracts non-empty lines 2+ as subtasks and strips dash/star prefixes", () => {
+    assert.deepEqual(
+      parseTodoQuickAdd(
+        "Revisi denah CAD lantai 2\n- Grid AS 1-4\n\n* Potongan B-B\r\n  Elevasi tangga  \n-   "
+      ),
+      {
+        title: "Revisi denah CAD lantai 2",
+        subtasks: ["Grid AS 1-4", "Potongan B-B", "Elevasi tangga"],
+      }
+    );
   });
 });

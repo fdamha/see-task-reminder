@@ -81,16 +81,19 @@ pub fn enqueue_create(
     project_id: String,
     title: String,
     due_date: Option<String>,
+    notes: Option<String>,
+    parent_id: Option<String>,
 ) {
     queue.push(OfflineOp::CreateTask {
         temp_id,
         project_id,
         title,
         due_date,
+        notes,
+        parent_id,
     });
 }
 
-#[cfg(test)]
 pub fn has_pending_offline_create(queue: &[OfflineOp], task_id: &str) -> bool {
     queue
         .iter()
@@ -102,6 +105,13 @@ fn remove_pending_offline_create(queue: &mut Vec<OfflineOp>, task_id: &str) -> b
         matches!(op, OfflineOp::CreateTask { temp_id, .. } if temp_id == task_id)
     }) {
         queue.remove(pos);
+        // Drop offline subtasks queued under this cancelled parent.
+        queue.retain(|op| {
+            !matches!(
+                op,
+                OfflineOp::CreateTask { parent_id: Some(pid), .. } if pid == task_id
+            )
+        });
         true
     } else {
         false
@@ -227,15 +237,17 @@ pub fn apply_pending_offline_ops(tasks: &mut Vec<TaskItem>, queue: &[OfflineOp])
                 project_id,
                 title,
                 due_date,
+                notes,
+                parent_id,
             } => {
                 if !tasks.iter().any(|t| t.id == *temp_id) {
                     tasks.push(TaskItem {
                         id: temp_id.clone(),
                         project_id: project_id.clone(),
                         title: title.clone(),
-                        notes: None,
+                        notes: notes.clone(),
                         due_date: due_date.clone(),
-                        parent_id: None,
+                        parent_id: parent_id.clone(),
                         completed: false,
                         completed_at: None,
                     });
@@ -424,6 +436,8 @@ mod tests {
             "p1".to_string(),
             "Export STL".to_string(),
             Some("2026-11-28".to_string()),
+            None,
+            None,
         );
         enqueue_complete(&mut queue, "p1".to_string(), "remote-42".to_string());
         enqueue_complete(&mut queue, "p1".to_string(), "remote-42".to_string());
@@ -436,6 +450,8 @@ mod tests {
                     project_id: "p1".to_string(),
                     title: "Export STL".to_string(),
                     due_date: Some("2026-11-28".to_string()),
+                    notes: None,
+                    parent_id: None,
                 },
                 OfflineOp::CompleteTask {
                     project_id: "p1".to_string(),
@@ -454,6 +470,8 @@ mod tests {
             "p1".to_string(),
             "Cek dimensi baut".to_string(),
             Some("2026-11-28".to_string()),
+            None,
+            None,
         );
         enqueue_complete(&mut queue, "p2".to_string(), "remote-7".to_string());
 
@@ -477,6 +495,8 @@ mod tests {
             "p1".to_string(),
             "Sketsa sementara".to_string(),
             Some("2026-11-28".to_string()),
+            None,
+            None,
         );
         enqueue_complete(&mut queue, "p2".to_string(), "remote-7".to_string());
 
@@ -561,6 +581,16 @@ mod tests {
                 project_id: "p1".to_string(),
                 title: "Baru offline".to_string(),
                 due_date: Some("2026-11-28".to_string()),
+                notes: Some("Catatan offline".to_string()),
+                parent_id: None,
+            },
+            OfflineOp::CreateTask {
+                temp_id: "offline-sub-1".to_string(),
+                project_id: "p1".to_string(),
+                title: "Subtask offline".to_string(),
+                due_date: None,
+                notes: None,
+                parent_id: Some("offline-1".to_string()),
             },
             OfflineOp::CompleteTask {
                 project_id: "p1".to_string(),
@@ -578,7 +608,14 @@ mod tests {
 
         apply_pending_offline_ops(&mut tasks, &queue);
         let ids: Vec<&str> = tasks.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(ids, vec!["t-keep", "t-complete", "t-sub-1", "offline-1"]);
+        assert_eq!(
+            ids,
+            vec!["t-keep", "t-complete", "t-sub-1", "offline-1", "offline-sub-1"]
+        );
+        let created = tasks.iter().find(|t| t.id == "offline-1").unwrap();
+        assert_eq!(created.notes.as_deref(), Some("Catatan offline"));
+        let created_sub = tasks.iter().find(|t| t.id == "offline-sub-1").unwrap();
+        assert_eq!(created_sub.parent_id.as_deref(), Some("offline-1"));
         assert!(tasks.iter().find(|t| t.id == "t-complete").unwrap().completed);
         let sub = tasks.iter().find(|t| t.id == "t-sub-1").unwrap();
         assert!(!sub.completed);
@@ -595,6 +632,8 @@ mod tests {
             "p1".to_string(),
             "Draft offline".to_string(),
             Some("2026-11-28".to_string()),
+            None,
+            None,
         );
         enqueue_complete(&mut cache.offline_queue, "p1".to_string(), "remote-2".to_string());
         cache.tasks.push(TaskItem {
@@ -654,6 +693,8 @@ mod tests {
             "p1".to_string(),
             "First".to_string(),
             None,
+            None,
+            None,
         );
         enqueue_complete(&mut queue, "p1".to_string(), "remote-2".to_string());
         enqueue_create(
@@ -662,6 +703,8 @@ mod tests {
             "p2".to_string(),
             "Third".to_string(),
             Some("2026-11-29".to_string()),
+            None,
+            None,
         );
 
         let head = queue[0].clone();
@@ -678,6 +721,8 @@ mod tests {
                     project_id: "p2".to_string(),
                     title: "Third".to_string(),
                     due_date: Some("2026-11-29".to_string()),
+                    notes: None,
+                    parent_id: None,
                 },
             ]
         );
@@ -803,6 +848,43 @@ mod tests {
         assert_eq!(loaded.projects.len(), 1);
         assert_eq!(loaded.projects[0].id, "p1");
         assert_eq!(loaded.expanded_projects.get("p1"), Some(&true));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_offline_create_task_without_notes_or_parent_loads_cleanly() {
+        let dir = make_temp_dir("legacy_offline_create");
+        let legacy_json = r#"{
+            "projects": [],
+            "tasks": [],
+            "calendarEvents": [],
+            "expandedProjects": {},
+            "offlineQueue": [
+                {
+                    "type": "createTask",
+                    "tempId": "offline-legacy-1",
+                    "projectId": "p1",
+                    "title": "Tugas lama",
+                    "dueDate": "2026-11-28"
+                }
+            ],
+            "authExpired": false
+        }"#;
+        fs::write(dir.join(CACHE_FILE_NAME), legacy_json).expect("write legacy cache");
+
+        let loaded = load_cache_from_dir(&dir).expect("load legacy cache");
+        assert_eq!(
+            loaded.offline_queue,
+            vec![OfflineOp::CreateTask {
+                temp_id: "offline-legacy-1".to_string(),
+                project_id: "p1".to_string(),
+                title: "Tugas lama".to_string(),
+                due_date: Some("2026-11-28".to_string()),
+                notes: None,
+                parent_id: None,
+            }]
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

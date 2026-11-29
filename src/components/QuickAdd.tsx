@@ -1,107 +1,211 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { PROJECT_COLOR_HEX, resolveProjectColorId } from "../lib/tauriApi";
 import type { Project } from "../types";
+
+type ComposeMode = "note" | "todo";
 
 interface QuickAddProps {
   projects: Project[];
-  selectedProjectId: string;
-  onSelectProject: (projectId: string) => void;
-  onAddTask: (projectId: string, title: string) => Promise<boolean>;
+  projectColors: Record<string, string>;
+  activeCategory: string;
+  targetProjectId: string;
+  onCycleTargetProject: () => void;
+  onSubmitNote: (projectId: string, rawText: string) => Promise<boolean>;
+  onSubmitTodo: (projectId: string, rawText: string) => Promise<boolean>;
   disabled?: boolean;
 }
 
 export function QuickAdd({
   projects,
-  selectedProjectId,
-  onSelectProject,
-  onAddTask,
+  projectColors,
+  activeCategory,
+  targetProjectId,
+  onCycleTargetProject,
+  onSubmitNote,
+  onSubmitTodo,
   disabled = false,
 }: QuickAddProps) {
-  const [title, setTitle] = useState("");
+  const [mode, setMode] = useState<ComposeMode>("note");
+  const [text, setText] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const effectiveProjectId =
-    projects.find((p) => p.id === selectedProjectId)?.id ??
-    projects[0]?.id ??
-    "";
+  const isGlobalTab =
+    activeCategory === "all" || activeCategory === "completed";
+  const showTargetPill = isGlobalTab && projects.length > 0;
+
+  const targetIndex = isGlobalTab
+    ? Math.max(
+        0,
+        projects.findIndex((p) => p.id === targetProjectId)
+      )
+    : Math.max(
+        0,
+        projects.findIndex((p) => p.id === activeCategory)
+      );
+  const targetProject = projects[targetIndex] ?? projects[0] ?? null;
+  const effectiveProjectId = targetProject?.id ?? "";
+  const targetHex = targetProject
+    ? PROJECT_COLOR_HEX[
+        resolveProjectColorId(targetProject.id, projectColors, targetIndex)
+      ]
+    : "#f4d18c";
 
   const isDisabled = disabled || isSubmitting || projects.length === 0;
   const canSubmit =
-    !isDisabled && title.trim().length > 0 && effectiveProjectId.length > 0;
+    !isDisabled && text.trim().length > 0 && effectiveProjectId.length > 0;
 
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const trimmed = title.trim();
+  const resizeTextarea = (el: HTMLTextAreaElement | null) => {
+    if (!el) {
+      return;
+    }
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 72)}px`;
+  };
+
+  const submitEntry = async () => {
+    const trimmed = text.trim();
     if (!trimmed || !effectiveProjectId || isSubmitting) {
       return;
     }
 
     setIsSubmitting(true);
     try {
-      const saved = await onAddTask(effectiveProjectId, trimmed);
+      const saved =
+        mode === "note"
+          ? await onSubmitNote(effectiveProjectId, trimmed)
+          : await onSubmitTodo(effectiveProjectId, trimmed);
       if (saved) {
-        setTitle("");
+        setText("");
+        if (textareaRef.current) {
+          textareaRef.current.style.height = "28px";
+        }
       }
     } finally {
       setIsSubmitting(false);
     }
   };
 
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    void submitEntry();
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      void submitEntry();
+    }
+  };
+
   return (
     <form
       onSubmit={handleSubmit}
-      className="flex shrink-0 items-center gap-1.5 rounded-xl bg-[#202226] p-1"
-      aria-label="Tambah tugas cepat"
+      className="shrink-0 space-y-1 rounded-xl bg-[#202226] p-1"
+      aria-label="Tambah catatan atau tugas cepat"
     >
-      <label htmlFor="quick-add-input" className="sr-only">
-        Judul tugas baru untuk hari ini
-      </label>
-      <input
-        id="quick-add-input"
-        type="text"
-        value={title}
-        onChange={(e) => setTitle(e.target.value)}
-        placeholder="Tambah tugas hari ini..."
-        disabled={isDisabled}
-        className="min-w-0 flex-1 rounded-lg bg-[#16171a] px-2.5 py-1.5 text-xs text-[#ecece8] placeholder:text-[#9ea3ae] transition focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
-      />
-
-      <label htmlFor="quick-add-project" className="sr-only">
-        Pilih proyek
-      </label>
-      <select
-        id="quick-add-project"
-        value={effectiveProjectId}
-        onChange={(e) => onSelectProject(e.target.value)}
-        disabled={isDisabled}
-        className="max-w-[96px] shrink-0 truncate rounded-lg bg-[#16171a] px-2 py-1.5 text-[11px] font-medium text-[#ecece8] transition focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
-      >
-        {projects.map((project) => (
-          <option
-            key={project.id}
-            value={project.id}
-            className="bg-[#202226] text-[#ecece8]"
+      {showTargetPill && targetProject && (
+        <div className="flex items-center justify-between gap-2 px-1">
+          <button
+            type="button"
+            onClick={onCycleTargetProject}
+            disabled={isDisabled}
+            title="Klik untuk ganti project tujuan"
+            aria-label={`Target proyek ${targetProject.title}. Klik untuk ganti`}
+            style={{ backgroundColor: targetHex }}
+            className="inline-flex max-w-[180px] items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold text-[#1e1f22] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
           >
-            {project.title}
-          </option>
-        ))}
-      </select>
+            <span className="truncate">+ {targetProject.title}</span>
+          </button>
+          <span className="shrink-0 text-[9.5px] text-[#9ea3ae]">
+            Shift+Enter baris baru
+          </span>
+        </div>
+      )}
 
-      <button
-        type="submit"
-        disabled={!canSubmit}
-        aria-label="Tambah tugas"
-        title="Tambah tugas hari ini (Enter)"
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#ecece8] text-[#16171a] transition hover:bg-white active:scale-95 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:bg-[#2e3138] disabled:text-[#7c818d]"
-      >
-        <svg
-          className="h-3.5 w-3.5"
-          viewBox="0 0 16 16"
-          fill="currentColor"
-          aria-hidden="true"
+      <div className="flex items-end gap-1.5">
+        <button
+          type="button"
+          onClick={() => setMode((prev) => (prev === "note" ? "todo" : "note"))}
+          disabled={isDisabled}
+          title={
+            mode === "note"
+              ? "Mode Catatan (klik untuk ganti ke To-Do)"
+              : "Mode To-Do (klik untuk ganti ke Catatan)"
+          }
+          aria-label={
+            mode === "note"
+              ? "Mode Catatan. Klik untuk ganti ke To-Do"
+              : "Mode To-Do. Klik untuk ganti ke Catatan"
+          }
+          aria-pressed={mode === "note"}
+          style={{
+            backgroundColor: mode === "note" ? "#f4d18c" : "#d9e3ac",
+          }}
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[#1e1f22] transition hover:opacity-90 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
         >
-          <path d="M7 2h2v5h5v2H9v5H7V9H2V7h5V2z" />
-        </svg>
-      </button>
+          {mode === "note" ? (
+            <svg
+              className="h-3.5 w-3.5"
+              viewBox="0 0 16 16"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <path d="M3 1h7l3 3v11H3V1zm6.5 1.5V5H12L9.5 2.5zM5 7v1.5h6V7H5zm0 3v1.5h4V10H5z" />
+            </svg>
+          ) : (
+            <svg
+              className="h-3.5 w-3.5"
+              viewBox="0 0 16 16"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm3.4 5.2L7.2 10.4 4.6 7.8l1.1-1.1 1.5 1.5 3.1-3.1 1.1 1.1z" />
+            </svg>
+          )}
+        </button>
+
+        <label htmlFor="quick-add-input" className="sr-only">
+          {mode === "note"
+            ? "Tulis catatan baru"
+            : "Tulis tugas baru (baris 2 dan seterusnya menjadi subtask)"}
+        </label>
+        <textarea
+          id="quick-add-input"
+          ref={textareaRef}
+          rows={1}
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+            resizeTextarea(e.target);
+          }}
+          onKeyDown={handleKeyDown}
+          placeholder={
+            mode === "note"
+              ? "Catatan (Enter kirim, Shift+Enter baris baru)..."
+              : "To-Do (Enter kirim, Shift+Enter baris 2+ jadi subtask)..."
+          }
+          disabled={isDisabled}
+          className="min-h-[28px] max-h-[72px] flex-1 resize-none select-text rounded-lg bg-[#16171a] px-2.5 py-1 text-xs leading-snug font-normal text-[#ecece8] placeholder:text-[#9ea3ae] outline-none focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
+        />
+
+        <button
+          type="submit"
+          disabled={!canSubmit}
+          aria-label={mode === "note" ? "Tambah catatan" : "Tambah tugas"}
+          title="Tambah ke grid (Enter)"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#ecece8] text-[#16171a] transition hover:bg-white active:scale-95 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:bg-[#2e3138] disabled:text-[#7c818d]"
+        >
+          <svg
+            className="h-3.5 w-3.5"
+            viewBox="0 0 16 16"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <path d="M7 2h2v5h5v2H9v5H7V9H2V7h5V2z" />
+          </svg>
+        </button>
+      </div>
     </form>
   );
 }

@@ -42,6 +42,10 @@ pub enum OfflineOp {
         project_id: String,
         title: String,
         due_date: Option<String>,
+        #[serde(default)]
+        notes: Option<String>,
+        #[serde(default)]
+        parent_id: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
     CompleteTask {

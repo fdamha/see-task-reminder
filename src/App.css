@@ -22,7 +22,8 @@
 
   button:disabled,
   select:disabled,
-  input:disabled {
+  input:disabled,
+  textarea:disabled {
     cursor: not-allowed;
   }
 

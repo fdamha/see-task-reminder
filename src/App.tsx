@@ -3,14 +3,15 @@ import { ProjectList } from "./components/ProjectList";
 import { QuickAdd } from "./components/QuickAdd";
 import { StatusBar } from "./components/StatusBar";
 import {
-  addTask,
   coalescePendingSync,
   collapseSidebar,
   completeTask,
   countActiveTasks,
+  createTask,
   deleteTask,
   expandSidebar,
   fetchInitialData,
+  getLocalDateString,
   getPinned,
   getSidebarOpen,
   googleLogin,
@@ -23,6 +24,8 @@ import {
   onSidebarStateChanged,
   onTrayReloginGoogle,
   onTraySyncNow,
+  parseNoteQuickAdd,
+  parseTodoQuickAdd,
   prefersReducedMotion,
   reloginGoogle,
   setPinned,
@@ -435,37 +438,93 @@ function App() {
     }
   }, [applyCache, runSync]);
 
-  const handleAddTask = useCallback(
-    async (projectId: string, rawTitle: string): Promise<boolean> => {
-      const title = rawTitle.trim();
+  const highlightRecentTask = useCallback((taskId: string) => {
+    if (recentAddedTimerRef.current !== null) {
+      window.clearTimeout(recentAddedTimerRef.current);
+    }
+    setRecentAddedTaskId(taskId);
+    recentAddedTimerRef.current = window.setTimeout(() => {
+      recentAddedTimerRef.current = null;
+      if (isMountedRef.current) {
+        setRecentAddedTaskId(null);
+      }
+    }, RECENT_ADD_HIGHLIGHT_MS);
+  }, []);
+
+  const applyWriteResult = useCallback(
+    (result: { cache: AppCache; queuedOffline: boolean }) => {
+      applyCache(result.cache);
+      if (result.queuedOffline) {
+        setIsOffline(true);
+        setErrorMessage(null);
+      } else if (!result.cache.authExpired) {
+        setIsOffline(false);
+      }
+    },
+    [applyCache]
+  );
+
+  const handleAddNote = useCallback(
+    async (projectId: string, rawText: string): Promise<boolean> => {
+      const { title, notes } = parseNoteQuickAdd(rawText);
       if (!cacheRef.current || !title) {
         return false;
       }
       const prevTaskIds = new Set(cacheRef.current.tasks.map((t) => t.id));
       setErrorMessage(null);
       try {
-        const result = await addTask(projectId, title);
+        const result = await createTask(projectId, title, null, notes, null);
         const addedTask = [...result.cache.tasks]
           .reverse()
           .find((t) => !prevTaskIds.has(t.id));
         if (addedTask) {
-          if (recentAddedTimerRef.current !== null) {
-            window.clearTimeout(recentAddedTimerRef.current);
-          }
-          setRecentAddedTaskId(addedTask.id);
-          recentAddedTimerRef.current = window.setTimeout(() => {
-            recentAddedTimerRef.current = null;
-            if (isMountedRef.current) {
-              setRecentAddedTaskId(null);
-            }
-          }, RECENT_ADD_HIGHLIGHT_MS);
+          highlightRecentTask(addedTask.id);
         }
-        applyCache(result.cache);
-        if (result.queuedOffline) {
-          setIsOffline(true);
-          setErrorMessage(null);
-        } else if (!result.cache.authExpired) {
-          setIsOffline(false);
+        applyWriteResult(result);
+        return true;
+      } catch (err) {
+        handleApiError("Gagal menyimpan catatan baru", err);
+        return false;
+      }
+    },
+    [applyWriteResult, handleApiError, highlightRecentTask]
+  );
+
+  const handleAddTodo = useCallback(
+    async (projectId: string, rawText: string): Promise<boolean> => {
+      const { title, subtasks } = parseTodoQuickAdd(rawText);
+      if (!cacheRef.current || !title) {
+        return false;
+      }
+      const prevTaskIds = new Set(cacheRef.current.tasks.map((t) => t.id));
+      setErrorMessage(null);
+      try {
+        const parentRes = await createTask(
+          projectId,
+          title,
+          getLocalDateString(0),
+          null,
+          null
+        );
+        const createdParent = [...parentRes.cache.tasks]
+          .reverse()
+          .find((t) => !prevTaskIds.has(t.id));
+        if (createdParent) {
+          highlightRecentTask(createdParent.id);
+        }
+        applyWriteResult(parentRes);
+
+        if (createdParent && subtasks.length > 0) {
+          for (const subTitle of subtasks) {
+            const subRes = await createTask(
+              projectId,
+              subTitle,
+              null,
+              null,
+              createdParent.id
+            );
+            applyWriteResult(subRes);
+          }
         }
         return true;
       } catch (err) {
@@ -473,8 +532,49 @@ function App() {
         return false;
       }
     },
-    [applyCache, handleApiError]
+    [applyWriteResult, handleApiError, highlightRecentTask]
   );
+
+  const handleCreateSubtask = useCallback(
+    async (
+      projectId: string,
+      parentTaskId: string,
+      rawTitle: string
+    ): Promise<boolean> => {
+      const title = rawTitle.trim();
+      if (!cacheRef.current || !title) {
+        return false;
+      }
+      setErrorMessage(null);
+      try {
+        const result = await createTask(
+          projectId,
+          title,
+          null,
+          null,
+          parentTaskId
+        );
+        applyWriteResult(result);
+        return true;
+      } catch (err) {
+        handleApiError("Gagal menambah subtask", err);
+        return false;
+      }
+    },
+    [applyWriteResult, handleApiError]
+  );
+
+  const handleCycleTargetProject = useCallback(() => {
+    const projects = cacheRef.current?.projects ?? [];
+    if (projects.length <= 1) {
+      return;
+    }
+    setSelectedProjectId((prev) => {
+      const idx = projects.findIndex((p) => p.id === prev);
+      const nextIdx = idx >= 0 ? (idx + 1) % projects.length : 0;
+      return projects[nextIdx].id;
+    });
+  }, []);
 
   const handleCompleteTask = useCallback(
     async (taskId: string) => {
@@ -1239,6 +1339,7 @@ function App() {
             onSetProjectColor={handleSetProjectColor}
             onCompleteTask={handleCompleteTask}
             onUncompleteTask={handleUncompleteTask}
+            onCreateSubtask={handleCreateSubtask}
             onToggleSubtask={handleToggleSubtask}
             onDeleteSubtask={handleDeleteSubtask}
             onRequestDeleteTask={handleRequestDeleteTask}
@@ -1270,9 +1371,12 @@ function App() {
 
         <QuickAdd
           projects={cache?.projects ?? []}
-          selectedProjectId={selectedProjectId}
-          onSelectProject={setSelectedProjectId}
-          onAddTask={handleAddTask}
+          projectColors={cache?.projectColors ?? {}}
+          activeCategory={activeCategory}
+          targetProjectId={selectedProjectId}
+          onCycleTargetProject={handleCycleTargetProject}
+          onSubmitNote={handleAddNote}
+          onSubmitTodo={handleAddTodo}
           disabled={isLoading || !cache}
         />
 
