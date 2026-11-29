@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  countActiveTasks,
   countOverdueAndTodayTasks,
   shouldPauseAutoClose,
   transitionMorphPhase,
@@ -19,6 +20,21 @@ function makeTask(overrides: Partial<TaskItem> = {}): TaskItem {
     ...overrides,
   };
 }
+
+describe("countActiveTasks", () => {
+  it("counts all incomplete tasks regardless of due date or notes", () => {
+    const tasks: TaskItem[] = [
+      makeTask({ id: "todo-due", dueDate: "2026-11-28" }),
+      makeTask({ id: "note-no-due", notes: "Catatan penting", dueDate: null }),
+      makeTask({ id: "future", dueDate: "2026-12-05" }),
+      makeTask({ id: "done-1", completed: true }),
+      makeTask({ id: "done-2", notes: "Selesai", completed: true }),
+    ];
+
+    assert.equal(countActiveTasks(tasks), 3);
+    assert.equal(countActiveTasks([]), 0);
+  });
+});
 
 describe("countOverdueAndTodayTasks", () => {
   it("counts active overdue and today tasks only", () => {

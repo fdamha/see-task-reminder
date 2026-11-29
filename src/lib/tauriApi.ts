@@ -95,6 +95,16 @@ export function getLocalDateString(offsetDays = 0): string {
   return `${year}-${month}-${day}`;
 }
 
+export function countActiveTasks(tasks: TaskItem[]): number {
+  let count = 0;
+  for (const task of tasks) {
+    if (!task.completed) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 export function countOverdueAndTodayTasks(
   tasks: TaskItem[],
   today = getLocalDateString(0)

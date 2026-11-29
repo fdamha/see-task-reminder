@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronLeft } from "lucide-react";
 import { CalendarDrawer } from "./components/CalendarDrawer";
 import { ProjectList } from "./components/ProjectList";
 import { QuickAdd } from "./components/QuickAdd";
@@ -9,7 +8,7 @@ import {
   coalescePendingSync,
   collapseSidebar,
   completeTask,
-  countOverdueAndTodayTasks,
+  countActiveTasks,
   deleteTask,
   expandSidebar,
   fetchInitialData,
@@ -68,6 +67,7 @@ function isEditableElementFocused(): boolean {
 
 function App() {
   const [morphPhase, setMorphPhase] = useState<MorphPhase>("closed");
+  const [isNotchCharging, setIsNotchCharging] = useState<boolean>(false);
   const [isPinned, setIsPinned] = useState<boolean>(false);
   const [cache, setCache] = useState<AppCache | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -610,6 +610,7 @@ function App() {
       window.clearTimeout(hoverTimerRef.current);
       hoverTimerRef.current = null;
     }
+    setIsNotchCharging(false);
   }, []);
 
   const startPausableCollapse = useCallback(
@@ -878,8 +879,10 @@ function App() {
 
   const handleNotchEnter = () => {
     clearHoverTimer();
+    setIsNotchCharging(true);
     hoverTimerRef.current = window.setTimeout(() => {
       hoverTimerRef.current = null;
+      setIsNotchCharging(false);
       expandSidebar(false)
         .then((opened) => {
           if (
@@ -935,58 +938,97 @@ function App() {
   const visibleTasks = pendingDelete
     ? (cache?.tasks ?? []).filter((t) => t.id !== pendingDelete.id)
     : (cache?.tasks ?? []);
-  const urgentTaskCount = countOverdueAndTodayTasks(visibleTasks);
+  const activeTaskCount = countActiveTasks(visibleTasks);
 
   if (morphPhase === "closed") {
-    const badgeLabel = urgentTaskCount > 99 ? "99+" : String(urgentTaskCount);
+    const badgeLabel =
+      activeTaskCount > 99 ? "99+" : String(activeTaskCount).padStart(2, "0");
     const notchAriaLabel =
-      urgentTaskCount > 0
-        ? `Buka sidebar tugas (${urgentTaskCount} tugas terlambat atau hari ini)`
-        : "Buka sidebar tugas";
+      activeTaskCount > 0
+        ? `Buka panel catatan dan tugas (${activeTaskCount} aktif)`
+        : "Buka panel catatan dan tugas";
 
     return (
-      <button
-        type="button"
-        onMouseEnter={handleNotchEnter}
-        onMouseLeave={handleNotchLeave}
-        onClick={handleNotchClick}
-        aria-label={notchAriaLabel}
-        title="Arahkan kursor atau klik untuk membuka sidebar (Alt+Shift+T)"
-        className="opaque-glass-notch flex h-screen w-screen flex-col items-center justify-center gap-1.5 rounded-l-xl text-[#E6EDF3] transition-colors focus-visible:outline-offset-[-2px]"
-      >
-        <ChevronLeft size={14} aria-hidden="true" className="shrink-0" />
-        {urgentTaskCount > 0 && (
-          <span className="min-w-[14px] rounded-full bg-[#4EA8DE] px-0.5 text-center text-[10px] font-semibold leading-tight tabular-nums text-[#12151B]">
-            {badgeLabel}
+      <div className="flex h-screen w-screen items-center justify-end bg-transparent">
+        <button
+          type="button"
+          onMouseEnter={handleNotchEnter}
+          onMouseLeave={handleNotchLeave}
+          onClick={handleNotchClick}
+          aria-label={notchAriaLabel}
+          title="Buka panel catatan dan tugas (Hover, Klik, atau Alt+Shift+T)"
+          className={`group relative flex h-[116px] w-[22px] flex-col items-center justify-between rounded-l-[14px] bg-[#16171a] py-3 text-[#ecece8] transition-colors hover:bg-[#1d1f23] active:bg-[#25282e] focus-visible:outline-2 focus-visible:outline-[#ecece8] focus-visible:outline-offset-[-2px] ${
+            isNotchCharging ? "notch-charging" : ""
+          }`}
+        >
+          <svg
+            className="pointer-events-none absolute -top-[13px] right-0 h-3.5 w-3.5 text-[#16171a] transition-colors group-hover:text-[#1d1f23] group-active:text-[#25282e]"
+            viewBox="0 0 16 16"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <path d="M16 0 C16 8.837 8.837 16 0 16 L16 16 Z" />
+          </svg>
+
+          <span className="flex h-4 w-4 items-center justify-center text-[#ecece8]">
+            <svg
+              className="h-3.5 w-3.5"
+              viewBox="0 0 16 16"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <path d="M3 1h7l3 3v11H3V1zm6.5 1.5V5H12L9.5 2.5zM5 7v1.5h6V7H5zm0 3v1.5h4V10H5z" />
+            </svg>
           </span>
-        )}
-      </button>
+
+          {activeTaskCount > 0 && (
+            <span className="text-[11px] font-black leading-none tracking-tight tabular-nums text-[#f4d18c]">
+              {badgeLabel}
+            </span>
+          )}
+
+          <span
+            className="h-1 w-2.5 rounded-full bg-[#ecece8]/35"
+            aria-hidden="true"
+          />
+
+          <svg
+            className="pointer-events-none absolute -bottom-[13px] right-0 h-3.5 w-3.5 text-[#16171a] transition-colors group-hover:text-[#1d1f23] group-active:text-[#25282e]"
+            viewBox="0 0 16 16"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <path d="M0 0 C8.837 0 16 7.163 16 16 L16 0 Z" />
+          </svg>
+        </button>
+      </div>
     );
   }
 
   return (
-    <main
-      onMouseEnter={() => {
-        isSidebarHoveredRef.current = true;
-        cancelMouseLeaveClose();
-        cancelClosingMorph();
-      }}
-      onMouseLeave={() => {
-        isSidebarHoveredRef.current = false;
-        startMouseLeaveClose();
-      }}
-      onKeyDownCapture={() => {
-        lastKeystrokeAtRef.current = Date.now();
-        cancelClosingMorph();
-      }}
-      onInputCapture={() => {
-        lastKeystrokeAtRef.current = Date.now();
-        cancelClosingMorph();
-      }}
-      className={`opaque-glass-panel flex h-screen w-screen flex-col gap-3 rounded-l-xl p-3 text-[#E6EDF3] ${
-        morphPhase === "closing" ? "sidebar-morph-closing" : "sidebar-morph-open"
-      }`}
-    >
+    <div className="h-screen w-screen bg-transparent pr-[10px]">
+      <main
+        onMouseEnter={() => {
+          isSidebarHoveredRef.current = true;
+          cancelMouseLeaveClose();
+          cancelClosingMorph();
+        }}
+        onMouseLeave={() => {
+          isSidebarHoveredRef.current = false;
+          startMouseLeaveClose();
+        }}
+        onKeyDownCapture={() => {
+          lastKeystrokeAtRef.current = Date.now();
+          cancelClosingMorph();
+        }}
+        onInputCapture={() => {
+          lastKeystrokeAtRef.current = Date.now();
+          cancelClosingMorph();
+        }}
+        className={`opaque-glass-panel flex h-full w-full flex-col gap-3 rounded-[24px] p-3 text-[#E6EDF3] ${
+          morphPhase === "closing" ? "sidebar-morph-closing" : "sidebar-morph-open"
+        }`}
+      >
       <StatusBar
         authExpired={cache?.authExpired ?? false}
         offlineQueueCount={cache?.offlineQueue.length ?? 0}
@@ -1057,7 +1099,8 @@ function App() {
       )}
 
       <CalendarDrawer events={cache?.calendarEvents ?? []} />
-    </main>
+      </main>
+    </div>
   );
 }
 

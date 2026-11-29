@@ -13,9 +13,9 @@ pub const EVENT_TRAY_SYNC_NOW: &str = "tray-sync-now";
 pub const EVENT_TRAY_RELOGIN_GOOGLE: &str = "tray-relogin-google";
 
 const MAIN_WINDOW_LABEL: &str = "main";
-const COLLAPSED_WIDTH_LOGICAL: f64 = 20.0;
-const COLLAPSED_HEIGHT_LOGICAL: f64 = 88.0;
-const EXPANDED_WIDTH_LOGICAL: f64 = 350.0;
+const COLLAPSED_WIDTH_LOGICAL: f64 = 22.0;
+const COLLAPSED_HEIGHT_LOGICAL: f64 = 144.0;
+const EXPANDED_WIDTH_LOGICAL: f64 = 378.0;
 const EXPANDED_HEIGHT_RATIO: f64 = 0.80;
 const MIN_EXPANDED_HEIGHT_LOGICAL: f64 = 320.0;
 const TRAY_BLUR_DEBOUNCE: Duration = Duration::from_millis(250);
@@ -371,10 +371,10 @@ mod tests {
         assert_eq!(
             rect,
             PhysicalRect {
-                x: 1900,
-                y: 476,
-                width: 20,
-                height: 88,
+                x: 1898,
+                y: 448,
+                width: 22,
+                height: 144,
             }
         );
     }
@@ -391,9 +391,9 @@ mod tests {
         assert_eq!(
             rect,
             PhysicalRect {
-                x: 1570,
+                x: 1542,
                 y: 104,
-                width: 350,
+                width: 378,
                 height: 832,
             }
         );
@@ -408,10 +408,10 @@ mod tests {
             height: 1030,
         };
         let collapsed_125 = compute_dock_rect(work_area_125, 1.25, false);
-        assert_eq!(collapsed_125.width, 25);
-        assert_eq!(collapsed_125.height, 110);
-        assert_eq!(collapsed_125.x, 1895);
-        assert_eq!(collapsed_125.y, 460);
+        assert_eq!(collapsed_125.width, 28);
+        assert_eq!(collapsed_125.height, 180);
+        assert_eq!(collapsed_125.x, 1892);
+        assert_eq!(collapsed_125.y, 425);
 
         let expanded_150 = compute_dock_rect(
             WorkArea {
@@ -423,9 +423,9 @@ mod tests {
             1.5,
             true,
         );
-        assert_eq!(expanded_150.width, 525);
+        assert_eq!(expanded_150.width, 567);
         assert_eq!(expanded_150.height, 1104);
-        assert_eq!(expanded_150.x, 2035);
+        assert_eq!(expanded_150.x, 1993);
         assert_eq!(expanded_150.y, 138);
     }
 
@@ -456,9 +456,9 @@ mod tests {
             height: 1000,
         };
         let rect = compute_dock_rect(work_area, 1.0, true);
-        assert_eq!(rect.x, 60 + 1860 - 350);
+        assert_eq!(rect.x, 60 + 1860 - 378);
         assert_eq!(rect.y, 40 + 100);
-        assert_eq!(rect.width, 350);
+        assert_eq!(rect.width, 378);
         assert_eq!(rect.height, 800);
 
         let tiny = WorkArea {

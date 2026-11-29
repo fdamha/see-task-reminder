@@ -3,8 +3,8 @@
 Update this file at the end of every execution session so the next agent (Antigravity, Claude Code, Codex) resumes without re-discovering state.
 
 ## Current Status
-- **Active Phase:** Phase 5 Complete (5.1–5.4 + Review Fixes) — Ready for Manual Live Testing & Phase 7 Build/Startup
-- **Next Action:** Run manual desktop verification (`npm run tauri dev`) to test notch/peek/pin/morph/colors/undo live, then proceed to Phase 6 (optional features) or Phase 7 (`npm run tauri build` + `shell:startup`).
+- **Active Phase:** Phase 6 — Dark Bento Grid & Notes Overhaul (6.1 complete; 6.2 next)
+- **Next Action:** Execute Phase 6.2 (Dark Bento Layout, Checklist on Notes, Subtasks, Right-Click Menu, Completed Tab + Safe 7-Day Auto-Delete).
 
 ## Environment Check (Last Verified)
 - `git`: installed (`2.56.0`) — repo initialized with `.gitignore` and initial commit (`2bb4709`)
@@ -46,8 +46,10 @@ Update this file at the end of every execution session so the next agent (Antigr
 - [x] 5.3 Colored Project Cards + `projectColors` preset palette (`set_project_color`)
 - [x] 5.4 Task Trash + 3s Undo + Micro-animations + `deleteTask` FIFO offline queue
 
-### Phase 6 — Future Features
-- [ ] TBD
+### Phase 6 — Dark Bento Grid & Notes Overhaul (`/grill-me`)
+- [x] 6.1 Black Slim Notch (`22×144` incl. concave fillets + active count), `10px` floating gap (`378px` expanded), hover-charge & smooth glide
+- [ ] 6.2 Dark Bento layout (`gap-1.5`), solid circular icons, colored text-only categories + slim `Completed` tab, card color = project color, Note checklist + 3s blocky Undo overlay, subtasks, right-click menu, safe 7-day auto-delete
+- [ ] 6.3 Quick-Add Note vs To-Do toggle + target project pill + `Shift+Enter` multi-line Note & To-Do subtasks + inline subtask input + unit tests
 
 ### Phase 7 — Build & Startup
 - [ ] `npm run tauri build`
@@ -72,3 +74,4 @@ Update this file at the end of every execution session so the next agent (Antigr
 - **2026-11-28:** Completed Phase 5.3: added backward-compatible `projectColors` to `AppCache` (`models.rs`, `types.ts`), added targeted atomic `set_project_color` command (`storage.rs`, `lib.rs`, `tauriApi.ts`, `App.tsx`) preserving tasks/queue, and upgraded `ProjectList.tsx` into colored opaque-glass cards with a 7-color preset popover (`Escape`/outside-click close, WCAG AA contrast, `lucide-react` icons). Verified `npm run build`, `cargo check`, and `cargo test` (36/36 tests passing) with zero warnings/errors.
 - **2026-11-28:** Completed Phase 5.4: added `OfflineOp::DeleteTask` and `delete_task` end-to-end (`models.rs`, `storage.rs`, `google_api.rs`, `lib.rs`, `types.ts`, `tauriApi.ts`) with FIFO offline queueing, local cancellation of offline-created tasks, and 404-as-success; added 1-click hover/focus-visible trash button with 3s Undo banner (pauses auto-close, flushes on timeout/next-delete/close/unmount) and `prefers-reduced-motion`-safe add/done/trash micro-animations (`ProjectList.tsx`, `App.tsx`, `App.css`). Verified `npm run build`, `cargo check`, and `cargo test` (41/41 tests passing) with zero warnings/errors.
 - **2026-11-28:** Phase 5 review fixes (`code-review` since `9d1f847` + `ponytail-review`): deferred/coalesced `runSync` while the 3s Undo delete banner is active to prevent `offline-*` ID swaps during Undo; cleared `hoverTimerRef` on `onSidebarStateChanged` to prevent stale hover re-opens; started 1.5s mouse-leave close after focus-free `expandSidebar(false)` so fast cursor flicks cannot stick Peek open; cancelled wake auto-popup interval when Pin is enabled; unified `startMouseLeaveClose`/`startAutoPopup` into `startPausableCollapse` and deduplicated `prefersReducedMotion` in `tauriApi.ts`; removed dead `_project_id` param from `cancel_offline_create_in_dir` and restricted `is_valid_project_color` to UI preset IDs (`blue`, `sage`, `amber`, `coral`, `plum`, `teal`) in `storage.rs`; added `tests/frontend-helpers.test.ts` (`npm test` via `node --test`). Verified `npm run build`, `npm test` (4/4), `cargo check`, and `cargo test` (41/41) with zero warnings/errors.
+- **2026-11-29:** Completed Phase 6.1: updated Win32 collapsed bounds to `22×144` (`22×116` black `#16171a` notch + `14px` top/bottom concave screen-edge fillets) and expanded width to `378px` (`368px` drawer + `10px` right floating gap) in `window_ctrl.rs` and `tauri.conf.json`; hid notch while open, added `countActiveTasks` helper + test, hover-charge indicator (`.notch-charging::after`), and smoother glide transitions in `App.tsx`, `App.css`, `tauriApi.ts`, and `tests/frontend-helpers.test.ts`. Verified `npm run build`, `npm test` (5/5), `cargo check`, and `cargo test` (41/41) with zero warnings/errors.
