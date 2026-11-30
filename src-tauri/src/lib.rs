@@ -42,7 +42,6 @@ pub fn run() {
             window_ctrl::get_focus_mode,
             window_ctrl::close_quick_capture,
             window_ctrl::move_notch_to_cursor,
-            window_ctrl::set_notch_y_ratio,
             window_ctrl::set_panel_height,
             storage::load_cache,
             storage::save_cache,

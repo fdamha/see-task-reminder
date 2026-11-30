@@ -88,6 +88,8 @@ static TRAY_FOCUS_ITEMS: Mutex<Option<(CheckMenuItem<tauri::Wry>, CheckMenuItem<
     Mutex::new(None);
 
 fn sync_tray_focus_checkmarks(mode: ManualFocusMode) {
+    // Skip tray menu calls in unit tests so the test harness does not link Comctl32 v6 symbols without a manifest.
+    #[cfg(not(test))]
     if let Some((item_1h, item_indef)) = TRAY_FOCUS_ITEMS
         .lock()
         .unwrap_or_else(|p| p.into_inner())
@@ -96,6 +98,8 @@ fn sync_tray_focus_checkmarks(mode: ManualFocusMode) {
         let _ = item_1h.set_checked(mode == ManualFocusMode::OneHour);
         let _ = item_indef.set_checked(mode == ManualFocusMode::UntilOff);
     }
+    #[cfg(test)]
+    let _ = mode;
 }
 
 impl WindowCtrlState {
@@ -165,18 +169,27 @@ impl WindowCtrlState {
         if !self.focus_mode_manual.load(Ordering::SeqCst) {
             return false;
         }
-        let mut guard = self
-            .focus_mode_kind
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-        if let (_, Some(deadline)) = *guard {
-            if now >= deadline {
-                *guard = (ManualFocusMode::Off, None);
-                self.focus_mode_manual.store(false, Ordering::SeqCst);
-                return true;
+        let expired = {
+            let mut guard = self
+                .focus_mode_kind
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            if let (_, Some(deadline)) = *guard {
+                if now >= deadline {
+                    *guard = (ManualFocusMode::Off, None);
+                    self.focus_mode_manual.store(false, Ordering::SeqCst);
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
             }
+        };
+        if expired {
+            sync_tray_focus_checkmarks(ManualFocusMode::Off);
         }
-        false
+        expired
     }
 
     fn toggle_manual_focus_at(
@@ -446,11 +459,7 @@ pub fn compute_quick_capture_rect(
     scale_factor: f64,
     notch_center_y: i32,
 ) -> PhysicalRect {
-    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
-        scale_factor
-    } else {
-        1.0
-    };
+    let scale = normalized_scale(scale_factor);
     let max_w = work_area.width.max(1);
     let max_h = work_area.height.max(1);
     let width = ((QUICK_CAPTURE_WIDTH_LOGICAL * scale).round() as u32).clamp(1, max_w);
@@ -927,25 +936,6 @@ pub fn move_notch_to_cursor(app: AppHandle, persist: bool) -> Result<f64, String
 }
 
 #[tauri::command]
-pub fn set_notch_y_ratio(app: AppHandle, ratio: f64, persist: bool) -> Result<f64, String> {
-    let state = app.state::<WindowCtrlState>();
-    let clamped = state.set_notch_y_ratio_mem(ratio);
-    if !state.is_open() && !state.is_quick_capture() {
-        if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
-            let (work_area, scale) = primary_work_area(&window)?;
-            let rect = compute_collapsed_rect(work_area, scale, clamped);
-            window
-                .set_position(Position::Physical(PhysicalPosition::new(rect.x, rect.y)))
-                .map_err(|e| e.to_string())?;
-        }
-    }
-    if persist {
-        crate::storage::save_notch_y_ratio(clamped)?;
-    }
-    Ok(clamped)
-}
-
-#[tauri::command]
 pub fn set_panel_height(app: AppHandle, logical_height: f64) -> Result<(), String> {
     let state = app.state::<WindowCtrlState>();
     if !state.is_open() || state.is_quick_capture() {
@@ -971,7 +961,6 @@ pub fn set_panel_height(app: AppHandle, logical_height: f64) -> Result<(), Strin
 mod win32 {
     use std::ptr;
     use std::sync::atomic::{AtomicIsize, Ordering};
-    use std::time::Instant;
 
     use tauri::{AppHandle, Emitter, Manager};
     use windows_sys::Win32::Foundation::{HWND, POINT, RECT, S_OK};
@@ -997,8 +986,8 @@ mod win32 {
     use super::{
         close_quick_capture_inner, filter_clipboard_prefill, is_fullscreen_notification_state,
         is_ignored_foreground_class, is_taskbar_or_tray_class, set_sidebar_open_inner,
-        sync_tray_focus_checkmarks, ManualFocusMode, WindowCtrlState, EVENT_FOCUS_MODE_CHANGED,
-        FOCUS_POLL_INTERVAL, MAIN_WINDOW_LABEL, OUTSIDE_CLICK_POLL_INTERVAL,
+        WindowCtrlState, EVENT_FOCUS_MODE_CHANGED, FOCUS_POLL_INTERVAL, MAIN_WINDOW_LABEL,
+        OUTSIDE_CLICK_POLL_INTERVAL,
     };
 
     static LAST_FOREIGN_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -1222,7 +1211,7 @@ mod win32 {
                                 if state.is_quick_capture() {
                                     let _ = close_quick_capture_inner(&app, false);
                                 } else {
-                                    let _ = set_sidebar_open_inner(&app, false, false, true);
+                                    let _ = set_sidebar_open_inner(&app, false, false, false);
                                 }
                                 guard = lock.lock().unwrap_or_else(|p| p.into_inner());
                             }
@@ -1247,9 +1236,6 @@ mod win32 {
                     };
                     state.set_fullscreen_focus(fullscreen);
 
-                    if state.expire_manual_focus_if_needed(Instant::now()) {
-                        sync_tray_focus_checkmarks(ManualFocusMode::Off);
-                    }
                     let active = state.is_focus_mode_active();
                     if last_active != Some(active) {
                         last_active = Some(active);

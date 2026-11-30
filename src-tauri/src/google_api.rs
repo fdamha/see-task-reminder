@@ -1110,10 +1110,10 @@ where
     let normalized_notes = non_empty_trimmed(notes.as_deref());
     let normalized_parent = non_empty_trimmed(parent_id.as_deref());
 
-    // Queue subtasks under an unsynced offline parent locally so FIFO flush can remap parent_id.
+    // Queue subtasks under an unsynced offline/failed parent locally so FIFO flush can remap parent_id.
     if let Some(ref pid) = normalized_parent {
         let current = storage::load_cache_from_dir(dir)?;
-        if storage::has_pending_offline_create(&current.offline_queue, pid) {
+        if storage::has_unsynced_offline_create(&current, pid) {
             let temp_id = next_offline_temp_id();
             let cache = storage::update_cache_in_dir(dir, |cache| {
                 storage::enqueue_create(
@@ -1320,8 +1320,30 @@ where
         });
     }
 
-    // Queue edits on unsynced offline-* tasks locally so FIFO flush remaps task_id.
+    // Keep edits on unsynced offline-* tasks local so Google API never receives a temp ID.
     let current = storage::load_cache_from_dir(dir)?;
+    if storage::has_failed_offline_create(&current.failed_ops, &task_id) {
+        let cache = storage::update_cache_in_dir(dir, |cache| {
+            storage::patch_failed_offline_create(
+                &mut cache.failed_ops,
+                &task_id,
+                &normalized_title,
+                &normalized_notes,
+                &normalized_due,
+            );
+            storage::apply_task_update(
+                &mut cache.tasks,
+                &task_id,
+                &normalized_title,
+                &normalized_notes,
+                &normalized_due,
+            );
+        })?;
+        return Ok(WriteResult {
+            cache,
+            queued_offline: false,
+        });
+    }
     if storage::has_pending_offline_create(&current.offline_queue, &task_id) {
         let cache = storage::update_cache_in_dir(dir, |cache| {
             storage::apply_task_update(
@@ -3105,6 +3127,127 @@ mod tests {
         assert!(after.offline_queue.is_empty());
         assert_eq!(after.tasks.len(), 1);
         assert_eq!(after.tasks[0].id, "real-99");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mutating_failed_create_task_stays_local_without_calling_google_api() {
+        let dir = make_temp_dir("failed_create_mutations");
+        let seed = AppCache {
+            tasks: vec![TaskItem {
+                id: "offline-fail-1".to_string(),
+                project_id: "list-1".to_string(),
+                title: "Judul awal".to_string(),
+                notes: Some("Catatan awal".to_string()),
+                due_date: Some("2026-11-30".to_string()),
+                parent_id: None,
+                completed: false,
+                completed_at: None,
+            }],
+            failed_ops: vec![FailedOp {
+                op: OfflineOp::CreateTask {
+                    temp_id: "offline-fail-1".to_string(),
+                    project_id: "list-1".to_string(),
+                    title: "Judul awal".to_string(),
+                    due_date: Some("2026-11-30".to_string()),
+                    notes: Some("Catatan awal".to_string()),
+                    parent_id: None,
+                },
+                reason: "HTTP 400 invalid".to_string(),
+                failed_at: "2026-11-30T03:00:00Z".to_string(),
+            }],
+            ..AppCache::default()
+        };
+        storage::save_cache_to_dir(&dir, &seed).expect("save seed");
+
+        // 1. Edit patches FailedOp::CreateTask in place without calling remote.
+        let edited = tauri::async_runtime::block_on(update_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            "offline-fail-1".to_string(),
+            UpdateTaskPatch {
+                title: Some("Judul revisi".to_string()),
+                notes: Some("Catatan revisi".to_string()),
+                due: Some(Some("2026-12-01".to_string())),
+            },
+            |_, _, _, _, _| async { panic!("update_remote must not be called for failed CreateTask") },
+        ))
+        .expect("local edit succeeds");
+
+        assert!(!edited.queued_offline);
+        assert!(edited.cache.offline_queue.is_empty());
+        assert_eq!(edited.cache.failed_ops.len(), 1);
+        assert_eq!(
+            edited.cache.failed_ops[0].op,
+            OfflineOp::CreateTask {
+                temp_id: "offline-fail-1".to_string(),
+                project_id: "list-1".to_string(),
+                title: "Judul revisi".to_string(),
+                due_date: Some("2026-12-01".to_string()),
+                notes: Some("Catatan revisi".to_string()),
+                parent_id: None,
+            }
+        );
+        let local_task = edited
+            .cache
+            .tasks
+            .iter()
+            .find(|t| t.id == "offline-fail-1")
+            .unwrap();
+        assert_eq!(local_task.title, "Judul revisi");
+        assert_eq!(local_task.notes.as_deref(), Some("Catatan revisi"));
+        assert_eq!(local_task.due_date.as_deref(), Some("2026-12-01"));
+
+        // 2. Adding a subtask under the failed parent queues locally without calling remote.
+        let sub_res = tauri::async_runtime::block_on(create_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            "Subtask lokal".to_string(),
+            None,
+            None,
+            Some("offline-fail-1".to_string()),
+            |_, _, _, _, _| async { panic!("create_remote must not be called for failed parent") },
+        ))
+        .expect("local subtask succeeds");
+
+        assert!(sub_res.queued_offline);
+        assert_eq!(sub_res.cache.offline_queue.len(), 1);
+        assert_eq!(sub_res.cache.tasks.len(), 2);
+        assert!(matches!(
+            &sub_res.cache.offline_queue[0],
+            OfflineOp::CreateTask { parent_id: Some(pid), title, .. }
+                if pid == "offline-fail-1" && title == "Subtask lokal"
+        ));
+
+        // 3. Completing cancels the failed CreateTask, drops queued child creates, and removes local tasks.
+        let completed = tauri::async_runtime::block_on(complete_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            "offline-fail-1".to_string(),
+            |_, _| async { panic!("complete_remote must not be called for failed CreateTask") },
+        ))
+        .expect("local complete cancels failed create");
+
+        assert!(!completed.queued_offline);
+        assert!(completed.cache.failed_ops.is_empty());
+        assert!(completed.cache.offline_queue.is_empty());
+        assert!(completed.cache.tasks.is_empty());
+
+        // 4. Deleting a failed CreateTask also cancels it locally without calling remote.
+        storage::save_cache_to_dir(&dir, &seed).expect("re-seed");
+        let deleted = tauri::async_runtime::block_on(delete_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            "offline-fail-1".to_string(),
+            |_, _| async { panic!("delete_remote must not be called for failed CreateTask") },
+        ))
+        .expect("local delete cancels failed create");
+
+        assert!(!deleted.queued_offline);
+        assert!(deleted.cache.failed_ops.is_empty());
+        assert!(deleted.cache.offline_queue.is_empty());
+        assert!(deleted.cache.tasks.is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

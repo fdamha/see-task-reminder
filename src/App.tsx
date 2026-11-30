@@ -1160,6 +1160,13 @@ function App() {
     setIsNotchCharging(false);
   }, []);
 
+  const clearLongPressTimer = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  }, []);
+
   const startPausableCollapse = useCallback(
     (
       timerRef: { current: number | null },
@@ -1347,9 +1354,13 @@ function App() {
     onQuickCaptureOpened(({ prefill }) => {
       if (!disposed) {
         clearHoverTimer();
+        clearLongPressTimer();
+        isNotchDraggingRef.current = false;
+        setIsNotchDragging(false);
         clearCloseAnimTimer();
         cancelMouseLeaveClose();
         cancelAutoPopup();
+        setErrorMessage(null);
         const normalized = prefill
           .replace(/\r?\n+/g, " ")
           .trim()
@@ -1385,6 +1396,7 @@ function App() {
         setQcText("");
         setQcDismissedDateKey(null);
         setQcSubmitting(false);
+        setErrorMessage(null);
       }
     }).then((fn) => {
       if (disposed) {
@@ -1397,6 +1409,9 @@ function App() {
     onSidebarStateChanged((open) => {
       if (!disposed) {
         clearHoverTimer();
+        clearLongPressTimer();
+        isNotchDraggingRef.current = false;
+        setIsNotchDragging(false);
         clearCloseAnimTimer();
         applyMorphEvent(open ? "rustOpen" : "rustClosed");
         if (!open) {
@@ -1518,6 +1533,7 @@ function App() {
       cancelMouseLeaveClose();
       cancelAutoPopup();
       clearHoverTimer();
+      clearLongPressTimer();
     };
   }, [
     applyMorphEvent,
@@ -1525,6 +1541,7 @@ function App() {
     cancelMouseLeaveClose,
     clearCloseAnimTimer,
     clearHoverTimer,
+    clearLongPressTimer,
     flushPendingSync,
     handleRefresh,
     handleRelogin,
@@ -1533,13 +1550,6 @@ function App() {
     startAutoRefresh,
     stopAutoRefresh,
   ]);
-
-  const clearLongPressTimer = useCallback(() => {
-    if (longPressTimerRef.current !== null) {
-      window.clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
-    }
-  }, []);
 
   const pumpNotchDragMove = useCallback(() => {
     if (dragMoveInFlightRef.current) {
@@ -1593,6 +1603,7 @@ function App() {
     if (event.button !== 0) {
       return;
     }
+    clearHoverTimer();
     clearLongPressTimer();
     const pointerId = event.pointerId;
     dragPointerIdRef.current = pointerId;
@@ -1828,6 +1839,7 @@ function App() {
       ? qcActiveDateToken.dueDate
       : getLocalDateString(0);
 
+    setErrorMessage(null);
     setQcSubmitting(true);
     try {
       const result = await createTask(
@@ -1873,19 +1885,12 @@ function App() {
       }
       const overhead = Math.max(0, mainEl.clientHeight - scrollEl.clientHeight);
       let cardsHeight = 0;
-      if (scrollEl.children.length > 0) {
-        const scrollTopEdge = scrollEl.getBoundingClientRect().top;
-        let maxBottom = scrollTopEdge;
-        for (const child of Array.from(scrollEl.children)) {
-          const bottom = child.getBoundingClientRect().bottom;
-          if (bottom > maxBottom) {
-            maxBottom = bottom;
-          }
+      for (const child of Array.from(scrollEl.children)) {
+        const el = child as HTMLElement;
+        const bottom = el.offsetTop + el.offsetHeight;
+        if (bottom > cardsHeight) {
+          cardsHeight = bottom;
         }
-        cardsHeight = Math.max(
-          0,
-          Math.ceil(maxBottom - scrollTopEdge + scrollEl.scrollTop)
-        );
       }
       const desiredHeight = Math.ceil(overhead + cardsHeight + 4);
       setPanelHeight(desiredHeight).catch(() => {});
@@ -1977,9 +1982,19 @@ function App() {
                 </button>
               )}
             </div>
-            <span className="shrink-0 text-[9.5px] text-[#9ea3ae]">
-              Enter · Esc
-            </span>
+            {errorMessage ? (
+              <span
+                role="alert"
+                title={errorMessage}
+                className="max-w-[160px] truncate text-[9.5px] font-medium text-[#fca5a5]"
+              >
+                {errorMessage}
+              </span>
+            ) : (
+              <span className="shrink-0 text-[9.5px] text-[#9ea3ae]">
+                Enter · Esc
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5">

@@ -717,12 +717,22 @@ export function ProjectList({
                   </div>
                 ) : (
                   <span
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Edit subtask ${sub.title}`}
                     onDoubleClick={(e) => {
                       e.stopPropagation();
                       startInlineEdit(sub);
                     }}
-                    title="Klik dua kali untuk edit"
-                    className={`min-w-0 flex-1 truncate ${
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === "F2") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        startInlineEdit(sub);
+                      }
+                    }}
+                    title="Double-click atau tekan Enter untuk edit"
+                    className={`min-w-0 flex-1 truncate rounded-xs focus-visible:outline-2 focus-visible:outline-[#1e1f22] ${
                       sub.completed ? "line-through opacity-75" : ""
                     }`}
                   >
@@ -940,7 +950,7 @@ export function ProjectList({
         </div>
       )}
 
-      <div className="bento-scroll min-h-0 flex-1 overflow-y-auto grid grid-cols-2 auto-rows-min content-start gap-1.5">
+      <div className="bento-scroll relative min-h-0 flex-1 overflow-y-auto grid grid-cols-2 auto-rows-min content-start gap-1.5">
         {projects.length === 0 ? (
           <div className="col-span-2 rounded-xl bg-[#202226] px-3 py-8 text-center text-xs font-medium text-[#b4b8c2]">
             Belum ada daftar proyek. Klik Sync di atas untuk memuat data Google Tasks.

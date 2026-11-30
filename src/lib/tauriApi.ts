@@ -82,10 +82,6 @@ export function moveNotchToCursor(persist = false): Promise<number> {
   return invoke<number>("move_notch_to_cursor", { persist });
 }
 
-export function setNotchYRatio(ratio: number, persist = true): Promise<number> {
-  return invoke<number>("set_notch_y_ratio", { ratio, persist });
-}
-
 export function setPanelHeight(logicalHeight: number): Promise<void> {
   return invoke<void>("set_panel_height", { logicalHeight });
 }

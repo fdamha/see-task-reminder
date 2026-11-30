@@ -101,6 +101,17 @@ pub fn has_pending_offline_create(queue: &[OfflineOp], task_id: &str) -> bool {
         .any(|op| matches!(op, OfflineOp::CreateTask { temp_id, .. } if temp_id == task_id))
 }
 
+pub fn has_failed_offline_create(failed_ops: &[FailedOp], task_id: &str) -> bool {
+    failed_ops.iter().any(|item| {
+        matches!(item.op, OfflineOp::CreateTask { ref temp_id, .. } if temp_id == task_id)
+    })
+}
+
+pub fn has_unsynced_offline_create(cache: &AppCache, task_id: &str) -> bool {
+    has_pending_offline_create(&cache.offline_queue, task_id)
+        || has_failed_offline_create(&cache.failed_ops, task_id)
+}
+
 pub fn drop_queued_child_creates(queue: &mut Vec<OfflineOp>, parent_id: &str) {
     queue.retain(|op| {
         !matches!(
@@ -110,20 +121,88 @@ pub fn drop_queued_child_creates(queue: &mut Vec<OfflineOp>, parent_id: &str) {
     });
 }
 
+fn is_op_referencing_task(op: &OfflineOp, task_id: &str) -> bool {
+    matches!(
+        op,
+        OfflineOp::CreateTask { parent_id: Some(pid), .. } if pid == task_id
+    ) || matches!(
+        op,
+        OfflineOp::CompleteTask { task_id: existing, .. }
+            | OfflineOp::UncompleteTask { task_id: existing, .. }
+            | OfflineOp::DeleteTask { task_id: existing, .. }
+            | OfflineOp::UpdateTask { task_id: existing, .. }
+            if existing == task_id
+    )
+}
+
 fn remove_pending_offline_create(queue: &mut Vec<OfflineOp>, task_id: &str) -> bool {
     if let Some(pos) = queue.iter().position(|op| {
         matches!(op, OfflineOp::CreateTask { temp_id, .. } if temp_id == task_id)
     }) {
         queue.remove(pos);
         // Drop offline subtasks and queued edits targeting this cancelled parent.
-        drop_queued_child_creates(queue, task_id);
-        queue.retain(|op| {
-            !matches!(op, OfflineOp::UpdateTask { task_id: existing, .. } if existing == task_id)
-        });
+        queue.retain(|op| !is_op_referencing_task(op, task_id));
         true
     } else {
         false
     }
+}
+
+fn remove_failed_offline_create(failed_ops: &mut Vec<FailedOp>, task_id: &str) -> bool {
+    if let Some(pos) = failed_ops.iter().position(|item| {
+        matches!(item.op, OfflineOp::CreateTask { ref temp_id, .. } if temp_id == task_id)
+    }) {
+        failed_ops.remove(pos);
+        failed_ops.retain(|item| !is_op_referencing_task(&item.op, task_id));
+        true
+    } else {
+        false
+    }
+}
+
+pub fn patch_failed_offline_create(
+    failed_ops: &mut [FailedOp],
+    task_id: &str,
+    title: &Option<String>,
+    notes: &Option<String>,
+    due: &Option<Option<String>>,
+) -> bool {
+    for item in failed_ops {
+        if let OfflineOp::CreateTask {
+            temp_id,
+            title: op_title,
+            notes: op_notes,
+            due_date: op_due,
+            ..
+        } = &mut item.op
+        {
+            if temp_id == task_id {
+                if let Some(new_title) = title {
+                    let trimmed = new_title.trim();
+                    if !trimmed.is_empty() {
+                        *op_title = trimmed.to_string();
+                    }
+                }
+                if let Some(new_notes) = notes {
+                    let trimmed = new_notes.trim();
+                    *op_notes = if trimmed.is_empty() {
+                        None
+                    } else {
+                        Some(trimmed.to_string())
+                    };
+                }
+                if let Some(new_due) = due {
+                    *op_due = new_due
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                }
+                return true;
+            }
+        }
+    }
+    false
 }
 
 pub fn apply_task_update(
@@ -337,9 +416,17 @@ pub fn cancel_offline_create_in_dir(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut cache = load_cache_from_dir(dir)?;
-    if !remove_pending_offline_create(&mut cache.offline_queue, task_id) {
+    let removed_queue = remove_pending_offline_create(&mut cache.offline_queue, task_id);
+    let removed_failed = remove_failed_offline_create(&mut cache.failed_ops, task_id);
+    if !removed_queue && !removed_failed {
         return Ok(None);
     }
+    cache
+        .offline_queue
+        .retain(|op| !is_op_referencing_task(op, task_id));
+    cache
+        .failed_ops
+        .retain(|item| !is_op_referencing_task(&item.op, task_id));
     remove_task_and_children(&mut cache.tasks, task_id);
     write_cache_unlocked(dir, &cache)?;
     Ok(Some(cache))

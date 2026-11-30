@@ -1,6 +1,6 @@
 # Spesifikasi & Peta Jalan Proyek: Windows Edge-Docked Task Sidebar
 
-> **Status Terkini:** Fase 1–6 selesai; **Fase 7 (CAD Focus Ergonomics & Quick-Edit Polish) siap dikerjakan** (lihat [`PROGRESS.md`](PROGRESS.md) untuk daftar centang detail).
+> **Status Terkini:** Fase 1–7 selesai (`7.1–7.5` + review fixes); siap untuk langkah manual OAuth *In production* & **Fase 8 (Build Permanen & Startup)** (lihat [`PROGRESS.md`](PROGRESS.md) untuk daftar centang detail).
 
 ## 1. Ringkasan Konsep & Arsitektur
 * **Tujuan Utama:** Aplikasi pendamping di Windows yang tersembunyi di tepi layar (*edge-docked sidebar*) untuk mengatasi kebiasaan lupa tugas harian tanpa memakan ruang layar kerja.
