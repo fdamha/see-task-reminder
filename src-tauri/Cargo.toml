@@ -1,6 +1,6 @@
 [package]
 name = "see-task-reminder"
-version = "0.2.0"
+version = "0.3.0"
 description = "Windows edge-docked task sidebar"
 authors = ["you"]
 edition = "2024"
