@@ -66,10 +66,18 @@ Update this file at the end of every execution session so the next agent (Antigr
 - [x] `npm run tauri build`
 - [x] Add `.exe` shortcut to `shell:startup`
 
-### Phase 9 — v0.2.0: Notch Click-Only, UI Polish & GitHub Auto-Updater (`/grill-me`)
-- [ ] 9.1 Click-only notch (remove 300ms hover-peek, keep 400ms drag & 1.5s mouse-leave auto-close) + notch hover gradient animation (disabled in Focus Mode / reduced-motion)
-- [ ] 9.2 Tiered zone spacing (`12px–14px` + hairline dividers), 180ms-debounced card single-click full subtask expand, and deterministic WCAG AA card color shades per category
-- [ ] 9.3 GitHub in-app background updater (`tauri-plugin-updater` + `tauri-plugin-process`, tray right-click Check/Download + Restart banner) & `.github/workflows/release.yml` (bump to `0.2.0`)
+### Phase 9 — v0.2.0: Notch Click-Only, UI Polish & GitHub Auto-Updater (`/grill-me` + Second Opinion)
+- [ ] 9.1 Click-only notch (`focus=false` no CAD focus steal, keep 400ms drag & 1.5s mouse-leave auto-close, 350ms gap-click guard) + pure-CSS notch hover gradient (disabled in Focus Mode / reduced-motion)
+- [ ] 9.2 Tiered zone spacing (`12px–14px` + hairline dividers), direct `e.detail === 1` card single-click full subtask expand, and lightness-only deterministic `task.id` WCAG AA card color shades (+ contrast test)
+- [ ] 9.3 GitHub in-app updater (`tauri-plugin-updater`, `createUpdaterArtifacts: true`, `targets: ["nsis"]`, async `download()` -> Restart banner -> `install()`), `tauri-plugin-autostart` (default on + tray toggle), tray version label, daily silent update check (header dot), & `.github/workflows/release.yml` (bump `0.2.0`)
+
+### Phase 10 — v0.3.0: Modern Interactions & Productivity (`/grill-me`)
+- [ ] 10.1 Unified 4s Undo toast, subtask progress ring + "Selesaikan induk?" chip, static SVG empty state, & header mini stats
+- [ ] 10.2 Mini date picker popover, `Ctrl+K` command palette, panel keyboard shortcuts (`1–9`, `N`, `Space`), & "Buka folder data"
+- [ ] 10.3 Quick-Add `#kategori` & `!` star chips + local "Fokus hari ini" strip (max 3 stars)
+- [ ] 10.4 Windows summary toast on Wake (paired with Wake popup, suppressed in Focus Mode)
+- [ ] 10.5 Card horizontal swipe (complete / snooze tomorrow), skeleton loading, FLIP external-change transitions, & spinning sync ring
+- [ ] 10.6 Drag-to-category & drag-reorder via Google Tasks `move` + `OfflineOp::MoveTask`
 
 ## Handoff Log
 - **2026-11-28:** Locked full specification via `/grill-me`, documented modular architecture in `rangkuman diskusi.md`, and created cross-agent docs (`AGENTS.md`, `CLAUDE.md`, `PROGRESS.md`).
