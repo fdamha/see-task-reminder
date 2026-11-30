@@ -105,7 +105,6 @@ export function setPanelHeight(logicalHeight: number): Promise<void> {
 
 export type UpdateStatusKind =
   | "idle"
-  | "checking"
   | "available"
   | "downloading"
   | "ready"
@@ -120,10 +119,6 @@ export interface UpdateStatus {
 
 export function getUpdateState(): Promise<UpdateStatus> {
   return invoke<UpdateStatus>("get_update_state");
-}
-
-export function checkForUpdate(): Promise<UpdateStatus> {
-  return invoke<UpdateStatus>("check_for_update");
 }
 
 export function downloadUpdate(): Promise<UpdateStatus> {
@@ -192,6 +187,12 @@ export function onTraySyncNow(handler: () => void): Promise<UnlistenFn> {
 
 export function onTrayReloginGoogle(handler: () => void): Promise<UnlistenFn> {
   return listen("tray-relogin-google", () => {
+    handler();
+  });
+}
+
+export function onTrayInstallUpdate(handler: () => void): Promise<UnlistenFn> {
+  return listen("tray-install-update", () => {
     handler();
   });
 }

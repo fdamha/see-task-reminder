@@ -15,6 +15,7 @@ pub const EVENT_TRAY_SYNC_NOW: &str = "tray-sync-now";
 pub const EVENT_TRAY_RELOGIN_GOOGLE: &str = "tray-relogin-google";
 pub const EVENT_FOCUS_MODE_CHANGED: &str = "focus-mode-changed";
 pub const EVENT_UPDATE_STATUS: &str = "update-status";
+pub const EVENT_TRAY_INSTALL_UPDATE: &str = "tray-install-update";
 
 const MAIN_WINDOW_LABEL: &str = "main";
 const COLLAPSED_WIDTH_LOGICAL: f64 = 22.0;
@@ -863,7 +864,7 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     if let Ok(dir) = crate::storage::app_data_dir() {
         ensure_autostart_initialized_in_dir(&dir, || {
             use tauri_plugin_autostart::ManagerExt;
-            let _ = app.autolaunch().enable();
+            app.autolaunch().enable().is_ok()
         });
     }
 
@@ -888,13 +889,15 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(any(not(debug_assertions), test))]
 fn ensure_autostart_initialized_in_dir<F>(dir: &std::path::Path, enable_fn: F) -> bool
 where
-    F: FnOnce(),
+    F: FnOnce() -> bool,
 {
     let marker = dir.join(AUTOSTART_INIT_MARKER);
     if marker.exists() {
         return false;
     }
-    enable_fn();
+    if !enable_fn() {
+        return false;
+    }
     let _ = std::fs::write(&marker, b"1");
     true
 }
@@ -1133,7 +1136,16 @@ fn install_update_inner(app: &AppHandle) -> Result<(), String> {
             update,
             bytes: Some(bytes),
         }) => {
-            update.install(bytes).map_err(|e| e.to_string())?;
+            if let Err(err) = update.install(&bytes) {
+                *state
+                    .pending_update
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner()) = Some(PendingUpdate {
+                    update,
+                    bytes: Some(bytes),
+                });
+                return Err(err.to_string());
+            }
             app.exit(0);
             Ok(())
         }
@@ -1228,28 +1240,29 @@ fn handle_tray_menu_event(app: &AppHandle, id: &str) {
         TRAY_UPDATE_ID => {
             #[cfg(desktop)]
             {
-                let app_clone = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    let current_status = app_clone
-                        .state::<WindowCtrlState>()
-                        .update_status
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .status
-                        .clone();
-                    match current_status.as_str() {
-                        "available" => {
-                            let _ = download_update_inner(&app_clone).await;
+                let current_status = app
+                    .state::<WindowCtrlState>()
+                    .update_status
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .status
+                    .clone();
+                if current_status == "ready" {
+                    let _ = app.emit(EVENT_TRAY_INSTALL_UPDATE, ());
+                } else {
+                    let app_clone = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        match current_status.as_str() {
+                            "available" => {
+                                let _ = download_update_inner(&app_clone).await;
+                            }
+                            "downloading" => {}
+                            _ => {
+                                let _ = check_for_update_inner(&app_clone, false).await;
+                            }
                         }
-                        "ready" => {
-                            let _ = install_update_inner(&app_clone);
-                        }
-                        "downloading" => {}
-                        _ => {
-                            let _ = check_for_update_inner(&app_clone, false).await;
-                        }
-                    }
-                });
+                    });
+                }
             }
         }
         TRAY_QUIT_ID => {
@@ -1314,7 +1327,7 @@ fn setup_tray(app: &App) -> tauri::Result<()> {
     let version_item = MenuItem::with_id(
         app,
         TRAY_VERSION_ID,
-        format!("v{}", env!("CARGO_PKG_VERSION")),
+        format!("v{}", app.package_info().version),
         false,
         None::<&str>,
     )?;
@@ -1560,19 +1573,6 @@ pub fn get_update_state(state: tauri::State<'_, WindowCtrlState>) -> UpdateStatu
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .clone()
-}
-
-#[tauri::command]
-pub async fn check_for_update(app: AppHandle) -> Result<UpdateStatusPayload, String> {
-    #[cfg(desktop)]
-    {
-        check_for_update_inner(&app, false).await
-    }
-    #[cfg(not(desktop))]
-    {
-        let _ = app;
-        Err("Updater tidak tersedia di platform ini".to_string())
-    }
 }
 
 #[tauri::command]
@@ -2312,14 +2312,28 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
 
         let mut calls = 0;
-        let first = ensure_autostart_initialized_in_dir(&dir, || calls += 1);
-        assert!(first);
+        let failed = ensure_autostart_initialized_in_dir(&dir, || {
+            calls += 1;
+            false
+        });
+        assert!(!failed);
         assert_eq!(calls, 1);
+        assert!(!dir.join(AUTOSTART_INIT_MARKER).exists());
+
+        let first = ensure_autostart_initialized_in_dir(&dir, || {
+            calls += 1;
+            true
+        });
+        assert!(first);
+        assert_eq!(calls, 2);
         assert!(dir.join(AUTOSTART_INIT_MARKER).exists());
 
-        let second = ensure_autostart_initialized_in_dir(&dir, || calls += 1);
+        let second = ensure_autostart_initialized_in_dir(&dir, || {
+            calls += 1;
+            true
+        });
         assert!(!second);
-        assert_eq!(calls, 1);
+        assert_eq!(calls, 2);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

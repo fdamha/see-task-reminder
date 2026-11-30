@@ -84,7 +84,7 @@ const SNOOZE_OPTIONS: { choice: SnoozeChoice; label: string }[] = [
 ];
 
 const EXPAND_IGNORE_SELECTOR =
-  "a, button, input, textarea, [role], [contenteditable], [data-no-expand]";
+  "a, button, input, textarea, [contenteditable], [data-no-expand]";
 
 function isInteractiveTarget(target: EventTarget | null): boolean {
   return (
@@ -1096,10 +1096,11 @@ export function ProjectList({
               </button>
             ) : null;
 
+            const isEditingCard = editingDraft?.taskId === task.id;
+            const canExpandSubtasks =
+              totalSub > 0 && !isEditingCard && !isPendingComplete;
+
             if (hasNotes) {
-              const isEditingNote = editingDraft?.taskId === task.id;
-              const canExpandSubtasks =
-                totalSub > 0 && !isEditingNote && !isPendingComplete;
               return (
                 <article
                   key={task.id}
@@ -1223,7 +1224,7 @@ export function ProjectList({
                     </div>
                   </div>
 
-                  {isEditingNote ? (
+                  {isEditingCard ? (
                     <div>
                       <label htmlFor={`edit-note-${task.id}`} className="sr-only">
                         Edit catatan {task.title}
@@ -1280,9 +1281,6 @@ export function ProjectList({
               );
             }
 
-            const isEditingTodo = editingDraft?.taskId === task.id;
-            const canExpandSubtasks =
-              totalSub > 0 && !isEditingTodo && !isPendingComplete;
             return (
               <div
                 key={task.id}
@@ -1338,7 +1336,7 @@ export function ProjectList({
                       )}
                     </button>
 
-                    {isEditingTodo ? (
+                    {isEditingCard ? (
                       <div className="min-w-0 flex-1">
                         <label
                           htmlFor={`edit-todo-${task.id}`}

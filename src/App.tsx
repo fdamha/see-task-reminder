@@ -41,6 +41,7 @@ import {
   onQuickCaptureClosed,
   onQuickCaptureOpened,
   onSidebarStateChanged,
+  onTrayInstallUpdate,
   onTrayReloginGoogle,
   onTraySyncNow,
   onUpdateStatus,
@@ -1412,6 +1413,7 @@ function App() {
     let unlistenPowerResume: (() => void) | undefined;
     let unlistenTraySync: (() => void) | undefined;
     let unlistenTrayRelogin: (() => void) | undefined;
+    let unlistenTrayInstallUpdate: (() => void) | undefined;
     let unlistenUpdateStatus: (() => void) | undefined;
     let disposed = false;
 
@@ -1582,6 +1584,18 @@ function App() {
       }
     });
 
+    onTrayInstallUpdate(() => {
+      if (!disposed) {
+        handleInstallUpdateRef.current(true);
+      }
+    }).then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlistenTrayInstallUpdate = fn;
+      }
+    });
+
     onUpdateStatus((next) => {
       if (!disposed) {
         setUpdateStatus(next);
@@ -1592,6 +1606,8 @@ function App() {
           showToast("Sudah versi terbaru");
         } else if (next.status === "error" && next.message) {
           showToast("Gagal cek update");
+        } else if (next.status === "available" && next.message) {
+          showToast(`Gagal mengunduh update: ${next.message}`);
         }
       }
     }).then((fn) => {
@@ -1613,6 +1629,7 @@ function App() {
       unlistenPowerResume?.();
       unlistenTraySync?.();
       unlistenTrayRelogin?.();
+      unlistenTrayInstallUpdate?.();
       unlistenUpdateStatus?.();
       clearCloseAnimTimer();
       cancelMouseLeaveClose();
@@ -1652,6 +1669,14 @@ function App() {
       });
   }, []);
 
+  const clearSuppressedNotchClickSoon = useCallback(() => {
+    if (suppressNextNotchClickRef.current) {
+      window.setTimeout(() => {
+        suppressNextNotchClickRef.current = false;
+      }, 0);
+    }
+  }, []);
+
   const finishNotchDrag = useCallback(
     (pointerId?: number) => {
       clearLongPressTimer();
@@ -1669,22 +1694,16 @@ function App() {
         }
       }
       if (!isNotchDraggingRef.current) {
-        if (suppressNextNotchClickRef.current) {
-          window.setTimeout(() => {
-            suppressNextNotchClickRef.current = false;
-          }, 0);
-        }
+        clearSuppressedNotchClickSoon();
         return;
       }
       isNotchDraggingRef.current = false;
       dragMoveQueuedRef.current = false;
       setIsNotchDragging(false);
-      window.setTimeout(() => {
-        suppressNextNotchClickRef.current = false;
-      }, 0);
+      clearSuppressedNotchClickSoon();
       moveNotchToCursor(true).catch(() => {});
     },
-    [clearLongPressTimer]
+    [clearLongPressTimer, clearSuppressedNotchClickSoon]
   );
 
   const handleNotchPointerDown = (
@@ -1749,11 +1768,7 @@ function App() {
       clearLongPressTimer();
       notchPointerDownPosRef.current = null;
       dragPointerIdRef.current = null;
-      if (suppressNextNotchClickRef.current) {
-        window.setTimeout(() => {
-          suppressNextNotchClickRef.current = false;
-        }, 0);
-      }
+      clearSuppressedNotchClickSoon();
     }
   };
 
@@ -1819,27 +1834,36 @@ function App() {
     });
   }, [showToast]);
 
-  const handleInstallUpdate = useCallback(() => {
-    const hasDraft = hasActiveDraftOrTyping({
-      nowMs: Date.now(),
-      lastKeystrokeAt: lastKeystrokeAtRef.current,
-      quickAddText: quickAddTextRef.current,
-      editingDraft: editingDraftRef.current,
-      graceMs: TYPING_GRACE_MS,
-    });
-    const action = resolveRestartAction({
-      hasDraft,
-      alreadyConfirmed: restartConfirmPending,
-    });
-    if (action === "confirm-draft") {
-      setRestartConfirmPending(true);
-      return;
-    }
-    setRestartConfirmPending(false);
-    installUpdate().catch((err) => {
-      showToast(`Gagal memasang update: ${String(err)}`);
-    });
-  }, [restartConfirmPending, showToast]);
+  const handleInstallUpdate = useCallback(
+    (fromTray = false) => {
+      const hasDraft = hasActiveDraftOrTyping({
+        nowMs: Date.now(),
+        lastKeystrokeAt: lastKeystrokeAtRef.current,
+        quickAddText: quickAddTextRef.current,
+        editingDraft: editingDraftRef.current,
+        graceMs: TYPING_GRACE_MS,
+      });
+      const action = resolveRestartAction({
+        hasDraft,
+        alreadyConfirmed: restartConfirmPending,
+      });
+      if (action === "confirm-draft") {
+        setRestartConfirmPending(true);
+        if (fromTray || morphPhaseRef.current !== "open") {
+          expandSidebar(true, true).catch(() => {});
+        }
+        return;
+      }
+      setRestartConfirmPending(false);
+      installUpdate().catch((err) => {
+        showToast(`Gagal memasang update: ${String(err)}`);
+      });
+    },
+    [restartConfirmPending, showToast]
+  );
+
+  const handleInstallUpdateRef = useRef(handleInstallUpdate);
+  handleInstallUpdateRef.current = handleInstallUpdate;
 
   // Prevent default WebView2 native context menu so outside-click rect checks stay reliable.
   useEffect(() => {
@@ -2319,7 +2343,7 @@ function App() {
           onDiscardFailedOps={handleDiscardFailedOps}
           onDismissError={() => setErrorMessage(null)}
           onDownloadUpdate={handleDownloadUpdate}
-          onInstallUpdate={handleInstallUpdate}
+          onInstallUpdate={() => handleInstallUpdate(false)}
         />
 
         {isLoading ? (

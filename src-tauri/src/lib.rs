@@ -49,7 +49,6 @@ pub fn run() {
             window_ctrl::move_notch_to_cursor,
             window_ctrl::set_panel_height,
             window_ctrl::get_update_state,
-            window_ctrl::check_for_update,
             window_ctrl::download_update,
             window_ctrl::install_update,
             storage::load_cache,

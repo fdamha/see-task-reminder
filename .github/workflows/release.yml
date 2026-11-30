@@ -28,12 +28,18 @@ jobs:
           $tag = "${{ github.ref_name }}"
           $tauri = (Get-Content -Raw "src-tauri/tauri.conf.json" | ConvertFrom-Json).version
           $pkg = (Get-Content -Raw "package.json" | ConvertFrom-Json).version
+          $cargoToml = Get-Content -Raw "src-tauri/Cargo.toml"
+          $cargo = if ($cargoToml -match '(?ms)\[package\].*?^version\s*=\s*"([^"]+)"') { $Matches[1] } else { "" }
           if ($tag -ne "v$tauri") {
             Write-Error "Tag '$tag' does not match src-tauri/tauri.conf.json version 'v$tauri'."
             exit 1
           }
           if ($pkg -ne $tauri) {
             Write-Error "package.json version '$pkg' does not match src-tauri/tauri.conf.json version '$tauri'."
+            exit 1
+          }
+          if ($cargo -ne $tauri) {
+            Write-Error "src-tauri/Cargo.toml version '$cargo' does not match src-tauri/tauri.conf.json version '$tauri'."
             exit 1
           }
 
@@ -48,9 +54,9 @@ jobs:
         with:
           workspaces: "src-tauri -> target"
 
-      - name: Build and test frontend
+      - name: Typecheck and test frontend
         run: |
-          npm run build
+          npx tsc --noEmit
           npm test
 
       - name: Test Rust backend
