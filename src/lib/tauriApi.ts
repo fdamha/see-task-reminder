@@ -91,6 +91,12 @@ export function getFocusMode(): Promise<boolean> {
   return invoke<boolean>("get_focus_mode");
 }
 
+export type FocusModeSetting = "off" | "1h" | "indefinite";
+
+export function setFocusMode(mode: FocusModeSetting): Promise<boolean> {
+  return invoke<boolean>("set_focus_mode", { mode });
+}
+
 export function closeQuickCapture(): Promise<boolean> {
   return invoke<boolean>("close_quick_capture");
 }
@@ -119,6 +125,10 @@ export interface UpdateStatus {
 
 export function getUpdateState(): Promise<UpdateStatus> {
   return invoke<UpdateStatus>("get_update_state");
+}
+
+export function checkForUpdate(): Promise<UpdateStatus> {
+  return invoke<UpdateStatus>("check_for_update");
 }
 
 export function downloadUpdate(): Promise<UpdateStatus> {
@@ -571,13 +581,15 @@ export function resolveEscapeAction(state: {
   isComposing: boolean;
   repeat: boolean;
   hasOpenOverlay: boolean;
+  hasCommandPalette?: boolean;
+  hasDatePicker?: boolean;
   isQuickAddFocused: boolean;
   isPinned: boolean;
 }): EscapeAction {
   if (!state.isOpen || state.isComposing || state.repeat) {
     return "ignore";
   }
-  if (state.hasOpenOverlay) {
+  if (state.hasOpenOverlay || state.hasCommandPalette || state.hasDatePicker) {
     return "close-overlay";
   }
   if (state.isQuickAddFocused) {
@@ -587,6 +599,66 @@ export function resolveEscapeAction(state: {
     return "close-panel";
   }
   return "ignore";
+}
+
+export type PanelShortcutAction =
+  | { type: "none" }
+  | { type: "toggle-command-palette" }
+  | { type: "select-category"; index: number }
+  | { type: "focus-quick-add" }
+  | { type: "toggle-focused-card" };
+
+export function resolvePanelShortcut(input: {
+  key: string;
+  ctrlKey: boolean;
+  altKey: boolean;
+  metaKey: boolean;
+  isComposing: boolean;
+  repeat: boolean;
+  isPanelOpen: boolean;
+  isCommandPaletteOpen: boolean;
+  isQuickCaptureOpen: boolean;
+  isTypingTarget: boolean;
+  isCardFocused: boolean;
+  categoryCount: number;
+}): PanelShortcutAction {
+  if (
+    !input.isPanelOpen ||
+    input.isQuickCaptureOpen ||
+    input.isComposing ||
+    input.repeat
+  ) {
+    return { type: "none" };
+  }
+  if (
+    (input.ctrlKey || input.metaKey) &&
+    !input.altKey &&
+    input.key.toLowerCase() === "k"
+  ) {
+    return { type: "toggle-command-palette" };
+  }
+  if (
+    input.isCommandPaletteOpen ||
+    input.isTypingTarget ||
+    input.ctrlKey ||
+    input.altKey ||
+    input.metaKey
+  ) {
+    return { type: "none" };
+  }
+  if (input.key >= "1" && input.key <= "9") {
+    const index = Number(input.key) - 1;
+    return index < input.categoryCount
+      ? { type: "select-category", index }
+      : { type: "none" };
+  }
+  if (input.key.toLowerCase() === "n") {
+    return { type: "focus-quick-add" };
+  }
+  if (input.key === " " && input.isCardFocused) {
+    return { type: "toggle-focused-card" };
+  }
+  return { type: "none" };
 }
 
 export function shouldPauseAutoClose(state: {
@@ -794,6 +866,15 @@ export function revealFileInExplorer(path: string): Promise<void> {
   return revealItemInDir(path);
 }
 
+export function getDataDir(): Promise<string> {
+  return invoke<string>("get_data_dir");
+}
+
+export async function openDataFolder(): Promise<void> {
+  const path = await getDataDir();
+  await revealItemInDir(path);
+}
+
 export function parseNoteInlineEdit(raw: string): {
   title: string;
   notes: string;
@@ -804,7 +885,12 @@ export function parseNoteInlineEdit(raw: string): {
   return { title, notes };
 }
 
-export type SnoozeChoice = "today" | "tomorrow" | "next-monday" | "none";
+export type SnoozeChoice =
+  | "today"
+  | "tomorrow"
+  | "next-monday"
+  | "next-week"
+  | "none";
 
 function formatDateYmd(date: Date): string {
   const year = date.getFullYear();
@@ -970,8 +1056,162 @@ export function computeSnoozeDueDate(
     const day = target.getDay();
     const daysUntilMonday = day === 1 ? 7 : (8 - day) % 7;
     target.setDate(target.getDate() + daysUntilMonday);
+  } else if (choice === "next-week") {
+    target.setDate(target.getDate() + 7);
   }
   return formatDateYmd(target);
+}
+
+const FULL_MONTHS_ID = [
+  "Januari",
+  "Februari",
+  "Maret",
+  "April",
+  "Mei",
+  "Juni",
+  "Juli",
+  "Agustus",
+  "September",
+  "Oktober",
+  "November",
+  "Desember",
+] as const;
+
+export interface CalendarDayCell {
+  dateStr: string;
+  day: number;
+  inCurrentMonth: boolean;
+  isToday: boolean;
+  isSelected: boolean;
+}
+
+export function formatMonthYearId(year: number, monthIndex: number): string {
+  const safeMonth = ((monthIndex % 12) + 12) % 12;
+  return `${FULL_MONTHS_ID[safeMonth]} ${year}`;
+}
+
+export function shiftCalendarMonth(
+  year: number,
+  monthIndex: number,
+  delta: number
+): { year: number; monthIndex: number } {
+  const total = year * 12 + monthIndex + delta;
+  const nextYear = Math.floor(total / 12);
+  const nextMonth = ((total % 12) + 12) % 12;
+  return { year: nextYear, monthIndex: nextMonth };
+}
+
+export function buildCalendarMonthGrid(
+  year: number,
+  monthIndex: number,
+  todayStr: string,
+  selectedDateStr: string | null
+): CalendarDayCell[] {
+  const firstOfMonth = new Date(year, monthIndex, 1);
+  const leadingOffset = (firstOfMonth.getDay() + 6) % 7;
+  const totalDays = daysInMonth(year, monthIndex);
+  const totalCells = Math.ceil((leadingOffset + totalDays) / 7) * 7;
+  const cells: CalendarDayCell[] = [];
+
+  for (let i = 0; i < totalCells; i += 1) {
+    const date = new Date(year, monthIndex, 1 - leadingOffset + i);
+    const dateStr = formatDateYmd(date);
+    cells.push({
+      dateStr,
+      day: date.getDate(),
+      inCurrentMonth:
+        date.getFullYear() === year && date.getMonth() === monthIndex,
+      isToday: dateStr === todayStr,
+      isSelected: selectedDateStr !== null && dateStr === selectedDateStr,
+    });
+  }
+  return cells;
+}
+
+export function formatPickedDateToastLabel(
+  dueDate: string | null,
+  todayStr: string,
+  tomorrowStr: string
+): string {
+  if (!dueDate) {
+    return "Tanggal dihapus";
+  }
+  if (dueDate === todayStr) {
+    return "Dijadwalkan hari ini";
+  }
+  if (dueDate === tomorrowStr) {
+    return "Dijadwalkan besok";
+  }
+  const parts = dueDate.split("-");
+  const day = Number(parts[2]);
+  const monthIdx = Number(parts[1]) - 1;
+  if (Number.isFinite(day) && SHORT_MONTHS_ID[monthIdx]) {
+    return `Dijadwalkan ${day} ${SHORT_MONTHS_ID[monthIdx]}`;
+  }
+  return `Dijadwalkan ${dueDate}`;
+}
+
+export function parseCommandPaletteQuery(raw: string): {
+  mode: "tasks" | "actions";
+  query: string;
+} {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith(">")) {
+    return { mode: "actions", query: trimmed.slice(1).trim().toLowerCase() };
+  }
+  return { mode: "tasks", query: trimmed.toLowerCase() };
+}
+
+export function filterTasksForPalette(
+  tasks: TaskItem[],
+  rawQuery: string,
+  limit = 12
+): TaskItem[] {
+  const allIds = new Set(tasks.map((t) => t.id));
+  const query = rawQuery.trim().toLowerCase();
+  const scored: { task: TaskItem; rank: number }[] = [];
+
+  for (const task of tasks) {
+    if (task.parentId && allIds.has(task.parentId)) {
+      continue;
+    }
+    const titleLower = task.title.toLowerCase();
+    const notesLower = (task.notes ?? "").toLowerCase();
+    if (!query) {
+      scored.push({ task, rank: task.completed ? 2 : 0 });
+      continue;
+    }
+    const titleHit = titleLower.includes(query);
+    const notesHit = notesLower.includes(query);
+    if (!titleHit && !notesHit) {
+      continue;
+    }
+    const rank = (task.completed ? 4 : 0) + (titleHit ? 0 : 1);
+    scored.push({ task, rank });
+  }
+
+  scored.sort((a, b) => {
+    if (a.rank !== b.rank) {
+      return a.rank - b.rank;
+    }
+    return a.task.title.localeCompare(b.task.title);
+  });
+
+  return scored.slice(0, limit).map((item) => item.task);
+}
+
+export function filterPaletteActions<
+  T extends { label: string; keywords?: string },
+>(actions: T[], rawQuery: string): T[] {
+  const query = rawQuery.trim().toLowerCase();
+  if (!query) {
+    return actions;
+  }
+  const tokens = query.split(/\s+/).filter(Boolean);
+  return actions.filter((action) => {
+    const haystack = `${action.label} ${action.keywords ?? ""}`.toLowerCase();
+    return tokens.every((tok) => haystack.includes(tok));
+  });
 }
 
 export type TextLinkToken =

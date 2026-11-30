@@ -39,6 +39,7 @@ const TRAY_TOGGLE_ID: &str = "tray_toggle_sidebar";
 const TRAY_FOCUS_1H_ID: &str = "tray_focus_1h";
 const TRAY_FOCUS_INDEF_ID: &str = "tray_focus_until_off";
 const TRAY_RESET_NOTCH_ID: &str = "tray_reset_notch";
+const TRAY_OPEN_DATA_DIR_ID: &str = "tray_open_data_dir";
 const TRAY_SYNC_ID: &str = "tray_sync_now";
 const TRAY_RELOGIN_ID: &str = "tray_relogin_google";
 const TRAY_AUTOSTART_ID: &str = "tray_autostart";
@@ -281,9 +282,9 @@ impl WindowCtrlState {
         expired
     }
 
-    fn toggle_manual_focus_at(
+    fn set_manual_focus_at(
         &self,
-        target: ManualFocusMode,
+        next: ManualFocusMode,
         now: Instant,
     ) -> (ManualFocusMode, bool) {
         self.expire_manual_focus_if_needed(now);
@@ -291,11 +292,6 @@ impl WindowCtrlState {
             .focus_mode_kind
             .lock()
             .unwrap_or_else(|p| p.into_inner());
-        let next = if guard.0 == target {
-            ManualFocusMode::Off
-        } else {
-            target
-        };
         match next {
             ManualFocusMode::Off => {
                 *guard = (ManualFocusMode::Off, None);
@@ -312,6 +308,25 @@ impl WindowCtrlState {
         }
         drop(guard);
         (next, self.is_focus_mode_active_at(now))
+    }
+
+    fn toggle_manual_focus_at(
+        &self,
+        target: ManualFocusMode,
+        now: Instant,
+    ) -> (ManualFocusMode, bool) {
+        self.expire_manual_focus_if_needed(now);
+        let current = self
+            .focus_mode_kind
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .0;
+        let next = if current == target {
+            ManualFocusMode::Off
+        } else {
+            target
+        };
+        self.set_manual_focus_at(next, now)
     }
 
     fn set_fullscreen_focus(&self, active: bool) {
@@ -1203,6 +1218,12 @@ fn handle_tray_menu_event(app: &AppHandle, id: &str) {
                 redock_current(app);
             }
         }
+        TRAY_OPEN_DATA_DIR_ID => {
+            if let Ok(path) = crate::storage::get_data_dir() {
+                use tauri_plugin_opener::OpenerExt;
+                let _ = app.opener().reveal_item_in_dir(path);
+            }
+        }
         TRAY_SYNC_ID => {
             let _ = app.emit(EVENT_TRAY_SYNC_NOW, ());
         }
@@ -1299,6 +1320,13 @@ fn setup_tray(app: &App) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?;
+    let open_data_dir = MenuItem::with_id(
+        app,
+        TRAY_OPEN_DATA_DIR_ID,
+        "Buka folder data",
+        true,
+        None::<&str>,
+    )?;
     let sync = MenuItem::with_id(app, TRAY_SYNC_ID, "Sync Sekarang", true, None::<&str>)?;
     let relogin = MenuItem::with_id(
         app,
@@ -1359,6 +1387,7 @@ fn setup_tray(app: &App) -> tauri::Result<()> {
             &focus_indef,
             &sep2,
             &reset_notch,
+            &open_data_dir,
             &sync,
             &relogin,
             &sep3,
@@ -1510,6 +1539,21 @@ pub fn get_focus_mode(state: tauri::State<'_, WindowCtrlState>) -> bool {
 }
 
 #[tauri::command]
+pub fn set_focus_mode(app: AppHandle, mode: String) -> Result<bool, String> {
+    let target = match mode.as_str() {
+        "off" => ManualFocusMode::Off,
+        "1h" => ManualFocusMode::OneHour,
+        "indefinite" => ManualFocusMode::UntilOff,
+        _ => return Err(format!("Mode fokus tidak dikenal: {mode}")),
+    };
+    let state = app.state::<WindowCtrlState>();
+    let (next_mode, active) = state.set_manual_focus_at(target, Instant::now());
+    sync_tray_focus_checkmarks(next_mode);
+    let _ = app.emit(EVENT_FOCUS_MODE_CHANGED, active);
+    Ok(active)
+}
+
+#[tauri::command]
 pub fn close_quick_capture(app: AppHandle) -> Result<bool, String> {
     close_quick_capture_inner(&app, true)
 }
@@ -1573,6 +1617,19 @@ pub fn get_update_state(state: tauri::State<'_, WindowCtrlState>) -> UpdateStatu
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .clone()
+}
+
+#[tauri::command]
+pub async fn check_for_update(app: AppHandle) -> Result<UpdateStatusPayload, String> {
+    #[cfg(desktop)]
+    {
+        check_for_update_inner(&app, false).await
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = app;
+        Err("Updater tidak tersedia di platform ini".to_string())
+    }
 }
 
 #[tauri::command]
@@ -2336,5 +2393,23 @@ mod tests {
         assert_eq!(calls, 2);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_manual_focus_switches_explicitly_without_toggling_off() {
+        let state = WindowCtrlState::default();
+        let t0 = Instant::now();
+
+        let (mode, active) = state.set_manual_focus_at(ManualFocusMode::OneHour, t0);
+        assert_eq!(mode, ManualFocusMode::OneHour);
+        assert!(active);
+
+        let (mode2, active2) = state.set_manual_focus_at(ManualFocusMode::OneHour, t0);
+        assert_eq!(mode2, ManualFocusMode::OneHour);
+        assert!(active2);
+
+        let (mode3, active3) = state.set_manual_focus_at(ManualFocusMode::Off, t0);
+        assert_eq!(mode3, ManualFocusMode::Off);
+        assert!(!active3);
     }
 }

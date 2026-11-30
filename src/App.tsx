@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  CommandPalette,
+  type PaletteActionItem,
+} from "./components/CommandPalette";
 import { ProjectList } from "./components/ProjectList";
 import { QuickAdd } from "./components/QuickAdd";
 import { StatusBar } from "./components/StatusBar";
 import {
+  checkForUpdate,
   closeQuickCapture,
   coalescePendingSync,
   collapseSidebar,
@@ -19,6 +24,7 @@ import {
   exceededPointerSlop,
   expandSidebar,
   fetchInitialData,
+  formatPickedDateToastLabel,
   getFailedTaskIds,
   getFocusMode,
   getLocalDateString,
@@ -46,6 +52,7 @@ import {
   onTrayReloginGoogle,
   onTraySyncNow,
   onUpdateStatus,
+  openDataFolder,
   openExternalUrl,
   parseNoteQuickAdd,
   parseTodoDateToken,
@@ -54,10 +61,12 @@ import {
   PROJECT_COLOR_HEX,
   reloginGoogle,
   resolveEscapeAction,
+  resolvePanelShortcut,
   resolveProjectColorId,
   resolveRestartAction,
   retryFailedOps,
   revealFileInExplorer,
+  setFocusMode,
   setPanelHeight,
   setPinned,
   setProjectColor,
@@ -70,6 +79,7 @@ import {
   updateTask,
   type ComposeMode,
   type EditingDraft,
+  type FocusModeSetting,
   type MorphEvent,
   type MorphPhase,
   type NotchUrgency,
@@ -148,6 +158,8 @@ function App() {
     useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isQuickCaptureOpen, setIsQuickCaptureOpen] = useState<boolean>(false);
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] =
+    useState<boolean>(false);
   const [qcText, setQcText] = useState<string>("");
   const [qcDismissedDateKey, setQcDismissedDateKey] = useState<string | null>(
     null
@@ -158,6 +170,8 @@ function App() {
   const morphPhaseRef = useRef<MorphPhase>("closed");
   const isQuickCaptureOpenRef = useRef<boolean>(false);
   isQuickCaptureOpenRef.current = isQuickCaptureOpen;
+  const isCommandPaletteOpenRef = useRef<boolean>(false);
+  isCommandPaletteOpenRef.current = isCommandPaletteOpen;
   const qcInputRef = useRef<HTMLInputElement | null>(null);
   const quickAddInputRef = useRef<HTMLTextAreaElement | null>(null);
   const panelMainRef = useRef<HTMLElement | null>(null);
@@ -1142,6 +1156,7 @@ function App() {
         today: "Dijadwalkan hari ini",
         tomorrow: "Dijadwalkan besok",
         "next-monday": "Dijadwalkan Senin depan",
+        "next-week": "Dijadwalkan +1 minggu",
         none: "Tanggal dihapus",
       };
       await handleUpdateTask(
@@ -1149,6 +1164,23 @@ function App() {
         task.id,
         { due },
         { undoKind: "snooze", undoLabel: labels[choice] }
+      );
+    },
+    [handleUpdateTask]
+  );
+
+  const handleSetTaskDueDate = useCallback(
+    async (task: TaskItem, dueDate: string | null) => {
+      const undoLabel = formatPickedDateToastLabel(
+        dueDate,
+        getLocalDateString(0),
+        getLocalDateString(1)
+      );
+      await handleUpdateTask(
+        task.projectId,
+        task.id,
+        { due: dueDate },
+        { undoKind: "snooze", undoLabel }
       );
     },
     [handleUpdateTask]
@@ -1435,7 +1467,8 @@ function App() {
             isHovered: isSidebarHoveredRef.current,
             isTyping,
             hasPendingUndo: activeUndoToastRef.current !== null,
-            hasOpenMenu: hasOpenMenuRef.current,
+            hasOpenMenu:
+              hasOpenMenuRef.current || isCommandPaletteOpenRef.current,
           })
         ) {
           return;
@@ -1649,6 +1682,8 @@ function App() {
         if (!open) {
           commitActiveUndoToastRef.current();
           hasOpenMenuRef.current = false;
+          isCommandPaletteOpenRef.current = false;
+          setIsCommandPaletteOpen(false);
           isSidebarHoveredRef.current = false;
           isPinnedRef.current = false;
           setIsPinned(false);
@@ -1957,7 +1992,7 @@ function App() {
       .catch(() => {});
   };
 
-  const handleTogglePin = () => {
+  const handleTogglePin = useCallback(() => {
     cancelClosingMorph();
     const next = !isPinnedRef.current;
     isPinnedRef.current = next;
@@ -1976,7 +2011,70 @@ function App() {
         isPinnedRef.current = reverted;
         setIsPinned(reverted);
       });
-  };
+  }, [cancelAutoPopup, cancelClosingMorph, cancelMouseLeaveClose]);
+
+  const handleSetFocusMode = useCallback(
+    (mode: FocusModeSetting) => {
+      setFocusMode(mode)
+        .then((active) => {
+          isFocusModeRef.current = active;
+          setIsFocusMode(active);
+          if (mode === "1h") {
+            showToast("Mode Fokus aktif 1 jam");
+          } else if (mode === "indefinite") {
+            showToast("Mode Fokus aktif terus");
+          } else {
+            showToast("Mode Fokus dimatikan");
+          }
+        })
+        .catch(() => {
+          showToast("Gagal mengubah Mode Fokus");
+        });
+    },
+    [showToast]
+  );
+
+  const handleOpenDataFolder = useCallback(() => {
+    openDataFolder().catch(() => {
+      showToast("Gagal membuka folder data");
+    });
+  }, [showToast]);
+
+  const handleCheckForUpdate = useCallback(() => {
+    showToast("Memeriksa update...");
+    checkForUpdate().catch(() => {
+      showToast("Gagal cek update");
+    });
+  }, [showToast]);
+
+  const handlePaletteSelectTask = useCallback(
+    (task: TaskItem) => {
+      if (task.completed) {
+        setActiveCategory("completed");
+      } else if (activeCategory !== "all" && activeCategory !== task.projectId) {
+        handleSelectCategory(task.projectId);
+      }
+      triggerExternalHighlight([task.id]);
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          const cardEl = panelMainRef.current?.querySelector<HTMLElement>(
+            `[data-task-card-id="${CSS.escape(task.id)}"]`
+          );
+          if (cardEl) {
+            cardEl.scrollIntoView({
+              block: "nearest",
+              behavior:
+                prefersReducedMotion() || isFocusModeRef.current
+                  ? "auto"
+                  : "smooth",
+            });
+            cardEl.focus({ preventScroll: true });
+          }
+        });
+      });
+    },
+    [activeCategory, handleSelectCategory, triggerExternalHighlight]
+  );
 
   const handleHideClick = useCallback(() => {
     commitActiveUndoToast();
@@ -2063,6 +2161,7 @@ function App() {
         repeat: event.repeat,
         hasOpenOverlay:
           hasOpenMenuRef.current || editingDraftRef.current !== null,
+        hasCommandPalette: isCommandPaletteOpenRef.current,
         isQuickAddFocused,
         isPinned: isPinnedRef.current,
       });
@@ -2072,6 +2171,11 @@ function App() {
       event.preventDefault();
       event.stopPropagation();
       if (action === "close-overlay") {
+        if (isCommandPaletteOpenRef.current) {
+          isCommandPaletteOpenRef.current = false;
+          setIsCommandPaletteOpen(false);
+          return;
+        }
         if (editingDraftRef.current !== null) {
           editingDraftRef.current = null;
           setEditingDraft(null);
@@ -2242,6 +2346,189 @@ function App() {
     () => getFailedTaskIds(cache?.failedOps),
     [cache?.failedOps]
   );
+
+  const visibleTasksRef = useRef<TaskItem[]>(visibleTasks);
+  visibleTasksRef.current = visibleTasks;
+
+  const paletteActions = useMemo<PaletteActionItem[]>(() => {
+    const projects = cache?.projects ?? [];
+    const colors = cache?.projectColors ?? {};
+    const list: PaletteActionItem[] = [
+      {
+        id: "pin",
+        label: isPinned ? "Lepas pin panel" : "Pin panel",
+        hint: isPinned ? "Aktif" : undefined,
+        keywords: "pin sematkan tahan panel",
+        onExecute: handleTogglePin,
+      },
+      {
+        id: "focus-1h",
+        label: "Mode Fokus (1 jam)",
+        keywords: "focus mode fokus 1 jam mute",
+        onExecute: () => handleSetFocusMode("1h"),
+      },
+      {
+        id: "focus-indef",
+        label: "Mode Fokus (Aktif terus)",
+        keywords: "focus mode fokus aktif terus sampai dimatikan",
+        onExecute: () => handleSetFocusMode("indefinite"),
+      },
+    ];
+    if (isFocusMode) {
+      list.push({
+        id: "focus-off",
+        label: "Matikan Mode Fokus",
+        keywords: "focus mode fokus off matikan nonaktif",
+        onExecute: () => handleSetFocusMode("off"),
+      });
+    }
+    list.push(
+      {
+        id: "sync",
+        label: "Sync sekarang",
+        keywords: "sync refresh sinkron google tasks",
+        onExecute: handleRefresh,
+      },
+      {
+        id: "cat-all",
+        label: "Pindah kategori: Semua",
+        hint: "1",
+        colorHex: "#d9e3ac",
+        keywords: "kategori tab semua all",
+        onExecute: () => handleSelectCategory("all"),
+      }
+    );
+    projects.forEach((project, idx) => {
+      const colorId = resolveProjectColorId(project.id, colors, idx);
+      const shortcutNum = idx + 2;
+      list.push({
+        id: `cat-${project.id}`,
+        label: `Pindah kategori: ${project.title}`,
+        hint: shortcutNum <= 9 ? String(shortcutNum) : undefined,
+        colorHex: PROJECT_COLOR_HEX[colorId],
+        keywords: `kategori tab pindah ${project.title}`,
+        onExecute: () => handleSelectCategory(project.id),
+      });
+    });
+    const completedNum = projects.length + 2;
+    list.push(
+      {
+        id: "cat-completed",
+        label: "Pindah kategori: Completed",
+        hint: completedNum <= 9 ? String(completedNum) : undefined,
+        colorHex: "#cfd4dc",
+        keywords: "kategori tab selesai completed",
+        onExecute: () => handleSelectCategory("completed"),
+      },
+      {
+        id: "open-data-folder",
+        label: "Buka folder data",
+        keywords: "appdata cache explorer folder data",
+        onExecute: handleOpenDataFolder,
+      },
+      {
+        id: "check-update",
+        label: "Cek update",
+        keywords: "update pembaruan versi terbaru",
+        onExecute: handleCheckForUpdate,
+      }
+    );
+    return list;
+  }, [
+    cache?.projectColors,
+    cache?.projects,
+    handleCheckForUpdate,
+    handleOpenDataFolder,
+    handleRefresh,
+    handleSelectCategory,
+    handleSetFocusMode,
+    handleTogglePin,
+    isFocusMode,
+    isPinned,
+  ]);
+
+  // Panel keyboard shortcuts: Ctrl+K, 1-9 category switch, N focus Quick-Add, Space toggle focused card.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const activeEl = document.activeElement;
+      const isTypingTarget =
+        activeEl instanceof HTMLElement &&
+        (activeEl.tagName === "INPUT" ||
+          activeEl.tagName === "TEXTAREA" ||
+          activeEl.tagName === "SELECT" ||
+          activeEl.isContentEditable);
+      const isCardFocused =
+        activeEl instanceof HTMLElement &&
+        activeEl.hasAttribute("data-task-card-id");
+      const projects = cacheRef.current?.projects ?? [];
+      const categoryIds = ["all", ...projects.map((p) => p.id), "completed"];
+
+      const action = resolvePanelShortcut({
+        key: event.key,
+        ctrlKey: event.ctrlKey,
+        altKey: event.altKey,
+        metaKey: event.metaKey,
+        isComposing: event.isComposing,
+        repeat: event.repeat,
+        isPanelOpen: morphPhaseRef.current === "open",
+        isCommandPaletteOpen: isCommandPaletteOpenRef.current,
+        isQuickCaptureOpen: isQuickCaptureOpenRef.current,
+        isTypingTarget,
+        isCardFocused,
+        categoryCount: categoryIds.length,
+      });
+
+      if (action.type === "none") {
+        return;
+      }
+      event.preventDefault();
+      if (action.type === "toggle-command-palette") {
+        setIsCommandPaletteOpen((prev) => {
+          const next = !prev;
+          isCommandPaletteOpenRef.current = next;
+          if (next) {
+            setCloseOverlaysSignal((n) => n + 1);
+          }
+          return next;
+        });
+        return;
+      }
+      if (action.type === "select-category") {
+        const targetId = categoryIds[action.index];
+        if (targetId) {
+          handleSelectCategory(targetId);
+        }
+        return;
+      }
+      if (action.type === "focus-quick-add") {
+        handleFocusQuickAdd();
+        return;
+      }
+      if (action.type === "toggle-focused-card" && activeEl instanceof HTMLElement) {
+        const taskId = activeEl.getAttribute("data-task-card-id");
+        if (!taskId) {
+          return;
+        }
+        const targetTask = visibleTasksRef.current.find((t) => t.id === taskId);
+        if (!targetTask) {
+          return;
+        }
+        if (targetTask.completed) {
+          void handleUncompleteTask(targetTask.id);
+        } else {
+          handleCompleteTask(targetTask.id);
+        }
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    handleCompleteTask,
+    handleFocusQuickAdd,
+    handleSelectCategory,
+    handleUncompleteTask,
+  ]);
 
   if (isQuickCaptureOpen) {
     const projects = cache?.projects ?? [];
@@ -2577,6 +2864,7 @@ function App() {
               onRequestDeleteTask={handleRequestDeleteTask}
               onUpdateTask={handleUpdateTask}
               onSnoozeTask={handleSnoozeTask}
+              onSetTaskDueDate={handleSetTaskDueDate}
               onOpenUrl={handleOpenExternalUrl}
               onRevealPath={handleRevealFilePath}
               editingDraft={editingDraft}
@@ -2649,6 +2937,20 @@ function App() {
             {toastMessage}
           </div>
         )}
+
+        <CommandPalette
+          isOpen={isCommandPaletteOpen}
+          isFocusMode={isFocusMode}
+          projects={cache?.projects ?? []}
+          projectColors={cache?.projectColors ?? {}}
+          tasks={visibleTasks}
+          actions={paletteActions}
+          onClose={() => {
+            isCommandPaletteOpenRef.current = false;
+            setIsCommandPaletteOpen(false);
+          }}
+          onSelectTask={handlePaletteSelectTask}
+        />
       </main>
     </div>
   );

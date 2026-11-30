@@ -615,6 +615,23 @@ pub fn save_notch_y_ratio(ratio: f64) -> Result<f64, String> {
     Ok(clamped)
 }
 
+pub fn resolve_data_dir_reveal_path(dir: &Path) -> PathBuf {
+    let cache_file = dir.join(CACHE_FILE_NAME);
+    if cache_file.exists() {
+        cache_file
+    } else {
+        dir.to_path_buf()
+    }
+}
+
+#[tauri::command]
+pub fn get_data_dir() -> Result<String, String> {
+    let dir = app_data_dir()?;
+    Ok(resolve_data_dir_reveal_path(&dir)
+        .to_string_lossy()
+        .into_owned())
+}
+
 #[tauri::command]
 pub fn load_cache() -> Result<AppCache, String> {
     let dir = app_data_dir()?;
@@ -1652,6 +1669,21 @@ mod tests {
         let empty = remove_project_from_cache_in_dir(&dir, "p2").expect("remove p2");
         assert!(empty.projects.is_empty());
         assert_eq!(empty.last_used_project_id, None);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_data_dir_reveal_path_prefers_cache_file_when_present() {
+        let dir = make_temp_dir("reveal_path");
+        fs::create_dir_all(&dir).expect("create temp dir");
+        assert_eq!(resolve_data_dir_reveal_path(&dir), dir);
+
+        save_cache_to_dir(&dir, &AppCache::default()).expect("write cache");
+        assert_eq!(
+            resolve_data_dir_reveal_path(&dir),
+            dir.join(CACHE_FILE_NAME)
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

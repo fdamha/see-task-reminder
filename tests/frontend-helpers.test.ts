@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  buildCalendarMonthGrid,
   clampTaskText,
   computeSnoozeDueDate,
   countActiveTasks,
@@ -9,12 +10,17 @@ import {
   detectExternalTaskChanges,
   didCompleteLastSubtask,
   exceededPointerSlop,
+  filterPaletteActions,
+  filterTasksForPalette,
+  formatMonthYearId,
+  formatPickedDateToastLabel,
   getFailedTaskIds,
   getNotchUrgency,
   getTaskCardColorHex,
   hasActiveDraftOrTyping,
   MAX_NOTES_LENGTH,
   MAX_TITLE_LENGTH,
+  parseCommandPaletteQuery,
   parseNoteInlineEdit,
   parseNoteQuickAdd,
   parseTextLinks,
@@ -23,8 +29,10 @@ import {
   PROJECT_CARD_SHADES,
   PROJECT_COLOR_IDS,
   resolveEscapeAction,
+  resolvePanelShortcut,
   resolveProjectColorId,
   resolveRestartAction,
+  shiftCalendarMonth,
   shouldPauseAutoClose,
   transitionMorphPhase,
 } from "../src/lib/tauriApi.ts";
@@ -1013,5 +1021,227 @@ describe("didCompleteLastSubtask", () => {
     assert.equal(didCompleteLastSubtask([parent], parent), null);
     const orphan = makeTask({ id: "s-orphan", parentId: "missing", completed: false });
     assert.equal(didCompleteLastSubtask([orphan], orphan), null);
+  });
+});
+
+describe("calendar & mini date picker helpers", () => {
+  it("supports next-week in computeSnoozeDueDate", () => {
+    const monday = new Date(2026, 10, 30, 10, 0, 0);
+    assert.equal(computeSnoozeDueDate("next-week", monday), "2026-12-07");
+    const wed = new Date(2026, 11, 2, 10, 0, 0);
+    assert.equal(computeSnoozeDueDate("next-week", wed), "2026-12-09");
+  });
+
+  it("builds Monday-first month grid with today and selected flags", () => {
+    // December 2026 starts on Tuesday (Dec 1) and has 31 days (ends Thursday)
+    const cells = buildCalendarMonthGrid(2026, 11, "2026-12-01", "2026-12-15");
+    assert.equal(cells.length % 7, 0);
+    assert.equal(cells.length, 35);
+    // First cell is Monday Nov 30, 2026 (out of current month)
+    assert.deepEqual(cells[0], {
+      dateStr: "2026-11-30",
+      day: 30,
+      inCurrentMonth: false,
+      isToday: false,
+      isSelected: false,
+    });
+    // Second cell is Tuesday Dec 1, 2026 (today)
+    assert.deepEqual(cells[1], {
+      dateStr: "2026-12-01",
+      day: 1,
+      inCurrentMonth: true,
+      isToday: true,
+      isSelected: false,
+    });
+    const selectedCell = cells.find((c) => c.dateStr === "2026-12-15");
+    assert.equal(selectedCell?.isSelected, true);
+    assert.equal(selectedCell?.inCurrentMonth, true);
+    // Last cell is Sunday Jan 3, 2027
+    assert.equal(cells[34].dateStr, "2027-01-03");
+    assert.equal(cells[34].inCurrentMonth, false);
+  });
+
+  it("shifts months across year boundaries and formats Indonesian labels", () => {
+    assert.deepEqual(shiftCalendarMonth(2026, 0, -1), {
+      year: 2025,
+      monthIndex: 11,
+    });
+    assert.deepEqual(shiftCalendarMonth(2026, 11, 1), {
+      year: 2027,
+      monthIndex: 0,
+    });
+    assert.equal(formatMonthYearId(2026, 11), "Desember 2026");
+    assert.equal(formatMonthYearId(2026, 0), "Januari 2026");
+
+    assert.equal(
+      formatPickedDateToastLabel(null, "2026-12-01", "2026-12-02"),
+      "Tanggal dihapus"
+    );
+    assert.equal(
+      formatPickedDateToastLabel("2026-12-01", "2026-12-01", "2026-12-02"),
+      "Dijadwalkan hari ini"
+    );
+    assert.equal(
+      formatPickedDateToastLabel("2026-12-02", "2026-12-01", "2026-12-02"),
+      "Dijadwalkan besok"
+    );
+    assert.equal(
+      formatPickedDateToastLabel("2026-12-15", "2026-12-01", "2026-12-02"),
+      "Dijadwalkan 15 Des"
+    );
+  });
+});
+
+describe("command palette helpers", () => {
+  it("parses task mode vs action mode (> prefix)", () => {
+    assert.deepEqual(parseCommandPaletteQuery("  Revisi CAD "), {
+      mode: "tasks",
+      query: "revisi cad",
+    });
+    assert.deepEqual(parseCommandPaletteQuery(" >  Mode Fokus  "), {
+      mode: "actions",
+      query: "mode fokus",
+    });
+    assert.deepEqual(parseCommandPaletteQuery(">"), {
+      mode: "actions",
+      query: "",
+    });
+  });
+
+  it("filters parent tasks by title and notes case-insensitively, prioritizing active title matches", () => {
+    const tasks: TaskItem[] = [
+      makeTask({ id: "t-notes", title: "Belanja", notes: "Cek denah HEPA" }),
+      makeTask({ id: "t-title", title: "Denah lantai 2", notes: null }),
+      makeTask({ id: "t-done", title: "Denah lama", completed: true }),
+      makeTask({ id: "t-sub", title: "Denah subtask", parentId: "t-title" }),
+      makeTask({ id: "t-other", title: "Kirim invoice", notes: "Vendor A" }),
+    ];
+
+    const matched = filterTasksForPalette(tasks, "denah");
+    assert.deepEqual(
+      matched.map((t) => t.id),
+      ["t-title", "t-notes", "t-done"]
+    );
+    assert.deepEqual(
+      filterTasksForPalette(tasks, "vendor").map((t) => t.id),
+      ["t-other"]
+    );
+  });
+
+  it("filters palette actions across label and keywords", () => {
+    const actions = [
+      { id: "pin", label: "Pin panel", keywords: "sematkan tahan" },
+      { id: "sync", label: "Sync sekarang", keywords: "refresh google" },
+      { id: "data", label: "Buka folder data", keywords: "appdata explorer" },
+    ];
+    assert.deepEqual(
+      filterPaletteActions(actions, "appdata").map((a) => a.id),
+      ["data"]
+    );
+    assert.deepEqual(
+      filterPaletteActions(actions, "sync google").map((a) => a.id),
+      ["sync"]
+    );
+    assert.equal(filterPaletteActions(actions, "").length, 3);
+  });
+});
+
+describe("resolvePanelShortcut & tiered Escape with palette/date-picker", () => {
+  it("treats Command Palette and Date Picker as Layer 1 overlays in resolveEscapeAction", () => {
+    assert.equal(
+      resolveEscapeAction({
+        isOpen: true,
+        isComposing: false,
+        repeat: false,
+        hasOpenOverlay: false,
+        hasCommandPalette: true,
+        isQuickAddFocused: true,
+        isPinned: true,
+      }),
+      "close-overlay"
+    );
+    assert.equal(
+      resolveEscapeAction({
+        isOpen: true,
+        isComposing: false,
+        repeat: false,
+        hasOpenOverlay: false,
+        hasDatePicker: true,
+        isQuickAddFocused: false,
+        isPinned: false,
+      }),
+      "close-overlay"
+    );
+  });
+
+  it("resolves Ctrl+K, 1-9, N, and Space only under valid panel states", () => {
+    const base = {
+      key: "n",
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      isComposing: false,
+      repeat: false,
+      isPanelOpen: true,
+      isCommandPaletteOpen: false,
+      isQuickCaptureOpen: false,
+      isTypingTarget: false,
+      isCardFocused: false,
+      categoryCount: 4,
+    };
+
+    // Ctrl+K works even when typing in Quick-Add, but ignored when closed or in Quick Capture
+    assert.deepEqual(
+      resolvePanelShortcut({ ...base, key: "k", ctrlKey: true, isTypingTarget: true }),
+      { type: "toggle-command-palette" }
+    );
+    assert.deepEqual(
+      resolvePanelShortcut({ ...base, key: "k", ctrlKey: true, isPanelOpen: false }),
+      { type: "none" }
+    );
+    assert.deepEqual(
+      resolvePanelShortcut({ ...base, key: "k", ctrlKey: true, isQuickCaptureOpen: true }),
+      { type: "none" }
+    );
+
+    // 1-9 switch categories within bounds
+    assert.deepEqual(resolvePanelShortcut({ ...base, key: "1" }), {
+      type: "select-category",
+      index: 0,
+    });
+    assert.deepEqual(resolvePanelShortcut({ ...base, key: "4" }), {
+      type: "select-category",
+      index: 3,
+    });
+    assert.deepEqual(resolvePanelShortcut({ ...base, key: "5" }), {
+      type: "none",
+    });
+
+    // N focuses Quick-Add unless typing, palette open, or modifier held
+    assert.deepEqual(resolvePanelShortcut({ ...base, key: "N" }), {
+      type: "focus-quick-add",
+    });
+    assert.deepEqual(
+      resolvePanelShortcut({ ...base, key: "n", isTypingTarget: true }),
+      { type: "none" }
+    );
+    assert.deepEqual(
+      resolvePanelShortcut({ ...base, key: "n", isCommandPaletteOpen: true }),
+      { type: "none" }
+    );
+    assert.deepEqual(
+      resolvePanelShortcut({ ...base, key: "n", altKey: true }),
+      { type: "none" }
+    );
+
+    // Space toggles only when a parent card itself is focused
+    assert.deepEqual(
+      resolvePanelShortcut({ ...base, key: " ", isCardFocused: true }),
+      { type: "toggle-focused-card" }
+    );
+    assert.deepEqual(
+      resolvePanelShortcut({ ...base, key: " ", isCardFocused: false }),
+      { type: "none" }
+    );
   });
 });

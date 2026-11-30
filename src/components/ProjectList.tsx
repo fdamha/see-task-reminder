@@ -1,8 +1,11 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  buildCalendarMonthGrid,
   clampTaskText,
+  computeSnoozeDueDate,
   daysUntilAutoDelete,
   didCompleteLastSubtask,
+  formatMonthYearId,
   getLocalDateString,
   getTaskCardColorHex,
   MAX_NOTES_LENGTH,
@@ -13,6 +16,7 @@ import {
   PROJECT_COLOR_HEX,
   PROJECT_COLOR_IDS,
   resolveProjectColorId,
+  shiftCalendarMonth,
   type EditingDraft,
   type ProjectColorId,
   type SnoozeChoice,
@@ -46,6 +50,10 @@ interface ProjectListProps {
     patch: UpdateTaskPatch
   ) => Promise<boolean>;
   onSnoozeTask: (task: TaskItem, choice: SnoozeChoice) => void | Promise<void>;
+  onSetTaskDueDate: (
+    task: TaskItem,
+    dueDate: string | null
+  ) => void | Promise<void>;
   onOpenUrl: (url: string) => void;
   onRevealPath: (path: string) => void;
   onCreateSubtask: (
@@ -87,6 +95,24 @@ const SNOOZE_OPTIONS: { choice: SnoozeChoice; label: string }[] = [
   { choice: "next-monday", label: "Senin depan" },
   { choice: "none", label: "Tanpa tanggal" },
 ];
+
+const DATE_PICKER_CHIPS: { choice: SnoozeChoice; label: string }[] = [
+  { choice: "today", label: "Hari ini" },
+  { choice: "tomorrow", label: "Besok" },
+  { choice: "next-monday", label: "Senin" },
+  { choice: "next-week", label: "+1 minggu" },
+  { choice: "none", label: "Tanpa tanggal" },
+];
+
+const CALENDAR_WEEKDAYS_ID = [
+  "Sen",
+  "Sel",
+  "Rab",
+  "Kam",
+  "Jum",
+  "Sab",
+  "Min",
+] as const;
 
 const EXPAND_IGNORE_SELECTOR =
   "a, button, input, textarea, [contenteditable], [data-no-expand]";
@@ -210,6 +236,7 @@ export function ProjectList({
   onUncompleteTask,
   onUpdateTask,
   onSnoozeTask,
+  onSetTaskDueDate,
   onOpenUrl,
   onRevealPath,
   onCreateSubtask,
@@ -235,6 +262,13 @@ export function ProjectList({
     x: number;
     y: number;
   } | null>(null);
+  const [datePicker, setDatePicker] = useState<{
+    taskId: string;
+    x: number;
+    y: number;
+    year: number;
+    monthIndex: number;
+  } | null>(null);
   const [confirmDeleteProjectId, setConfirmDeleteProjectId] = useState<
     string | null
   >(null);
@@ -253,6 +287,7 @@ export function ProjectList({
   onMenuOpenChangeRef.current = onMenuOpenChange;
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const colorPopoverRef = useRef<HTMLDivElement | null>(null);
+  const datePickerRef = useRef<HTMLDivElement | null>(null);
   const inlineSubtaskInputRef = useRef<HTMLInputElement | null>(null);
   const editInputRef = useRef<HTMLInputElement | null>(null);
   const editTextareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -332,6 +367,9 @@ export function ProjectList({
       setInlineSubtaskTargetId(null);
       setInlineSubtaskText("");
     }
+    if (datePicker && !taskIds.has(datePicker.taskId)) {
+      setDatePicker(null);
+    }
     if (promptCompleteParentId) {
       const parent = tasks.find((t) => t.id === promptCompleteParentId);
       const hasIncompleteChild = tasks.some(
@@ -344,6 +382,7 @@ export function ProjectList({
   }, [
     tasks,
     inlineSubtaskTargetId,
+    datePicker,
     promptCompleteParentId,
     clearParentCompletePrompt,
   ]);
@@ -352,6 +391,7 @@ export function ProjectList({
     if (closeOverlaysSignal > 0) {
       setContextMenu(null);
       setColorPopover(null);
+      setDatePicker(null);
       setInlineSubtaskTargetId(null);
       setInlineSubtaskText("");
       clearParentCompletePrompt();
@@ -360,9 +400,15 @@ export function ProjectList({
 
   useEffect(() => {
     onMenuOpenChange?.(
-      Boolean(contextMenu || colorPopover || inlineSubtaskTargetId)
+      Boolean(contextMenu || colorPopover || datePicker || inlineSubtaskTargetId)
     );
-  }, [contextMenu, colorPopover, inlineSubtaskTargetId, onMenuOpenChange]);
+  }, [
+    contextMenu,
+    colorPopover,
+    datePicker,
+    inlineSubtaskTargetId,
+    onMenuOpenChange,
+  ]);
 
   // Replay staggered card entrance only when opening the panel or switching categories.
   useEffect(() => {
@@ -383,7 +429,7 @@ export function ProjectList({
   }, [panelOpenSeq, clearParentCompletePrompt]);
 
   useEffect(() => {
-    if (!contextMenu && !colorPopover) {
+    if (!contextMenu && !colorPopover && !datePicker) {
       return;
     }
 
@@ -406,13 +452,20 @@ export function ProjectList({
       ) {
         setColorPopover(null);
       }
+      if (
+        datePicker &&
+        datePickerRef.current &&
+        !datePickerRef.current.contains(target)
+      ) {
+        setDatePicker(null);
+      }
     };
 
     document.addEventListener("pointerdown", handlePointerDown);
     return () => {
       document.removeEventListener("pointerdown", handlePointerDown);
     };
-  }, [contextMenu, colorPopover]);
+  }, [contextMenu, colorPopover, datePicker]);
 
   const projectMetaMap = useMemo(() => {
     const map = new Map<
@@ -500,11 +553,49 @@ export function ProjectList({
   ) => {
     event.preventDefault();
     setColorPopover(null);
+    setDatePicker(null);
     const menuWidth = 188;
     const menuHeight = 256;
     const x = Math.max(8, Math.min(event.clientX, window.innerWidth - menuWidth));
     const y = Math.max(8, Math.min(event.clientY, window.innerHeight - menuHeight));
     setContextMenu({ taskId, x, y });
+  };
+
+  const openDatePicker = (
+    event: React.MouseEvent<HTMLButtonElement>,
+    task: TaskItem
+  ) => {
+    event.stopPropagation();
+    setContextMenu(null);
+    setColorPopover(null);
+    if (datePicker?.taskId === task.id) {
+      setDatePicker(null);
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const popWidth = 232;
+    const popHeight = 268;
+    const panelRightLimit = Math.min(window.innerWidth - 10, 368);
+    const x = Math.max(8, Math.min(rect.left, panelRightLimit - popWidth - 8));
+    const belowY = rect.bottom + 4;
+    const aboveY = rect.top - popHeight - 4;
+    const y =
+      belowY + popHeight <= window.innerHeight - 8
+        ? belowY
+        : Math.max(8, Math.min(aboveY, window.innerHeight - popHeight - 8));
+
+    let year = new Date().getFullYear();
+    let monthIndex = new Date().getMonth();
+    if (task.dueDate) {
+      const parts = task.dueDate.split("-");
+      const parsedY = Number(parts[0]);
+      const parsedM = Number(parts[1]) - 1;
+      if (Number.isFinite(parsedY) && Number.isFinite(parsedM) && parsedM >= 0 && parsedM <= 11) {
+        year = parsedY;
+        monthIndex = parsedM;
+      }
+    }
+    setDatePicker({ taskId: task.id, x, y, year, monthIndex });
   };
 
   const startInlineEdit = (task: TaskItem) => {
@@ -611,6 +702,7 @@ export function ProjectList({
   ) => {
     event.preventDefault();
     setContextMenu(null);
+    setDatePicker(null);
     const popWidth = 188;
     const popHeight = 88;
     const x = Math.max(8, Math.min(event.clientX, window.innerWidth - popWidth));
@@ -928,6 +1020,9 @@ export function ProjectList({
   const contextTask = contextMenu
     ? tasks.find((t) => t.id === contextMenu.taskId) ?? null
     : null;
+  const datePickerTask = datePicker
+    ? tasks.find((t) => t.id === datePicker.taskId) ?? null
+    : null;
   const colorTargetMeta = colorPopover
     ? projectMetaMap.get(colorPopover.projectId) ?? null
     : null;
@@ -1192,6 +1287,8 @@ export function ProjectList({
               return (
                 <article
                   key={task.id}
+                  tabIndex={0}
+                  data-task-card-id={task.id}
                   onClick={(e) =>
                     handleCardSingleClick(e, task.id, canExpandSubtasks)
                   }
@@ -1205,7 +1302,7 @@ export function ProjectList({
                     backgroundColor: bgColor,
                     animationDelay: shouldAnimate ? `${delayMs}ms` : undefined,
                   }}
-                  className={`group relative col-span-2 rounded-xl px-3 py-2 text-[#1e1f22] ${
+                  className={`group relative col-span-2 rounded-xl px-3 py-2 text-[#1e1f22] focus-visible:outline-2 focus-visible:outline-[#ecece8] focus-visible:outline-offset-1 ${
                     canExpandSubtasks ? "cursor-pointer" : ""
                   } ${shouldAnimate ? "bento-item-in" : ""} ${
                     isHighlighted ? "bento-item-highlight ring-2 ring-[#ecece8]" : ""
@@ -1252,17 +1349,32 @@ export function ProjectList({
                           isSubtaskPromptActive
                         )}
 
-                      {dueBadge && (
-                        <span
-                          className={`shrink-0 rounded-full px-1.5 py-0.5 text-[8.5px] font-bold ${
+                      {dueBadge ? (
+                        <button
+                          type="button"
+                          data-no-expand
+                          onClick={(e) => openDatePicker(e, task)}
+                          aria-label={`Ubah tanggal jatuh tempo (${dueBadge.label})`}
+                          title="Ubah tanggal"
+                          className={`shrink-0 rounded-full px-1.5 py-0.5 text-[8.5px] font-bold transition hover:opacity-85 focus-visible:outline-2 focus-visible:outline-[#1e1f22] ${
                             dueBadge.urgency === "overdue"
                               ? "bg-[#991b1b] text-white"
                               : "bg-[#1e1f22]/15 text-[#1e1f22]"
                           }`}
                         >
                           {dueBadge.label}
-                        </span>
-                      )}
+                        </button>
+                      ) : !task.completed ? (
+                        <button
+                          type="button"
+                          data-no-expand
+                          onClick={(e) => openDatePicker(e, task)}
+                          aria-label={`Tambah tanggal untuk ${task.title}`}
+                          className="shrink-0 rounded-full bg-[#1e1f22]/14 px-1.5 py-0.5 text-[8.5px] font-bold text-[#1e1f22] opacity-0 transition hover:bg-[#1e1f22]/24 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+                        >
+                          + Tanggal
+                        </button>
+                      ) : null}
 
                       {daysLeft !== null && (
                         <span className="shrink-0 rounded-full bg-[#1e1f22]/15 px-1.5 py-0.5 text-[8.5px] font-bold">
@@ -1377,6 +1489,8 @@ export function ProjectList({
             return (
               <div
                 key={task.id}
+                tabIndex={0}
+                data-task-card-id={task.id}
                 onClick={(e) =>
                   handleCardSingleClick(e, task.id, canExpandSubtasks)
                 }
@@ -1390,7 +1504,7 @@ export function ProjectList({
                   backgroundColor: bgColor,
                   animationDelay: shouldAnimate ? `${delayMs}ms` : undefined,
                 }}
-                className={`group relative col-span-1 flex flex-col justify-between gap-1.5 rounded-xl px-2.5 py-2 text-[#1e1f22] ${
+                className={`group relative col-span-1 flex flex-col justify-between gap-1.5 rounded-xl px-2.5 py-2 text-[#1e1f22] focus-visible:outline-2 focus-visible:outline-[#ecece8] focus-visible:outline-offset-1 ${
                   canExpandSubtasks ? "cursor-pointer" : ""
                 } ${shouldAnimate ? "bento-item-in" : ""} ${
                   isHighlighted ? "bento-item-highlight ring-2 ring-[#ecece8]" : ""
@@ -1505,17 +1619,32 @@ export function ProjectList({
                         totalSub,
                         isSubtaskPromptActive
                       )}
-                    {dueBadge && (
-                      <span
-                        className={`rounded-full px-1.5 py-0.5 text-[8.5px] font-bold ${
+                    {dueBadge ? (
+                      <button
+                        type="button"
+                        data-no-expand
+                        onClick={(e) => openDatePicker(e, task)}
+                        aria-label={`Ubah tanggal jatuh tempo (${dueBadge.label})`}
+                        title="Ubah tanggal"
+                        className={`rounded-full px-1.5 py-0.5 text-[8.5px] font-bold transition hover:opacity-85 focus-visible:outline-2 focus-visible:outline-[#1e1f22] ${
                           dueBadge.urgency === "overdue"
                             ? "bg-[#991b1b] text-white"
                             : "bg-[#1e1f22]/15 text-[#1e1f22]"
                         }`}
                       >
                         {dueBadge.label}
-                      </span>
-                    )}
+                      </button>
+                    ) : !task.completed ? (
+                      <button
+                        type="button"
+                        data-no-expand
+                        onClick={(e) => openDatePicker(e, task)}
+                        aria-label={`Tambah tanggal untuk ${task.title}`}
+                        className="rounded-full bg-[#1e1f22]/14 px-1.5 py-0.5 text-[8.5px] font-bold text-[#1e1f22] opacity-0 transition hover:bg-[#1e1f22]/24 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+                      >
+                        + Tanggal
+                      </button>
+                    ) : null}
                     {daysLeft !== null && (
                       <span className="rounded-full bg-[#1e1f22]/15 px-1.5 py-0.5 text-[8.5px] font-bold">
                         {daysLeft}h
@@ -1684,6 +1813,127 @@ export function ProjectList({
           </button>
         </div>
       )}
+
+      {datePicker && datePickerTask && (() => {
+        const calendarCells = buildCalendarMonthGrid(
+          datePicker.year,
+          datePicker.monthIndex,
+          today,
+          datePickerTask.dueDate
+        );
+        return (
+          <div
+            ref={datePickerRef}
+            role="dialog"
+            aria-label={`Pilih tanggal untuk ${datePickerTask.title}`}
+            style={{ left: `${datePicker.x}px`, top: `${datePicker.y}px` }}
+            className={`fixed z-50 w-[232px] rounded-xl border border-white/12 bg-[#23252a] p-2 text-[#ecece8] ${
+              !isFocusMode ? "datepicker-in" : ""
+            }`}
+          >
+            <div className="mb-2 flex flex-wrap gap-1">
+              {DATE_PICKER_CHIPS.map((chip) => (
+                <button
+                  key={chip.choice}
+                  type="button"
+                  onClick={() => {
+                    const nextDue = computeSnoozeDueDate(chip.choice);
+                    setDatePicker(null);
+                    void onSetTaskDueDate(datePickerTask, nextDue);
+                  }}
+                  className="rounded-full bg-[#323640] px-2 py-0.5 text-[10px] font-semibold text-[#ecece8] transition hover:bg-[#434856] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="border-t border-white/10 pt-2">
+              <div className="mb-1.5 flex items-center justify-between gap-1">
+                <button
+                  type="button"
+                  aria-label="Bulan sebelumnya"
+                  onClick={() =>
+                    setDatePicker((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            ...shiftCalendarMonth(
+                              prev.year,
+                              prev.monthIndex,
+                              -1
+                            ),
+                          }
+                        : null
+                    )
+                  }
+                  className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#323640] text-xs font-bold text-[#ecece8] transition hover:bg-[#434856] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+                >
+                  &lt;
+                </button>
+                <span className="text-[11px] font-bold text-[#ecece8]">
+                  {formatMonthYearId(datePicker.year, datePicker.monthIndex)}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Bulan berikutnya"
+                  onClick={() =>
+                    setDatePicker((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            ...shiftCalendarMonth(
+                              prev.year,
+                              prev.monthIndex,
+                              1
+                            ),
+                          }
+                        : null
+                    )
+                  }
+                  className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#323640] text-xs font-bold text-[#ecece8] transition hover:bg-[#434856] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+                >
+                  &gt;
+                </button>
+              </div>
+
+              <div className="mb-1 grid grid-cols-7 gap-0.5 text-center text-[9.5px] font-semibold text-[#b4b8c2]">
+                {CALENDAR_WEEKDAYS_ID.map((dayName) => (
+                  <span key={dayName}>{dayName}</span>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-7 gap-0.5">
+                {calendarCells.map((cell) => (
+                  <button
+                    key={cell.dateStr}
+                    type="button"
+                    aria-label={cell.dateStr}
+                    aria-pressed={cell.isSelected}
+                    onClick={() => {
+                      setDatePicker(null);
+                      void onSetTaskDueDate(datePickerTask, cell.dateStr);
+                    }}
+                    className={`flex h-6 items-center justify-center rounded-md text-[10.5px] tabular-nums transition focus-visible:outline-2 focus-visible:outline-[#ecece8] ${
+                      cell.isSelected
+                        ? "bg-[#f4d18c] font-bold text-[#1e1f22]"
+                        : cell.inCurrentMonth
+                          ? "text-[#ecece8] hover:bg-[#353840]"
+                          : "text-[#8e939f] hover:bg-[#353840]/60"
+                    } ${
+                      cell.isToday && !cell.isSelected
+                        ? "ring-1 ring-[#f4d18c]"
+                        : ""
+                    }`}
+                  >
+                    {cell.day}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {colorPopover && colorTargetMeta && (() => {
         const projectTaskCount = tasks.filter(
