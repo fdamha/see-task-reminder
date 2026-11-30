@@ -1,6 +1,6 @@
 # Spesifikasi & Peta Jalan Proyek: Windows Edge-Docked Task Sidebar
 
-> **Status Terkini:** Fase 1–7 selesai (`7.1–7.6` + review fixes); siap untuk langkah manual OAuth *In production* & **Fase 8 (Build Permanen & Startup)** (lihat [`PROGRESS.md`](PROGRESS.md) untuk daftar centang detail).
+> **Status Terkini:** Fase 1–8 selesai (`npm run tauri build` + shortcut `shell:startup` terpasang; lihat [`PROGRESS.md`](PROGRESS.md) untuk daftar centang detail & catatan langkah manual opsional).
 
 ## 1. Ringkasan Konsep & Arsitektur
 * **Tujuan Utama:** Aplikasi pendamping di Windows yang tersembunyi di tepi layar (*edge-docked sidebar*) untuk mengatasi kebiasaan lupa tugas harian tanpa memakan ruang layar kerja.
@@ -193,7 +193,7 @@ src/
 * Ubah Google Cloud OAuth Consent Screen ke ***In production*** (pemakaian pribadi) agar token tidak lagi kedaluwarsa setiap 7 hari.
 * Uji manual pada CAD (*elevated* vs normal) dan ukur konsumsi RAM pada build release.
 
-### Fase 8: Build Permanen & Startup
+### Fase 8: Build Permanen & Startup — *(Selesai)*
 1. Jalankan `npm run tauri build` untuk mengompilasi `.exe` mandiri.
 2. Tekan `Win + R` -> ketik `shell:startup` -> letakkan *shortcut* `.exe` di folder tersebut agar otomatis berjalan saat Windows menyala.
 

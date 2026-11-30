@@ -3,8 +3,8 @@
 Update this file at the end of every execution session so the next agent (Antigravity, Claude Code, Codex) resumes without re-discovering state.
 
 ## Current Status
-- **Active Phase:** Phase 7 Complete (`7.1–7.6` + Combined Review Fixes) — Ready for Manual Pre-Release Step & Phase 8
-- **Next Action:** Switch Google Cloud OAuth Consent Screen to *In production* manually, test release RAM / elevated CAD UIPI behavior, then execute Phase 8 (`npm run tauri build` + `shell:startup`).
+- **Active Phase:** Phase 8 Complete (Release `.exe` built & Windows `shell:startup` shortcut installed)
+- **Next Action:** Complete manual pre-release checks if pending (OAuth *In production*, release RAM / elevated CAD UIPI test) and enjoy daily use.
 
 ## Environment Check (Last Verified)
 - `git`: installed (`2.56.0`) — repo initialized with `.gitignore` and initial commit (`2bb4709`)
@@ -63,8 +63,8 @@ Update this file at the end of every execution session so the next agent (Antigr
 - [ ] Switch Google Cloud OAuth Consent Screen to *In production* & measure release RAM / elevated CAD UIPI behavior
 
 ### Phase 8 — Build & Startup
-- [ ] `npm run tauri build`
-- [ ] Add `.exe` shortcut to `shell:startup`
+- [x] `npm run tauri build`
+- [x] Add `.exe` shortcut to `shell:startup`
 
 ## Handoff Log
 - **2026-11-28:** Locked full specification via `/grill-me`, documented modular architecture in `rangkuman diskusi.md`, and created cross-agent docs (`AGENTS.md`, `CLAUDE.md`, `PROGRESS.md`).
@@ -98,3 +98,4 @@ Update this file at the end of every execution session so the next agent (Antigr
 - **2026-11-30:** Completed Phase 7.5: added F7 notch urgency badge color (`getNotchUrgency`: overdue/today/neutral) + external-change pulsing dot (`detectExternalTaskChanges`, static in Focus Mode / `prefers-reduced-motion`, clears on panel open/Peek with 1.8s card highlight) and F8 400ms long-press vertical notch drag (15% top/bottom work-area bounds, atomic `notchYRatio` in `cache.json`, tray *Reset posisi notch*, Quick Capture Y alignment) + adaptive vertically-centered panel height (`320px`–`80%`, measured on open & tab switch via `set_panel_height`) across `models.rs`, `storage.rs`, `window_ctrl.rs`, `lib.rs`, `types.ts`, `tauriApi.ts`, `ProjectList.tsx`, `App.tsx`, and `App.css`. Verified `npm run build`, `npm test` (29/29), `cargo check`, and `cargo test` (73/73) with zero warnings/errors.
 - **2026-11-30:** Phase 7 review fixes (`code-review` since `380c1f9` + `ponytail-review`): fixed 400ms notch long-press drag losing to 300ms hover-peek and stuck drag state on open/Quick Capture (`App.tsx`); prevented 30ms outside-click poll from stealing focus back to CAD when clicking another app (`window_ctrl.rs`); handled edits, subtask creation, completion, and deletion on tasks whose `CreateTask` is in `failed_ops` locally without sending `offline-*` IDs to Google API (`storage.rs`, `google_api.rs` + unit test); switched adaptive panel height measurement from `getBoundingClientRect()` to transform-immune `offsetTop + offsetHeight` (`App.tsx`, `ProjectList.tsx`); synced tray Focus Mode checkmark directly inside `expire_manual_focus_if_needed` and reused `normalized_scale` (`window_ctrl.rs`); removed dead `set_notch_y_ratio` / `setNotchYRatio` IPC (`window_ctrl.rs`, `lib.rs`, `tauriApi.ts`); surfaced `errorMessage` in Quick Capture (`App.tsx`); added keyboard (`Enter`/`F2`) inline-edit trigger on subtask titles (`ProjectList.tsx`). Verified `npm run build`, `npm test` (29/29), `cargo check`, and `cargo test` (74/74) with zero warnings/errors.
 - **2026-11-30:** Completed Phase 7.6 + combined review fixes (`code-review` since `be8512b` + `ponytail-review`): updated `parseNoteQuickAdd` and `handleAddNote` to extract `- ` / `* ` bullet lines on lines 2+ into subtasks (`tauriApi.ts`, `App.tsx`, `tests/frontend-helpers.test.ts`); added online-only `delete_project` (`DELETE /users/@me/lists/{id}`, `sync_lock()`, primary-list rejection message, atomic `remove_project_from_cache_in_dir` resetting `auth_expired = false`) + 2-click confirmation in category right-click popover (`storage.rs`, `google_api.rs`, `lib.rs`, `tauriApi.ts`, `ProjectList.tsx`, `App.tsx`); review fixes cancelled active 3s `pendingDelete` Undo timers on category delete, cleared stale `inlineSubtaskTargetId` & 3s complete timers when tasks disappear, scoped popover close in `finally`, and removed redundant `editingDraft` cleanup. Verified `npm run build`, `npm test` (31/31), `cargo check`, and `cargo test` (76/76) with zero warnings/errors.
+- **2026-11-30:** Completed Phase 8 (Build Permanen & Startup) via orchestrator–executor delegation: verified final pre-checks (`npm run build`, `npm test` 31/31, `cargo test` 76/76), compiled standalone release binary (`npm run tauri build`) at `src-tauri/target/release/see-task-reminder.exe` (6,953,472 bytes / 6.63 MB, plus MSI & NSIS installer bundles), created and verified Windows startup shortcut `C:\Users\DMH\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\See Task Reminder.lnk` pointing to the release `.exe`, and ran short combined review (`code-review` + `ponytail-review`) confirming zero unexpected repo changes (pre-existing `src-tauri/icons/*`, `.claude/`, `agent_analysis/` left untouched).
