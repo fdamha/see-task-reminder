@@ -130,6 +130,7 @@ export { transitionMorphPhase, type MorphEvent, type MorphPhase };
 function App() {
   const [morphPhase, setMorphPhase] = useState<MorphPhase>("closed");
   const [panelOpenSeq, setPanelOpenSeq] = useState<number>(0);
+  const [externalSyncSeq, setExternalSyncSeq] = useState<number>(0);
   const [closeOverlaysSignal, setCloseOverlaysSignal] = useState<number>(0);
   const [isPinned, setIsPinned] = useState<boolean>(false);
   const [isFocusMode, setIsFocusMode] = useState<boolean>(false);
@@ -455,6 +456,7 @@ function App() {
               if (changed.length > 0) {
                 if (morphPhaseRef.current === "open") {
                   triggerExternalHighlight(changed);
+                  setExternalSyncSeq((seq) => seq + 1);
                 } else {
                   const merged = Array.from(
                     new Set([...externalChangedIdsRef.current, ...changed])
@@ -2911,6 +2913,7 @@ function App() {
           isOffline={isOffline}
           isSyncing={isSyncing}
           isPinned={isPinned}
+          isFocusMode={isFocusMode}
           lastSyncedAt={cache?.lastSyncedAt ?? null}
           completedTodayCount={completedStats.today}
           completedWeekCount={completedStats.week}
@@ -2931,11 +2934,7 @@ function App() {
         />
 
         <div className="relative flex min-h-0 flex-1 flex-col">
-          {isLoading ? (
-            <div className="mt-1.5 flex flex-1 items-center justify-center rounded-xl bg-[#202226] px-3 py-6 text-xs text-[#b4b8c2]">
-              Memuat catatan dan tugas...
-            </div>
-          ) : !cache ? (
+          {!isLoading && !cache ? (
             <div className="mt-1.5 flex flex-1 flex-col items-center justify-center gap-2 rounded-xl bg-[#202226] p-4 text-center text-xs text-[#b4b8c2]">
               <p>Data tugas tidak dapat dimuat dari penyimpanan lokal.</p>
               <button
@@ -2948,11 +2947,15 @@ function App() {
             </div>
           ) : (
             <ProjectList
-              projects={cache.projects}
+              projects={cache?.projects ?? []}
               tasks={visibleTasks}
-              projectColors={cache.projectColors ?? {}}
+              projectColors={cache?.projectColors ?? {}}
               activeCategory={activeCategory}
               panelOpenSeq={panelOpenSeq}
+              externalSyncSeq={externalSyncSeq}
+              isLoadingCache={!hasLoadedCache}
+              isSyncing={isSyncing}
+              lastSyncedAt={cache?.lastSyncedAt ?? null}
               recentAddedTaskId={recentAddedTaskId}
               highlightedTaskIds={highlightedTaskIds}
               failedTaskIds={failedTaskIds}

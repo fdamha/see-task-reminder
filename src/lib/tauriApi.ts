@@ -68,6 +68,66 @@ export function exceededPointerSlop(
   return dx * dx + dy * dy > thresholdPx * thresholdPx;
 }
 
+export const SWIPE_LOCK_DISTANCE_PX = 14;
+export const SWIPE_DIRECTION_RATIO = 1.5;
+export const SWIPE_TRIGGER_RATIO = 0.4;
+
+export type SwipeMoveDecision = "pending" | "lock" | "cancel";
+export type SwipeResolveAction = "none" | "complete" | "snooze-tomorrow";
+
+export function evaluateSwipeMove(
+  dx: number,
+  dy: number,
+  options?: {
+    deadzonePx?: number;
+    ratio?: number;
+    hasTextSelection?: boolean;
+  }
+): SwipeMoveDecision {
+  if (
+    options?.hasTextSelection ||
+    !Number.isFinite(dx) ||
+    !Number.isFinite(dy)
+  ) {
+    return "cancel";
+  }
+  const deadzone = options?.deadzonePx ?? SWIPE_LOCK_DISTANCE_PX;
+  const ratio = options?.ratio ?? SWIPE_DIRECTION_RATIO;
+  const absDx = Math.abs(dx);
+  const absDy = Math.abs(dy);
+  if (absDx >= deadzone && absDx > absDy * ratio) {
+    return "lock";
+  }
+  if (absDy >= deadzone) {
+    return "cancel";
+  }
+  return "pending";
+}
+
+export function resolveSwipeAction(
+  dx: number,
+  cardWidth: number,
+  thresholdRatio = SWIPE_TRIGGER_RATIO
+): SwipeResolveAction {
+  if (
+    !Number.isFinite(dx) ||
+    !Number.isFinite(cardWidth) ||
+    cardWidth <= 0 ||
+    !Number.isFinite(thresholdRatio) ||
+    thresholdRatio <= 0
+  ) {
+    return "none";
+  }
+  const threshold = cardWidth * thresholdRatio;
+  if (dx >= threshold) {
+    return "complete";
+  }
+  if (dx <= -threshold) {
+    return "snooze-tomorrow";
+  }
+  return "none";
+}
+
 export function collapseSidebar(): Promise<boolean> {
   return invoke<boolean>("collapse_sidebar");
 }

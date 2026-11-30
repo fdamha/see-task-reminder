@@ -9,6 +9,7 @@ import {
   daysUntilAutoDelete,
   detectExternalTaskChanges,
   didCompleteLastSubtask,
+  evaluateSwipeMove,
   exceededPointerSlop,
   filterPaletteActions,
   filterTasksForPalette,
@@ -34,6 +35,7 @@ import {
   resolvePanelShortcut,
   resolveProjectColorId,
   resolveRestartAction,
+  resolveSwipeAction,
   shiftCalendarMonth,
   shouldPauseAutoClose,
   toggleStarTaskIds,
@@ -1417,5 +1419,53 @@ describe("getActiveHashAutocomplete", () => {
 
     const line2 = getActiveHashAutocomplete("Baris 1\n#bel", 12, projects);
     assert.equal(line2, null);
+  });
+});
+
+describe("evaluateSwipeMove", () => {
+  it("stays pending inside deadzone, locks when horizontal dominates (>1.5x dy at >=14px), and cancels on vertical scroll or active text selection", () => {
+    assert.equal(evaluateSwipeMove(0, 0), "pending");
+    assert.equal(evaluateSwipeMove(13, 0), "pending");
+    assert.equal(evaluateSwipeMove(-13, 4), "pending");
+    assert.equal(evaluateSwipeMove(14, 10), "pending");
+
+    assert.equal(evaluateSwipeMove(14, 0), "lock");
+    assert.equal(evaluateSwipeMove(-14, 9), "lock");
+    assert.equal(evaluateSwipeMove(16, 10), "lock");
+    assert.equal(evaluateSwipeMove(25, 14), "lock");
+
+    assert.equal(evaluateSwipeMove(0, 14), "cancel");
+    assert.equal(evaluateSwipeMove(6, -14), "cancel");
+    assert.equal(evaluateSwipeMove(15, 14), "cancel");
+    assert.equal(
+      evaluateSwipeMove(20, 0, { hasTextSelection: true }),
+      "cancel"
+    );
+  });
+});
+
+describe("resolveSwipeAction", () => {
+  it("resolves complete on >=40% right swipe, snooze-tomorrow on >=40% left swipe, and none below threshold or invalid widths", () => {
+    // 200px card -> threshold is 80px
+    assert.equal(resolveSwipeAction(0, 200), "none");
+    assert.equal(resolveSwipeAction(79.9, 200), "none");
+    assert.equal(resolveSwipeAction(-79.9, 200), "none");
+
+    assert.equal(resolveSwipeAction(80, 200), "complete");
+    assert.equal(resolveSwipeAction(150, 200), "complete");
+
+    assert.equal(resolveSwipeAction(-80, 200), "snooze-tomorrow");
+    assert.equal(resolveSwipeAction(-140, 200), "snooze-tomorrow");
+
+    // 1-column To-Do card (~170px -> threshold 68px)
+    assert.equal(resolveSwipeAction(67, 170), "none");
+    assert.equal(resolveSwipeAction(68, 170), "complete");
+    assert.equal(resolveSwipeAction(-68, 170), "snooze-tomorrow");
+
+    // Invalid or zero width never triggers
+    assert.equal(resolveSwipeAction(0, 0), "none");
+    assert.equal(resolveSwipeAction(50, 0), "none");
+    assert.equal(resolveSwipeAction(-50, -10), "none");
+    assert.equal(resolveSwipeAction(Number.NaN, 200), "none");
   });
 });

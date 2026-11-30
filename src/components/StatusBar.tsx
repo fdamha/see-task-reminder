@@ -7,6 +7,7 @@ interface StatusBarProps {
   isOffline: boolean;
   isSyncing: boolean;
   isPinned: boolean;
+  isFocusMode: boolean;
   lastSyncedAt: string | null;
   completedTodayCount: number;
   completedWeekCount: number;
@@ -70,6 +71,7 @@ export function StatusBar({
   isOffline,
   isSyncing,
   isPinned,
+  isFocusMode,
   lastSyncedAt,
   completedTodayCount,
   completedWeekCount,
@@ -122,10 +124,39 @@ export function StatusBar({
           className="col-span-8 flex min-w-0 items-center gap-1.5 rounded-xl bg-[#202226] px-2.5 py-1.5"
           title={formatSyncTooltip(lastSyncedAt)}
         >
-          <span
-            aria-hidden="true"
-            className={`h-2 w-2 shrink-0 rounded-full ${dotColor}`}
-          />
+          {isSyncing ? (
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 16 16"
+              fill="none"
+              className={`h-2.5 w-2.5 shrink-0 text-[#b7d4f6] ${
+                isFocusMode ? "" : "sync-ring-spin"
+              }`}
+            >
+              <circle
+                cx="8"
+                cy="8"
+                r="5.5"
+                stroke="currentColor"
+                strokeOpacity="0.25"
+                strokeWidth="1.8"
+              />
+              <circle
+                cx="8"
+                cy="8"
+                r="5.5"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeDasharray="24 12"
+              />
+            </svg>
+          ) : (
+            <span
+              aria-hidden="true"
+              className={`h-2 w-2 shrink-0 rounded-full ${dotColor}`}
+            />
+          )}
           <div className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-[10.5px] font-semibold tracking-tight">
             <span className="shrink-0 font-bold text-[#ecece8]">
               {todayLabel}
@@ -168,7 +199,7 @@ export function StatusBar({
             className="flex h-6 w-6 items-center justify-center rounded-full bg-[#2e3138] text-[#ecece8] transition hover:bg-[#3b3f48] active:bg-[#464b55] focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
           >
             <svg
-              className={`h-3 w-3 ${isSyncing ? "animate-spin" : ""}`}
+              className={`h-3 w-3 ${isSyncing && !isFocusMode ? "sync-ring-spin" : ""}`}
               viewBox="0 0 16 16"
               fill="currentColor"
               aria-hidden="true"
