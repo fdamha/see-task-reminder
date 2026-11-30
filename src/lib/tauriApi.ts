@@ -4,10 +4,42 @@ import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import type {
   AppCache,
   AuthStatus,
+  FailedOp,
   TaskItem,
   UpdateTaskPatch,
   WriteResult,
 } from "../types";
+
+export const MAX_TITLE_LENGTH = 1024;
+export const MAX_NOTES_LENGTH = 8192;
+
+export function clampTaskText(
+  title: string,
+  notes: string | null = null
+): { title: string; notes: string | null } {
+  return {
+    title: title.trim().slice(0, MAX_TITLE_LENGTH),
+    notes: notes === null ? null : notes.trim().slice(0, MAX_NOTES_LENGTH),
+  };
+}
+
+export function getFailedTaskIds(
+  failedOps: FailedOp[] | null | undefined
+): Set<string> {
+  const ids = new Set<string>();
+  if (!failedOps) {
+    return ids;
+  }
+  for (const item of failedOps) {
+    const op = item.op;
+    if (op.type === "createTask") {
+      ids.add(op.tempId);
+    } else {
+      ids.add(op.taskId);
+    }
+  }
+  return ids;
+}
 
 export function ping(): Promise<string> {
   return invoke<string>("ping");
@@ -378,12 +410,12 @@ export function createTask(
   notes: string | null = null,
   parentId: string | null = null
 ): Promise<WriteResult> {
-  const title = rawTitle.trim();
+  const clamped = clampTaskText(rawTitle, notes);
   return invoke<WriteResult>("create_task", {
     projectId,
-    title,
+    title: clamped.title,
     dueDate,
-    notes,
+    notes: clamped.notes,
     parentId,
   });
 }
@@ -421,7 +453,26 @@ export function updateTask(
   taskId: string,
   patch: UpdateTaskPatch
 ): Promise<WriteResult> {
-  return invoke<WriteResult>("update_task", { projectId, taskId, patch });
+  const clampedPatch: UpdateTaskPatch = { ...patch };
+  if (clampedPatch.title !== undefined) {
+    clampedPatch.title = clampedPatch.title.trim().slice(0, MAX_TITLE_LENGTH);
+  }
+  if (clampedPatch.notes !== undefined) {
+    clampedPatch.notes = clampedPatch.notes.trim().slice(0, MAX_NOTES_LENGTH);
+  }
+  return invoke<WriteResult>("update_task", {
+    projectId,
+    taskId,
+    patch: clampedPatch,
+  });
+}
+
+export function retryFailedOps(): Promise<AppCache> {
+  return invoke<AppCache>("retry_failed_ops");
+}
+
+export function discardFailedOps(): Promise<AppCache> {
+  return invoke<AppCache>("discard_failed_ops");
 }
 
 export function openExternalUrl(url: string): Promise<void> {

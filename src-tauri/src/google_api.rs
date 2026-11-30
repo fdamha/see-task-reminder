@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::google_auth::{self, AuthError};
-use crate::models::{AppCache, OfflineOp, Project, TaskItem, WriteResult};
+use crate::models::{AppCache, FailedOp, OfflineOp, Project, TaskItem, WriteResult};
 use crate::storage;
 
 const TASKS_BASE_URL: &str = "https://tasks.googleapis.com/tasks/v1";
@@ -42,6 +42,7 @@ pub enum ApiError {
     AuthExpired(String),
     Network(String),
     NotFound(String),
+    Rejected(String),
     Api { status: u16, message: String },
     Other(String),
 }
@@ -52,6 +53,7 @@ impl fmt::Display for ApiError {
             Self::AuthExpired(msg) => write!(f, "AUTH_EXPIRED: {msg}"),
             Self::Network(msg) => write!(f, "NETWORK_ERROR: {msg}"),
             Self::NotFound(msg) => write!(f, "API_ERROR: {msg}"),
+            Self::Rejected(msg) => write!(f, "REJECTED: {msg}"),
             Self::Api { status, message } => write!(f, "API_ERROR: HTTP {status}: {message}"),
             Self::Other(msg) => write!(f, "API_ERROR: {msg}"),
         }
@@ -223,6 +225,10 @@ pub fn classify_http_error(status: StatusCode, body: &str) -> ApiError {
             "Sesi Google habis atau tidak valid. Silakan login ulang.".to_string(),
         ),
         StatusCode::NOT_FOUND => ApiError::NotFound(message),
+        StatusCode::BAD_REQUEST
+        | StatusCode::FORBIDDEN
+        | StatusCode::PAYLOAD_TOO_LARGE
+        | StatusCode::UNPROCESSABLE_ENTITY => ApiError::Rejected(message),
         _ => ApiError::Api {
             status: status.as_u16(),
             message,
@@ -635,7 +641,7 @@ where
 
         let effective_op = storage::remap_offline_op_ids(&op, &id_remap);
 
-        match execute(effective_op).await {
+        match execute(effective_op.clone()).await {
             Ok(created_task) => {
                 // Remove each flushed op immediately (and swap temp_id -> real Google ID) so a mid-flush failure never duplicates or orphans it.
                 if let (OfflineOp::CreateTask { temp_id, .. }, Some(created)) =
@@ -698,6 +704,19 @@ where
                         }
                         _ => {}
                     }
+                })
+                .map_err(ApiError::Other)?;
+            }
+            Err(ApiError::Rejected(reason)) => {
+                // Move permanently rejected ops to failed_ops so subsequent queued ops keep flushing.
+                let failed_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+                storage::update_cache_in_dir(dir, |cache| {
+                    storage::remove_offline_op(&mut cache.offline_queue, &op);
+                    cache.failed_ops.push(FailedOp {
+                        op: effective_op,
+                        reason,
+                        failed_at,
+                    });
                 })
                 .map_err(ApiError::Other)?;
             }
@@ -788,6 +807,30 @@ where
                 queued_offline: false,
             })
         }
+        Err(ApiError::Rejected(reason)) => {
+            let failed_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+            let cache = storage::update_cache_in_dir(dir, |cache| {
+                storage::mark_task_completed(
+                    &mut cache.tasks,
+                    &task_id,
+                    true,
+                    Some(completed_at),
+                );
+                cache.failed_ops.push(FailedOp {
+                    op: OfflineOp::CompleteTask {
+                        project_id,
+                        task_id,
+                    },
+                    reason,
+                    failed_at,
+                });
+                cache.auth_expired = false;
+            })?;
+            Ok(WriteResult {
+                cache,
+                queued_offline: false,
+            })
+        }
         Err(ref err @ (ApiError::Network(_) | ApiError::AuthExpired(_))) => {
             let is_network = matches!(err, ApiError::Network(_));
             let cache = storage::update_cache_in_dir(dir, |cache| {
@@ -825,6 +868,25 @@ where
         Ok(()) => {
             let cache = storage::update_cache_in_dir(dir, |cache| {
                 storage::mark_task_completed(&mut cache.tasks, &task_id, false, None);
+                cache.auth_expired = false;
+            })?;
+            Ok(WriteResult {
+                cache,
+                queued_offline: false,
+            })
+        }
+        Err(ApiError::Rejected(reason)) => {
+            let failed_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+            let cache = storage::update_cache_in_dir(dir, |cache| {
+                storage::mark_task_completed(&mut cache.tasks, &task_id, false, None);
+                cache.failed_ops.push(FailedOp {
+                    op: OfflineOp::UncompleteTask {
+                        project_id,
+                        task_id,
+                    },
+                    reason,
+                    failed_at,
+                });
                 cache.auth_expired = false;
             })?;
             Ok(WriteResult {
@@ -879,6 +941,26 @@ where
                 queued_offline: false,
             })
         }
+        Err(ApiError::Rejected(reason)) => {
+            let failed_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+            let cache = storage::update_cache_in_dir(dir, |cache| {
+                storage::drop_queued_child_creates(&mut cache.offline_queue, &task_id);
+                storage::remove_task_and_children(&mut cache.tasks, &task_id);
+                cache.failed_ops.push(FailedOp {
+                    op: OfflineOp::DeleteTask {
+                        project_id,
+                        task_id,
+                    },
+                    reason,
+                    failed_at,
+                });
+                cache.auth_expired = false;
+            })?;
+            Ok(WriteResult {
+                cache,
+                queued_offline: false,
+            })
+        }
         Err(ref err @ (ApiError::Network(_) | ApiError::AuthExpired(_))) => {
             let is_network = matches!(err, ApiError::Network(_));
             let cache = storage::update_cache_in_dir(dir, |cache| {
@@ -897,12 +979,8 @@ where
     }
 }
 
-#[tauri::command]
-pub async fn sync_google_data() -> Result<AppCache, String> {
-    let _sync_guard = sync_lock().lock().await;
-    let dir = storage::app_data_dir()?;
-
-    flush_offline_queue_with(&dir, |op| async move {
+async fn sync_google_data_locked(dir: &Path) -> Result<AppCache, String> {
+    flush_offline_queue_with(dir, |op| async move {
         with_auth_retry(move |token| {
             let op = op.clone();
             async move {
@@ -988,14 +1066,22 @@ pub async fn sync_google_data() -> Result<AppCache, String> {
     .await;
 
     let synced_at = now.to_rfc3339_opts(SecondsFormat::Secs, true);
-    storage::update_cache_in_dir(&dir, |cache| {
-        // Re-apply any offline ops queued while the remote fetch was in flight.
+    storage::update_cache_in_dir(dir, |cache| {
+        // Re-apply failed_ops and offline_queue on top of server state so unsynced local items stay visible.
+        storage::apply_failed_ops(&mut tasks, &cache.failed_ops);
         storage::apply_pending_offline_ops(&mut tasks, &cache.offline_queue);
         cache.projects = projects;
         cache.tasks = tasks;
         cache.last_synced_at = Some(synced_at);
         cache.auth_expired = false;
     })
+}
+
+#[tauri::command]
+pub async fn sync_google_data() -> Result<AppCache, String> {
+    let _sync_guard = sync_lock().lock().await;
+    let dir = storage::app_data_dir()?;
+    sync_google_data_locked(&dir).await
 }
 
 async fn create_task_in_dir_with<F, Fut>(
@@ -1072,6 +1158,41 @@ where
         Ok(created) => {
             let cache = storage::update_cache_in_dir(dir, |cache| {
                 cache.tasks.push(created);
+                cache.last_used_project_id = Some(project_id.clone());
+                cache.expanded_projects.insert(project_id, true);
+                cache.auth_expired = false;
+            })?;
+            Ok(WriteResult {
+                cache,
+                queued_offline: false,
+            })
+        }
+        Err(ApiError::Rejected(reason)) => {
+            let temp_id = next_offline_temp_id();
+            let failed_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+            let cache = storage::update_cache_in_dir(dir, |cache| {
+                cache.failed_ops.push(FailedOp {
+                    op: OfflineOp::CreateTask {
+                        temp_id: temp_id.clone(),
+                        project_id: project_id.clone(),
+                        title: trimmed_title.clone(),
+                        due_date: normalized_due.clone(),
+                        notes: normalized_notes.clone(),
+                        parent_id: normalized_parent.clone(),
+                    },
+                    reason,
+                    failed_at,
+                });
+                cache.tasks.push(TaskItem {
+                    id: temp_id,
+                    project_id: project_id.clone(),
+                    title: trimmed_title,
+                    notes: normalized_notes,
+                    due_date: normalized_due,
+                    parent_id: normalized_parent,
+                    completed: false,
+                    completed_at: None,
+                });
                 cache.last_used_project_id = Some(project_id.clone());
                 cache.expanded_projects.insert(project_id, true);
                 cache.auth_expired = false;
@@ -1256,6 +1377,34 @@ where
             })?;
             Err("NOT_FOUND: Item sudah dihapus di Google Tasks.".to_string())
         }
+        Err(ApiError::Rejected(reason)) => {
+            let failed_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+            let cache = storage::update_cache_in_dir(dir, |cache| {
+                storage::apply_task_update(
+                    &mut cache.tasks,
+                    &task_id,
+                    &normalized_title,
+                    &normalized_notes,
+                    &normalized_due,
+                );
+                cache.failed_ops.push(FailedOp {
+                    op: OfflineOp::UpdateTask {
+                        project_id,
+                        task_id,
+                        title: normalized_title,
+                        notes: normalized_notes,
+                        due: normalized_due,
+                    },
+                    reason,
+                    failed_at,
+                });
+                cache.auth_expired = false;
+            })?;
+            Ok(WriteResult {
+                cache,
+                queued_offline: false,
+            })
+        }
         Err(ref err @ (ApiError::Network(_) | ApiError::AuthExpired(_))) => {
             let is_network = matches!(err, ApiError::Network(_));
             let cache = storage::update_cache_in_dir(dir, |cache| {
@@ -1368,6 +1517,34 @@ pub async fn delete_task(project_id: String, task_id: String) -> Result<WriteRes
         .await
     })
     .await
+}
+
+#[cfg(test)]
+async fn retry_failed_ops_in_dir_with<F, Fut>(dir: &Path, execute: F) -> Result<AppCache, String>
+where
+    F: FnMut(OfflineOp) -> Fut,
+    Fut: Future<Output = Result<Option<TaskItem>, ApiError>>,
+{
+    storage::requeue_failed_ops_in_dir(dir)?;
+    flush_offline_queue_with(dir, execute)
+        .await
+        .map_err(|e| e.to_string())?;
+    storage::load_cache_from_dir(dir)
+}
+
+#[tauri::command]
+pub async fn retry_failed_ops() -> Result<AppCache, String> {
+    let _sync_guard = sync_lock().lock().await;
+    let dir = storage::app_data_dir()?;
+    storage::requeue_failed_ops_in_dir(&dir)?;
+    sync_google_data_locked(&dir).await
+}
+
+#[tauri::command]
+pub async fn discard_failed_ops() -> Result<AppCache, String> {
+    let _sync_guard = sync_lock().lock().await;
+    let dir = storage::app_data_dir()?;
+    storage::discard_failed_ops_in_dir(&dir)
 }
 
 #[cfg(test)]
@@ -2717,6 +2894,217 @@ mod tests {
         let t_rem = res_net.cache.tasks.iter().find(|t| t.id == "remote-1").unwrap();
         assert_eq!(t_rem.notes, None);
         assert_eq!(res_net.cache.offline_queue.len(), 3);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn classify_http_error_separates_permanent_rejections_from_transient_and_auth() {
+        for status in [
+            StatusCode::BAD_REQUEST,
+            StatusCode::FORBIDDEN,
+            StatusCode::PAYLOAD_TOO_LARGE,
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ] {
+            let err = classify_http_error(status, r#"{"error":{"message":"Bad payload"}}"#);
+            assert!(
+                matches!(err, ApiError::Rejected(ref m) if m == "Bad payload"),
+                "expected Rejected for {status}, got {err:?}"
+            );
+            assert!(err.to_string().starts_with("REJECTED: "));
+        }
+
+        assert!(matches!(
+            classify_http_error(StatusCode::UNAUTHORIZED, "{}"),
+            ApiError::AuthExpired(_)
+        ));
+        assert!(matches!(
+            classify_http_error(StatusCode::NOT_FOUND, "{}"),
+            ApiError::NotFound(_)
+        ));
+        assert!(matches!(
+            classify_http_error(StatusCode::TOO_MANY_REQUESTS, "{}"),
+            ApiError::Api { status: 429, .. }
+        ));
+        assert!(matches!(
+            classify_http_error(StatusCode::INTERNAL_SERVER_ERROR, "{}"),
+            ApiError::Api { status: 500, .. }
+        ));
+    }
+
+    #[test]
+    fn flush_offline_queue_moves_rejected_op_to_failed_ops_and_continues() {
+        let dir = make_temp_dir("flush_rejected_continues");
+        let mut cache = AppCache::default();
+        storage::enqueue_create(
+            &mut cache.offline_queue,
+            "offline-bad".to_string(),
+            "list-1".to_string(),
+            "Terlalu panjang".to_string(),
+            None,
+            None,
+            None,
+        );
+        storage::enqueue_complete(
+            &mut cache.offline_queue,
+            "list-1".to_string(),
+            "remote-ok".to_string(),
+        );
+        cache.tasks.push(TaskItem {
+            id: "offline-bad".to_string(),
+            project_id: "list-1".to_string(),
+            title: "Terlalu panjang".to_string(),
+            notes: None,
+            due_date: None,
+            parent_id: None,
+            completed: false,
+            completed_at: None,
+        });
+        storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
+
+        let mut executed_count = 0;
+        let result = tauri::async_runtime::block_on(flush_offline_queue_with(&dir, |op| {
+            executed_count += 1;
+            async move {
+                match op {
+                    OfflineOp::CreateTask { .. } => {
+                        Err(ApiError::Rejected("Invalid value".to_string()))
+                    }
+                    OfflineOp::CompleteTask { .. } => Ok(None),
+                    _ => unreachable!(),
+                }
+            }
+        }));
+
+        assert!(result.is_ok());
+        assert_eq!(executed_count, 2);
+
+        let after = storage::load_cache_from_dir(&dir).expect("reload cache");
+        assert!(after.offline_queue.is_empty());
+        assert_eq!(after.failed_ops.len(), 1);
+        assert_eq!(after.failed_ops[0].reason, "Invalid value");
+        assert!(!after.failed_ops[0].failed_at.is_empty());
+        assert!(matches!(
+            &after.failed_ops[0].op,
+            OfflineOp::CreateTask { temp_id, .. } if temp_id == "offline-bad"
+        ));
+        assert!(after.tasks.iter().any(|t| t.id == "offline-bad"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn direct_online_rejected_create_and_update_persist_in_failed_ops_and_local_cache() {
+        let dir = make_temp_dir("direct_rejected");
+        let seed = AppCache {
+            tasks: vec![TaskItem {
+                id: "remote-1".to_string(),
+                project_id: "list-1".to_string(),
+                title: "Asli".to_string(),
+                notes: None,
+                due_date: None,
+                parent_id: None,
+                completed: false,
+                completed_at: None,
+            }],
+            ..AppCache::default()
+        };
+        storage::save_cache_to_dir(&dir, &seed).expect("save seed");
+
+        let created = tauri::async_runtime::block_on(create_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            "Quick capture ditolak".to_string(),
+            None,
+            None,
+            None,
+            |_, _, _, _, _| async { Err(ApiError::Rejected("HTTP 400 invalid".to_string())) },
+        ))
+        .expect("rejected create returns local write result");
+
+        assert!(!created.queued_offline);
+        assert_eq!(created.cache.failed_ops.len(), 1);
+        assert_eq!(created.cache.tasks.len(), 2);
+        let failed_temp_id = match &created.cache.failed_ops[0].op {
+            OfflineOp::CreateTask { temp_id, .. } => temp_id.clone(),
+            other => panic!("expected CreateTask, got {other:?}"),
+        };
+        assert!(created.cache.tasks.iter().any(|t| t.id == failed_temp_id));
+
+        let updated = tauri::async_runtime::block_on(update_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            "remote-1".to_string(),
+            UpdateTaskPatch {
+                title: Some("Edit ditolak".to_string()),
+                notes: None,
+                due: None,
+            },
+            |_, _, _, _, _| async { Err(ApiError::Rejected("HTTP 413 too large".to_string())) },
+        ))
+        .expect("rejected update returns local write result");
+
+        assert!(!updated.queued_offline);
+        assert_eq!(updated.cache.failed_ops.len(), 2);
+        let edited = updated.cache.tasks.iter().find(|t| t.id == "remote-1").unwrap();
+        assert_eq!(edited.title, "Edit ditolak");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn retry_failed_ops_requeues_and_flushes_preserving_order() {
+        let dir = make_temp_dir("retry_failed");
+        let seed = AppCache {
+            tasks: vec![TaskItem {
+                id: "offline-retry-1".to_string(),
+                project_id: "list-1".to_string(),
+                title: "Coba lagi".to_string(),
+                notes: None,
+                due_date: None,
+                parent_id: None,
+                completed: false,
+                completed_at: None,
+            }],
+            failed_ops: vec![FailedOp {
+                op: OfflineOp::CreateTask {
+                    temp_id: "offline-retry-1".to_string(),
+                    project_id: "list-1".to_string(),
+                    title: "Coba lagi".to_string(),
+                    due_date: None,
+                    notes: None,
+                    parent_id: None,
+                },
+                reason: "Temporary 422".to_string(),
+                failed_at: "2026-11-30T03:00:00Z".to_string(),
+            }],
+            ..AppCache::default()
+        };
+        storage::save_cache_to_dir(&dir, &seed).expect("save seed");
+
+        let after = tauri::async_runtime::block_on(retry_failed_ops_in_dir_with(&dir, |op| async move {
+            match op {
+                OfflineOp::CreateTask {
+                    project_id, title, ..
+                } => Ok(Some(TaskItem {
+                    id: "real-99".to_string(),
+                    project_id,
+                    title,
+                    notes: None,
+                    due_date: None,
+                    parent_id: None,
+                    completed: false,
+                    completed_at: None,
+                })),
+                _ => Ok(None),
+            }
+        }))
+        .expect("retry succeeds");
+
+        assert!(after.failed_ops.is_empty());
+        assert!(after.offline_queue.is_empty());
+        assert_eq!(after.tasks.len(), 1);
+        assert_eq!(after.tasks[0].id, "real-99");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

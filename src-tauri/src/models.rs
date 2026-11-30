@@ -77,6 +77,14 @@ pub enum OfflineOp {
     },
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FailedOp {
+    pub op: OfflineOp,
+    pub reason: String,
+    pub failed_at: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppCache {
@@ -88,6 +96,8 @@ pub struct AppCache {
     pub last_used_project_id: Option<String>,
     pub last_synced_at: Option<String>,
     pub offline_queue: Vec<OfflineOp>,
+    #[serde(default)]
+    pub failed_ops: Vec<FailedOp>,
     pub auth_expired: bool,
 }
 

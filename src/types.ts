@@ -48,6 +48,12 @@ export type OfflineOp =
       due?: string | null;
     };
 
+export interface FailedOp {
+  op: OfflineOp;
+  reason: string;
+  failedAt: string;
+}
+
 export interface UpdateTaskPatch {
   title?: string;
   notes?: string;
@@ -62,6 +68,7 @@ export interface AppCache {
   lastUsedProjectId: string | null;
   lastSyncedAt: string | null;
   offlineQueue: OfflineOp[];
+  failedOps: FailedOp[];
   authExpired: boolean;
 }
 

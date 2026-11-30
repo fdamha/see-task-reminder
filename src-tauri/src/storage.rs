@@ -4,7 +4,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use crate::models::{AppCache, OfflineOp, TaskItem};
+use crate::models::{AppCache, FailedOp, OfflineOp, TaskItem};
 
 const APP_DIR_NAME: &str = "SeeTaskReminder";
 const CACHE_FILE_NAME: &str = "cache.json";
@@ -345,50 +345,93 @@ pub fn cancel_offline_create_in_dir(
     Ok(Some(cache))
 }
 
-pub fn apply_pending_offline_ops(tasks: &mut Vec<TaskItem>, queue: &[OfflineOp]) {
-    for op in queue {
-        match op {
-            OfflineOp::CreateTask {
-                temp_id,
-                project_id,
-                title,
-                due_date,
-                notes,
-                parent_id,
-            } => {
-                if !tasks.iter().any(|t| t.id == *temp_id) {
-                    tasks.push(TaskItem {
-                        id: temp_id.clone(),
-                        project_id: project_id.clone(),
-                        title: title.clone(),
-                        notes: notes.clone(),
-                        due_date: due_date.clone(),
-                        parent_id: parent_id.clone(),
-                        completed: false,
-                        completed_at: None,
-                    });
-                }
-            }
-            OfflineOp::CompleteTask { task_id, .. } => {
-                mark_task_completed(tasks, task_id, true, None);
-            }
-            OfflineOp::UncompleteTask { task_id, .. } => {
-                mark_task_completed(tasks, task_id, false, None);
-            }
-            OfflineOp::DeleteTask { task_id, .. } => {
-                remove_task_and_children(tasks, task_id);
-            }
-            OfflineOp::UpdateTask {
-                task_id,
-                title,
-                notes,
-                due,
-                ..
-            } => {
-                apply_task_update(tasks, task_id, title, notes, due);
+fn apply_offline_op(tasks: &mut Vec<TaskItem>, op: &OfflineOp) {
+    match op {
+        OfflineOp::CreateTask {
+            temp_id,
+            project_id,
+            title,
+            due_date,
+            notes,
+            parent_id,
+        } => {
+            if !tasks.iter().any(|t| t.id == *temp_id) {
+                tasks.push(TaskItem {
+                    id: temp_id.clone(),
+                    project_id: project_id.clone(),
+                    title: title.clone(),
+                    notes: notes.clone(),
+                    due_date: due_date.clone(),
+                    parent_id: parent_id.clone(),
+                    completed: false,
+                    completed_at: None,
+                });
             }
         }
+        OfflineOp::CompleteTask { task_id, .. } => {
+            mark_task_completed(tasks, task_id, true, None);
+        }
+        OfflineOp::UncompleteTask { task_id, .. } => {
+            mark_task_completed(tasks, task_id, false, None);
+        }
+        OfflineOp::DeleteTask { task_id, .. } => {
+            remove_task_and_children(tasks, task_id);
+        }
+        OfflineOp::UpdateTask {
+            task_id,
+            title,
+            notes,
+            due,
+            ..
+        } => {
+            apply_task_update(tasks, task_id, title, notes, due);
+        }
     }
+}
+
+pub fn apply_pending_offline_ops(tasks: &mut Vec<TaskItem>, queue: &[OfflineOp]) {
+    for op in queue {
+        apply_offline_op(tasks, op);
+    }
+}
+
+pub fn apply_failed_ops(tasks: &mut Vec<TaskItem>, failed_ops: &[FailedOp]) {
+    for item in failed_ops {
+        apply_offline_op(tasks, &item.op);
+    }
+}
+
+pub fn requeue_failed_ops_in_dir(dir: &Path) -> Result<AppCache, String> {
+    update_cache_in_dir(dir, |cache| {
+        let retried: Vec<OfflineOp> = cache.failed_ops.drain(..).map(|f| f.op).collect();
+        if !retried.is_empty() {
+            let mut next_queue = retried;
+            next_queue.append(&mut cache.offline_queue);
+            cache.offline_queue = next_queue;
+        }
+    })
+}
+
+pub fn discard_failed_ops_in_dir(dir: &Path) -> Result<AppCache, String> {
+    update_cache_in_dir(dir, |cache| {
+        let discarded: Vec<FailedOp> = cache.failed_ops.drain(..).collect();
+        for item in discarded {
+            if let OfflineOp::CreateTask { temp_id, .. } = item.op {
+                drop_queued_child_creates(&mut cache.offline_queue, &temp_id);
+                cache.offline_queue.retain(|op| {
+                    !matches!(
+                        op,
+                        OfflineOp::CompleteTask { task_id, .. }
+                            | OfflineOp::UncompleteTask { task_id, .. }
+                            | OfflineOp::DeleteTask { task_id, .. }
+                            | OfflineOp::UpdateTask { task_id, .. }
+                            if task_id == &temp_id
+                    )
+                });
+                remove_task_and_children(&mut cache.tasks, &temp_id);
+            }
+        }
+    })
 }
 
 const VALID_PROJECT_COLORS: &[&str] = &["blue", "sage", "amber", "coral", "plum", "teal"];
@@ -486,6 +529,7 @@ mod tests {
             last_used_project_id: Some("p1".to_string()),
             last_synced_at: Some("2026-11-28T10:00:00Z".to_string()),
             offline_queue: vec![],
+            failed_ops: vec![],
             auth_expired: false,
         };
 
@@ -1144,5 +1188,157 @@ mod tests {
         assert_eq!(tasks[0].title, "Jadi To-Do");
         assert_eq!(tasks[0].notes, None);
         assert_eq!(tasks[0].due_date, None);
+    }
+
+    #[test]
+    fn legacy_cache_without_failed_ops_loads_cleanly() {
+        let dir = make_temp_dir("legacy_failed_ops");
+        let legacy_json = r#"{
+            "projects": [{ "id": "p1", "title": "Utama" }],
+            "tasks": [],
+            "expandedProjects": {},
+            "projectColors": {},
+            "lastUsedProjectId": "p1",
+            "lastSyncedAt": "2026-11-29T10:00:00Z",
+            "offlineQueue": [],
+            "authExpired": false
+        }"#;
+        fs::write(dir.join(CACHE_FILE_NAME), legacy_json).expect("write legacy cache");
+
+        let loaded = load_cache_from_dir(&dir).expect("load legacy cache");
+        assert!(loaded.failed_ops.is_empty());
+        assert_eq!(loaded.projects.len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn apply_failed_ops_preserves_failed_create_and_update_on_synced_tasks() {
+        let mut tasks = vec![TaskItem {
+            id: "remote-1".to_string(),
+            project_id: "p1".to_string(),
+            title: "Server title".to_string(),
+            notes: None,
+            due_date: None,
+            parent_id: None,
+            completed: false,
+            completed_at: None,
+        }];
+        let failed = vec![
+            FailedOp {
+                op: OfflineOp::CreateTask {
+                    temp_id: "offline-bad-1".to_string(),
+                    project_id: "p1".to_string(),
+                    title: "Gagal kirim".to_string(),
+                    due_date: None,
+                    notes: Some("Catatan lokal".to_string()),
+                    parent_id: None,
+                },
+                reason: "Invalid value".to_string(),
+                failed_at: "2026-11-30T03:00:00Z".to_string(),
+            },
+            FailedOp {
+                op: OfflineOp::UpdateTask {
+                    project_id: "p1".to_string(),
+                    task_id: "remote-1".to_string(),
+                    title: Some("Edit gagal".to_string()),
+                    notes: None,
+                    due: None,
+                },
+                reason: "Payload too large".to_string(),
+                failed_at: "2026-11-30T03:01:00Z".to_string(),
+            },
+        ];
+
+        apply_failed_ops(&mut tasks, &failed);
+        assert_eq!(tasks.len(), 2);
+        assert_eq!(tasks[0].title, "Edit gagal");
+        assert_eq!(tasks[1].id, "offline-bad-1");
+        assert_eq!(tasks[1].notes.as_deref(), Some("Catatan lokal"));
+    }
+
+    #[test]
+    fn requeue_and_discard_failed_ops_manage_queue_and_offline_tasks() {
+        let dir = make_temp_dir("requeue_discard_failed");
+        let seed = AppCache {
+            tasks: vec![
+                TaskItem {
+                    id: "offline-fail-1".to_string(),
+                    project_id: "p1".to_string(),
+                    title: "Gagal buat".to_string(),
+                    notes: None,
+                    due_date: None,
+                    parent_id: None,
+                    completed: false,
+                    completed_at: None,
+                },
+                TaskItem {
+                    id: "remote-1".to_string(),
+                    project_id: "p1".to_string(),
+                    title: "Edit gagal".to_string(),
+                    notes: None,
+                    due_date: None,
+                    parent_id: None,
+                    completed: false,
+                    completed_at: None,
+                },
+            ],
+            offline_queue: vec![OfflineOp::CompleteTask {
+                project_id: "p1".to_string(),
+                task_id: "remote-2".to_string(),
+            }],
+            failed_ops: vec![
+                FailedOp {
+                    op: OfflineOp::CreateTask {
+                        temp_id: "offline-fail-1".to_string(),
+                        project_id: "p1".to_string(),
+                        title: "Gagal buat".to_string(),
+                        due_date: None,
+                        notes: None,
+                        parent_id: None,
+                    },
+                    reason: "400".to_string(),
+                    failed_at: "2026-11-30T03:00:00Z".to_string(),
+                },
+                FailedOp {
+                    op: OfflineOp::UpdateTask {
+                        project_id: "p1".to_string(),
+                        task_id: "remote-1".to_string(),
+                        title: Some("Edit gagal".to_string()),
+                        notes: None,
+                        due: None,
+                    },
+                    reason: "422".to_string(),
+                    failed_at: "2026-11-30T03:01:00Z".to_string(),
+                },
+            ],
+            ..AppCache::default()
+        };
+        save_cache_to_dir(&dir, &seed).expect("save seed");
+
+        let requeued = requeue_failed_ops_in_dir(&dir).expect("requeue failed");
+        assert!(requeued.failed_ops.is_empty());
+        assert_eq!(requeued.offline_queue.len(), 3);
+        assert!(matches!(
+            &requeued.offline_queue[0],
+            OfflineOp::CreateTask { temp_id, .. } if temp_id == "offline-fail-1"
+        ));
+        assert!(matches!(
+            &requeued.offline_queue[1],
+            OfflineOp::UpdateTask { task_id, .. } if task_id == "remote-1"
+        ));
+        assert!(matches!(
+            &requeued.offline_queue[2],
+            OfflineOp::CompleteTask { task_id, .. } if task_id == "remote-2"
+        ));
+
+        // Reset seed and verify discard removes failed_ops + offline-* local task, keeping remote-1.
+        save_cache_to_dir(&dir, &seed).expect("save seed again");
+        let discarded = discard_failed_ops_in_dir(&dir).expect("discard failed");
+        assert!(discarded.failed_ops.is_empty());
+        assert_eq!(discarded.tasks.len(), 1);
+        assert_eq!(discarded.tasks[0].id, "remote-1");
+        assert_eq!(discarded.offline_queue.len(), 1);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

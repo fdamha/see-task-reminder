@@ -6,6 +6,8 @@ import {
   type KeyboardEvent,
 } from "react";
 import {
+  MAX_NOTES_LENGTH,
+  MAX_TITLE_LENGTH,
   PROJECT_COLOR_HEX,
   resolveProjectColorId,
   type ComposeMode,
@@ -200,6 +202,11 @@ export function QuickAdd({
           id="quick-add-input"
           ref={textareaRef}
           rows={1}
+          maxLength={
+            mode === "note"
+              ? MAX_TITLE_LENGTH + 1 + MAX_NOTES_LENGTH
+              : MAX_NOTES_LENGTH
+          }
           value={text}
           onChange={(e) => {
             onTextChange(e.target.value);

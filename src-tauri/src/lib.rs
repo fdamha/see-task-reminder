@@ -51,6 +51,8 @@ pub fn run() {
             google_api::complete_task,
             google_api::uncomplete_task,
             google_api::delete_task,
+            google_api::retry_failed_ops,
+            google_api::discard_failed_ops,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

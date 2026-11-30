@@ -1,7 +1,10 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  clampTaskText,
   daysUntilAutoDelete,
   getLocalDateString,
+  MAX_NOTES_LENGTH,
+  MAX_TITLE_LENGTH,
   parseNoteInlineEdit,
   parseTextLinks,
   prefersReducedMotion,
@@ -21,6 +24,7 @@ interface ProjectListProps {
   activeCategory: string;
   panelOpenSeq: number;
   recentAddedTaskId?: string | null;
+  failedTaskIds?: Set<string>;
   flushPendingCompletesSignal?: number;
   closeOverlaysSignal?: number;
   editingDraft: EditingDraft | null;
@@ -66,6 +70,7 @@ const ALL_CATEGORY_FILL = "#d9e3ac";
 const COMPLETED_CATEGORY_FILL = "#cfd4dc";
 const COMPLETE_UNDO_DELAY_MS = 3000;
 const STAGGER_RESET_MS = 460;
+const EMPTY_FAILED_IDS = new Set<string>();
 
 const SNOOZE_OPTIONS: { choice: SnoozeChoice; label: string }[] = [
   { choice: "today", label: "Hari ini" },
@@ -177,6 +182,7 @@ export function ProjectList({
   activeCategory,
   panelOpenSeq,
   recentAddedTaskId = null,
+  failedTaskIds = EMPTY_FAILED_IDS,
   flushPendingCompletesSignal = 0,
   closeOverlaysSignal = 0,
   editingDraft,
@@ -510,7 +516,10 @@ export function ProjectList({
 
     let patch: UpdateTaskPatch | null = null;
     if (isNote) {
-      const { title, notes } = parseNoteInlineEdit(draft.text);
+      const parsed = parseNoteInlineEdit(draft.text);
+      const clamped = clampTaskText(parsed.title, parsed.notes);
+      const title = clamped.title;
+      const notes = clamped.notes ?? "";
       const prevNotes = task.notes?.trim() ?? "";
       if (title) {
         const nextPatch: UpdateTaskPatch = {};
@@ -525,7 +534,7 @@ export function ProjectList({
         }
       }
     } else {
-      const title = draft.text.trim();
+      const { title } = clampTaskText(draft.text);
       if (title && title !== task.title) {
         patch = { title };
       }
@@ -686,6 +695,7 @@ export function ProjectList({
                       id={`edit-sub-${sub.id}`}
                       ref={editInputRef}
                       type="text"
+                      maxLength={MAX_TITLE_LENGTH}
                       value={editingDraft.text}
                       onChange={(e) =>
                         onEditingDraftChange({
@@ -715,6 +725,11 @@ export function ProjectList({
                     }`}
                   >
                     {sub.title}
+                  </span>
+                )}
+                {failedTaskIds.has(sub.id) && (
+                  <span className="shrink-0 rounded-full bg-[#991b1b] px-1.5 py-0.5 text-[8px] font-bold text-white">
+                    Gagal sinkron
                   </span>
                 )}
               </div>
@@ -754,6 +769,7 @@ export function ProjectList({
               id={`inline-subtask-${parentTask.id}`}
               ref={inlineSubtaskInputRef}
               type="text"
+              maxLength={MAX_TITLE_LENGTH}
               value={inlineSubtaskText}
               disabled={isSubmittingSubtask}
               onChange={(e) => setInlineSubtaskText(e.target.value)}
@@ -1045,6 +1061,12 @@ export function ProjectList({
                           Auto-hapus {daysLeft}h lagi
                         </span>
                       )}
+
+                      {failedTaskIds.has(task.id) && (
+                        <span className="shrink-0 rounded-full bg-[#991b1b] px-1.5 py-0.5 text-[8.5px] font-bold text-white">
+                          Gagal sinkron
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex shrink-0 items-center gap-1 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100">
@@ -1095,6 +1117,7 @@ export function ProjectList({
                         id={`edit-note-${task.id}`}
                         ref={editTextareaRef}
                         rows={3}
+                        maxLength={MAX_TITLE_LENGTH + 1 + MAX_NOTES_LENGTH}
                         value={editingDraft.text}
                         onChange={(e) => {
                           const el = e.currentTarget;
@@ -1203,6 +1226,7 @@ export function ProjectList({
                           id={`edit-todo-${task.id}`}
                           ref={editInputRef}
                           type="text"
+                          maxLength={MAX_TITLE_LENGTH}
                           value={editingDraft.text}
                           onChange={(e) =>
                             onEditingDraftChange({
@@ -1281,6 +1305,11 @@ export function ProjectList({
                     {daysLeft !== null && (
                       <span className="rounded-full bg-[#1e1f22]/15 px-1.5 py-0.5 text-[8.5px] font-bold">
                         {daysLeft}h
+                      </span>
+                    )}
+                    {failedTaskIds.has(task.id) && (
+                      <span className="rounded-full bg-[#991b1b] px-1.5 py-0.5 text-[8.5px] font-bold text-white">
+                        Gagal sinkron
                       </span>
                     )}
                   </div>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ProjectList } from "./components/ProjectList";
 import { QuickAdd } from "./components/QuickAdd";
 import { StatusBar } from "./components/StatusBar";
@@ -10,8 +10,10 @@ import {
   countActiveTasks,
   createTask,
   deleteTask,
+  discardFailedOps,
   expandSidebar,
   fetchInitialData,
+  getFailedTaskIds,
   getFocusMode,
   getLocalDateString,
   getPinned,
@@ -35,6 +37,7 @@ import {
   prefersReducedMotion,
   reloginGoogle,
   resolveEscapeAction,
+  retryFailedOps,
   revealFileInExplorer,
   setPinned,
   setProjectColor,
@@ -447,6 +450,67 @@ function App() {
   const handleRefresh = useCallback(() => {
     void runSync("manual");
   }, [runSync]);
+
+  const handleRetryFailedOps = useCallback(async () => {
+    if (syncInFlightRef.current || reloginInFlightRef.current) {
+      return;
+    }
+    syncInFlightRef.current = true;
+    setIsSyncing(true);
+    setErrorMessage(null);
+    try {
+      const updated = await retryFailedOps();
+      if (!isMountedRef.current) {
+        return;
+      }
+      applyCache(updated);
+      setIsOffline(false);
+      showToast(
+        (updated.failedOps?.length ?? 0) === 0
+          ? "Perubahan berhasil disinkronkan"
+          : "Sebagian perubahan masih gagal"
+      );
+    } catch (err) {
+      if (!isMountedRef.current) {
+        return;
+      }
+      loadCache().then(applyCache).catch(() => {});
+      handleApiError("Gagal mencoba ulang perubahan", err);
+    } finally {
+      syncInFlightRef.current = false;
+      if (isMountedRef.current) {
+        setIsSyncing(false);
+      }
+    }
+  }, [applyCache, handleApiError, showToast]);
+
+  const handleDiscardFailedOps = useCallback(async () => {
+    if (syncInFlightRef.current || reloginInFlightRef.current) {
+      return;
+    }
+    setErrorMessage(null);
+    try {
+      const updated = await discardFailedOps();
+      if (!isMountedRef.current) {
+        return;
+      }
+      applyCache(updated);
+      showToast("Perubahan gagal dibuang");
+      if (
+        shouldRunSync("background", {
+          powerPaused: powerPausedRef.current,
+          isOnline: navigator.onLine,
+          authExpired: updated.authExpired,
+        })
+      ) {
+        void runSync("background");
+      }
+    } catch (err) {
+      if (isMountedRef.current) {
+        setErrorMessage(`Gagal membuang perubahan: ${String(err)}`);
+      }
+    }
+  }, [applyCache, runSync, showToast]);
 
   const handleRelogin = useCallback(async () => {
     if (reloginInFlightRef.current) {
@@ -1430,6 +1494,10 @@ function App() {
       )
     : (cache?.tasks ?? []);
   const activeTaskCount = countActiveTasks(visibleTasks);
+  const failedTaskIds = useMemo(
+    () => getFailedTaskIds(cache?.failedOps),
+    [cache?.failedOps]
+  );
 
   if (morphPhase === "closed") {
     const badgeLabel =
@@ -1537,6 +1605,7 @@ function App() {
         <StatusBar
           authExpired={cache?.authExpired ?? false}
           offlineQueueCount={cache?.offlineQueue.length ?? 0}
+          failedOpsCount={cache?.failedOps?.length ?? 0}
           isOffline={isOffline}
           isSyncing={isSyncing}
           isPinned={isPinned}
@@ -1548,6 +1617,8 @@ function App() {
           onClose={handleHideClick}
           onRelogin={handleRelogin}
           onHoldWake={cancelAutoPopup}
+          onRetryFailedOps={handleRetryFailedOps}
+          onDiscardFailedOps={handleDiscardFailedOps}
           onDismissError={() => setErrorMessage(null)}
         />
 
@@ -1574,6 +1645,7 @@ function App() {
             activeCategory={activeCategory}
             panelOpenSeq={panelOpenSeq}
             recentAddedTaskId={recentAddedTaskId}
+            failedTaskIds={failedTaskIds}
             flushPendingCompletesSignal={flushCompletesSignal}
             closeOverlaysSignal={closeOverlaysSignal}
             onSelectCategory={handleSelectCategory}

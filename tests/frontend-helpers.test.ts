@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  clampTaskText,
   computeSnoozeDueDate,
   countActiveTasks,
   daysUntilAutoDelete,
+  getFailedTaskIds,
   hasActiveDraftOrTyping,
+  MAX_NOTES_LENGTH,
+  MAX_TITLE_LENGTH,
   parseNoteInlineEdit,
   parseNoteQuickAdd,
   parseTextLinks,
@@ -14,7 +18,7 @@ import {
   shouldPauseAutoClose,
   transitionMorphPhase,
 } from "../src/lib/tauriApi.ts";
-import type { TaskItem } from "../src/types.ts";
+import type { FailedOp, TaskItem } from "../src/types.ts";
 
 function makeTask(overrides: Partial<TaskItem> = {}): TaskItem {
   return {
@@ -453,5 +457,67 @@ describe("parseTextLinks", () => {
     assert.deepEqual(paths, [
       { type: "path", text: "C:\\My", target: "C:\\My" },
     ]);
+  });
+});
+
+describe("getFailedTaskIds", () => {
+  it("extracts tempId for createTask and taskId for other failed ops", () => {
+    const failedOps: FailedOp[] = [
+      {
+        op: {
+          type: "createTask",
+          tempId: "offline-1",
+          projectId: "p1",
+          title: "Gagal",
+          dueDate: null,
+        },
+        reason: "HTTP 400",
+        failedAt: "2026-11-30T03:00:00Z",
+      },
+      {
+        op: {
+          type: "updateTask",
+          projectId: "p1",
+          taskId: "remote-2",
+          title: "Edit",
+        },
+        reason: "HTTP 413",
+        failedAt: "2026-11-30T03:01:00Z",
+      },
+      {
+        op: {
+          type: "completeTask",
+          projectId: "p1",
+          taskId: "remote-3",
+        },
+        reason: "HTTP 403",
+        failedAt: "2026-11-30T03:02:00Z",
+      },
+    ];
+
+    const ids = getFailedTaskIds(failedOps);
+    assert.deepEqual([...ids].sort(), ["offline-1", "remote-2", "remote-3"]);
+    assert.equal(getFailedTaskIds(null).size, 0);
+    assert.equal(getFailedTaskIds(undefined).size, 0);
+  });
+});
+
+describe("clampTaskText", () => {
+  it("clamps title to 1024 and notes to 8192 while preserving null and empty notes", () => {
+    const longTitle = "  " + "a".repeat(MAX_TITLE_LENGTH + 50) + "  ";
+    const longNotes = "  " + "b".repeat(MAX_NOTES_LENGTH + 100) + "  ";
+
+    const clamped = clampTaskText(longTitle, longNotes);
+    assert.equal(clamped.title.length, MAX_TITLE_LENGTH);
+    assert.equal(clamped.notes?.length, MAX_NOTES_LENGTH);
+
+    assert.deepEqual(clampTaskText("  Judul  ", null), {
+      title: "Judul",
+      notes: null,
+    });
+    assert.deepEqual(clampTaskText("Judul", "   "), {
+      title: "Judul",
+      notes: "",
+    });
   });
 });

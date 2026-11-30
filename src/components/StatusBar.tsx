@@ -1,6 +1,7 @@
 interface StatusBarProps {
   authExpired: boolean;
   offlineQueueCount: number;
+  failedOpsCount: number;
   isOffline: boolean;
   isSyncing: boolean;
   isPinned: boolean;
@@ -12,6 +13,8 @@ interface StatusBarProps {
   onClose: () => void;
   onRelogin: () => void;
   onHoldWake: () => void;
+  onRetryFailedOps: () => void;
+  onDiscardFailedOps: () => void;
   onDismissError: () => void;
 }
 
@@ -55,6 +58,7 @@ function formatSyncTooltip(iso: string | null): string {
 export function StatusBar({
   authExpired,
   offlineQueueCount,
+  failedOpsCount,
   isOffline,
   isSyncing,
   isPinned,
@@ -66,6 +70,8 @@ export function StatusBar({
   onClose,
   onRelogin,
   onHoldWake,
+  onRetryFailedOps,
+  onDiscardFailedOps,
   onDismissError,
 }: StatusBarProps) {
   const statusLabel = isSyncing
@@ -82,9 +88,11 @@ export function StatusBar({
 
   const dotColor = isSyncing
     ? "bg-[#b7d4f6]"
-    : isOffline || offlineQueueCount > 0 || authExpired
-      ? "bg-[#f4d18c]"
-      : "bg-[#9ec97f]";
+    : failedOpsCount > 0
+      ? "bg-[#f3b9aa]"
+      : isOffline || offlineQueueCount > 0 || authExpired
+        ? "bg-[#f4d18c]"
+        : "bg-[#9ec97f]";
 
   const todayLabel = formatTodayBadge();
 
@@ -224,6 +232,37 @@ export function StatusBar({
           >
             Tahan
           </button>
+        </div>
+      )}
+
+      {failedOpsCount > 0 && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 rounded-xl bg-[#2a191b] px-2.5 py-1.5 text-xs text-[#f3b9aa]"
+        >
+          <span className="truncate text-[10.5px] font-bold tabular-nums">
+            {failedOpsCount} perubahan gagal
+          </span>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={onRetryFailedOps}
+              disabled={isSyncing}
+              aria-label="Coba lagi perubahan yang gagal"
+              className="rounded-full bg-[#f3b9aa] px-2 py-0.5 text-[10px] font-bold text-[#1e1f22] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
+            >
+              Coba lagi
+            </button>
+            <button
+              type="button"
+              onClick={onDiscardFailedOps}
+              disabled={isSyncing}
+              aria-label="Buang perubahan yang gagal"
+              className="rounded-full bg-[#3e2226] px-2 py-0.5 text-[10px] font-semibold text-[#f3b9aa] transition hover:bg-[#522d32] focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
+            >
+              Buang
+            </button>
+          </div>
         </div>
       )}
 
