@@ -228,6 +228,12 @@ export function onPowerAutoPopup(
   });
 }
 
+export function onWakeToastClicked(handler: () => void): Promise<UnlistenFn> {
+  return listen("wake-toast-clicked", () => {
+    handler();
+  });
+}
+
 export function loadCache(): Promise<AppCache> {
   return invoke<AppCache>("load_cache");
 }

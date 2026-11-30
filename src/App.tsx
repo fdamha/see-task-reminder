@@ -53,6 +53,7 @@ import {
   onTrayReloginGoogle,
   onTraySyncNow,
   onUpdateStatus,
+  onWakeToastClicked,
   openDataFolder,
   openExternalUrl,
   parseNoteQuickAdd,
@@ -1684,6 +1685,7 @@ function App() {
     let unlistenQcClose: (() => void) | undefined;
     let unlistenFocusMode: (() => void) | undefined;
     let unlistenAutoPopup: (() => void) | undefined;
+    let unlistenWakeToastClicked: (() => void) | undefined;
     let unlistenPowerPause: (() => void) | undefined;
     let unlistenPowerResume: (() => void) | undefined;
     let unlistenTraySync: (() => void) | undefined;
@@ -1807,6 +1809,20 @@ function App() {
       }
     });
 
+    onWakeToastClicked(() => {
+      if (!disposed) {
+        cancelClosingMorph();
+        cancelAutoPopup();
+        setActiveCategory("all");
+      }
+    }).then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlistenWakeToastClicked = fn;
+      }
+    });
+
     onPowerSyncPause(() => {
       if (!disposed) {
         powerPausedRef.current = true;
@@ -1902,6 +1918,7 @@ function App() {
       unlistenQcClose?.();
       unlistenFocusMode?.();
       unlistenAutoPopup?.();
+      unlistenWakeToastClicked?.();
       unlistenPowerPause?.();
       unlistenPowerResume?.();
       unlistenTraySync?.();
@@ -1916,6 +1933,7 @@ function App() {
   }, [
     applyMorphEvent,
     cancelAutoPopup,
+    cancelClosingMorph,
     cancelMouseLeaveClose,
     clearCloseAnimTimer,
     clearLongPressTimer,

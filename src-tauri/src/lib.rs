@@ -31,6 +31,7 @@ pub fn run() {
     builder
         .manage(window_ctrl::WindowCtrlState::default())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             window_ctrl::setup(app)?;
             power_watch::start(app.handle().clone());
