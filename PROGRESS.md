@@ -66,6 +66,11 @@ Update this file at the end of every execution session so the next agent (Antigr
 - [x] `npm run tauri build`
 - [x] Add `.exe` shortcut to `shell:startup`
 
+### Phase 9 — v0.2.0: Notch Click-Only, UI Polish & GitHub Auto-Updater (`/grill-me`)
+- [ ] 9.1 Click-only notch (remove 300ms hover-peek, keep 400ms drag & 1.5s mouse-leave auto-close) + notch hover gradient animation (disabled in Focus Mode / reduced-motion)
+- [ ] 9.2 Tiered zone spacing (`12px–14px` + hairline dividers), 180ms-debounced card single-click full subtask expand, and deterministic WCAG AA card color shades per category
+- [ ] 9.3 GitHub in-app background updater (`tauri-plugin-updater` + `tauri-plugin-process`, tray right-click Check/Download + Restart banner) & `.github/workflows/release.yml` (bump to `0.2.0`)
+
 ## Handoff Log
 - **2026-11-28:** Locked full specification via `/grill-me`, documented modular architecture in `rangkuman diskusi.md`, and created cross-agent docs (`AGENTS.md`, `CLAUDE.md`, `PROGRESS.md`).
 - **2026-11-28:** Verified Phase 2 prerequisites (`rustc 1.100.1`, `cargo 1.100.1`, Microsoft C++ Build Tools, WebView2 `158.0.4370.45`). Ready to scaffold Tauri v2 (Phase 3).

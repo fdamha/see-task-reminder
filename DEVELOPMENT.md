@@ -197,6 +197,22 @@ src/
 1. Jalankan `npm run tauri build` untuk mengompilasi `.exe` mandiri.
 2. Tekan `Win + R` -> ketik `shell:startup` -> letakkan *shortcut* `.exe` di folder tersebut agar otomatis berjalan saat Windows menyala.
 
+### Fase 9: v0.2.0 — Notch Klik-Saja, UI Polish & GitHub Auto-Updater (`/grill-me`) — *(Direncanakan)*
+*Kerjakan satu sub-fitur per commit secara berurutan (9.1 → 9.3):*
+1. **9.1 Notch Klik-Saja & Animasi Hover Gradient** (`App.tsx`, `App.css`, `window_ctrl.rs`):
+   - Hapus hover-peek 300ms; notch hanya terbuka saat **klik kiri singkat** (fokus normal), sedangkan **tahan klik kiri ±400ms** tetap untuk drag vertikal notch.
+   - Pertahankan **mouse-leave auto-close 1.5s** seperti perilaku saat ini.
+   - Tambah **animasi gradient / shimmer halus** saat kursor berada di atas notch (mati saat `prefers-reduced-motion` atau **Mode Fokus**).
+   - Di **Mode Fokus (F9)**: Wake 15s popup mati, notch redup & animasi hover gradient mati; klik notch & `Alt+Shift+T` tetap berfungsi normal.
+2. **9.2 UI Polish: Proporsi Zona, Expand Subtask Penuh & Shades Warna Kartu** (`App.tsx`, `App.css`, `ProjectList.tsx`, `StatusBar.tsx`, `tauriApi.ts`, `tests/frontend-helpers.test.ts`):
+   - **Proporsi Zona:** ritme spasi bertingkat (`12px–14px` antar Header → Kategori → Feed → Quick-Add) + pemisah *hairline* tipis; jarak antar kartu di dalam Feed tetap rapat `6px`.
+   - **Expand Subtask Penuh:** *single-click* pada area non-interaktif kartu (Catatan & To-Do yang punya subtask) dengan jeda **~180ms** (dibatalkan jika *double-click* inline edit) men-toggle tampilan subtask penuh multi-baris secara independen per kartu (tanpa ikon tambahan, `cursor-pointer` halus, otomatis kembali ringkas saat panel ditutup).
+   - **Shades Warna Kartu:** 3–4 *shade* pastel terkurasi per warna kategori (semuanya lolos kontras WCAG AA terhadap `#1e1f22`), dipetakan secara deterministik dari `task.id` (+ *tie-breaker* ringan agar kartu bersebelahan tidak kembar), diterapkan **hanya pada kartu di Feed** (tile Kategori & palet klik kanan tetap memakai warna dasar).
+3. **9.3 GitHub In-App Auto-Updater (`tauri-plugin-updater` + Release Workflow)** (`Cargo.toml`, `tauri.conf.json`, `capabilities/default.json`, `lib.rs`, `window_ctrl.rs`, `tauriApi.ts`, `StatusBar.tsx`, `App.tsx`, `.github/workflows/release.yml`):
+   - Pasang `tauri-plugin-updater` & `tauri-plugin-process`, konfigurasi endpoint GitHub Releases (`latest.json`, repo public `fdamha/see-task-reminder`) + *public signing key* di `tauri.conf.json`, dan naikkan versi ke `0.2.0`.
+   - Menu klik kanan System Tray: **"Cek Update"** → jika sudah terbaru tampilkan pesan singkat *"Sudah versi terbaru"*; jika ada versi baru, tampilkan opsi **"Unduh Update vX.Y.Z"** (di tray & banner sidebar) → klik mengunduh & memasang di background (NSIS mode pasif) → selesai tampilkan banner **"Update vX.Y.Z siap · Restart sekarang"** (tanpa auto-restart paksa).
+   - Tambah `.github/workflows/release.yml` (trigger tag `v*`, *private signing key* disimpan di GitHub Repository Secrets).
+
 ---
 
 ## 6. Aturan Main Full Vibecoding
