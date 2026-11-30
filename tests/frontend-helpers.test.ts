@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  applyMoveTaskToList,
   buildCalendarMonthGrid,
   clampTaskText,
+  computeAdjacentReorderTarget,
+  computeMoveTargetForCardDrop,
   computeSnoozeDueDate,
   countActiveTasks,
   countCompletedStats,
@@ -19,6 +22,7 @@ import {
   getFailedTaskIds,
   getNotchUrgency,
   getTaskCardColorHex,
+  getTaskCurrentPreviousId,
   hasActiveDraftOrTyping,
   MAX_NOTES_LENGTH,
   MAX_TITLE_LENGTH,
@@ -1467,5 +1471,132 @@ describe("resolveSwipeAction", () => {
     assert.equal(resolveSwipeAction(50, 0), "none");
     assert.equal(resolveSwipeAction(-50, -10), "none");
     assert.equal(resolveSwipeAction(Number.NaN, 200), "none");
+  });
+});
+
+describe("move & reorder helpers", () => {
+  it("getTaskCurrentPreviousId returns active top-level predecessor in the same project", () => {
+    const tasks: TaskItem[] = [
+      makeTask({ id: "done-0", projectId: "p1", completed: true }),
+      makeTask({ id: "p1-a", projectId: "p1" }),
+      makeTask({ id: "p1-a-sub", projectId: "p1", parentId: "p1-a" }),
+      makeTask({ id: "p1-done", projectId: "p1", completed: true }),
+      makeTask({ id: "p1-b", projectId: "p1" }),
+      makeTask({ id: "p2-x", projectId: "p2" }),
+    ];
+
+    assert.equal(getTaskCurrentPreviousId(tasks, "p1-a"), null);
+    assert.equal(getTaskCurrentPreviousId(tasks, "p1-b"), "p1-a");
+    assert.equal(getTaskCurrentPreviousId(tasks, "p2-x"), null);
+    assert.equal(getTaskCurrentPreviousId(tasks, "missing"), null);
+  });
+
+  it("computeMoveTargetForCardDrop computes same-list and cross-list moves and suppresses no-ops", () => {
+    const visible: TaskItem[] = [
+      makeTask({ id: "p1-a", projectId: "p1" }),
+      makeTask({ id: "p1-b", projectId: "p1" }),
+      makeTask({ id: "p1-c", projectId: "p1" }),
+      makeTask({ id: "p2-x", projectId: "p2" }),
+      makeTask({ id: "p2-y", projectId: "p2" }),
+    ];
+
+    // Self or missing targets -> null
+    assert.equal(computeMoveTargetForCardDrop(visible, "p1-a", "p1-a", "after"), null);
+    assert.equal(computeMoveTargetForCardDrop(visible, "p1-a", "missing", "after"), null);
+
+    // No-op moves -> null
+    assert.equal(computeMoveTargetForCardDrop(visible, "p1-a", "p1-b", "before"), null);
+    assert.equal(computeMoveTargetForCardDrop(visible, "p1-b", "p1-a", "after"), null);
+
+    // Same-list moves
+    assert.deepEqual(computeMoveTargetForCardDrop(visible, "p1-c", "p1-a", "before"), {
+      destinationProjectId: null,
+      previousTaskId: null,
+    });
+    assert.deepEqual(computeMoveTargetForCardDrop(visible, "p1-a", "p1-b", "after"), {
+      destinationProjectId: null,
+      previousTaskId: "p1-b",
+    });
+    assert.deepEqual(computeMoveTargetForCardDrop(visible, "p1-c", "p1-b", "before"), {
+      destinationProjectId: null,
+      previousTaskId: "p1-a",
+    });
+
+    // Cross-list moves (in Semua tab)
+    assert.deepEqual(computeMoveTargetForCardDrop(visible, "p1-b", "p2-x", "before"), {
+      destinationProjectId: "p2",
+      previousTaskId: null,
+    });
+    assert.deepEqual(computeMoveTargetForCardDrop(visible, "p1-b", "p2-x", "after"), {
+      destinationProjectId: "p2",
+      previousTaskId: "p2-x",
+    });
+    assert.deepEqual(computeMoveTargetForCardDrop(visible, "p2-y", "p1-b", "before"), {
+      destinationProjectId: "p1",
+      previousTaskId: "p1-a",
+    });
+  });
+
+  it("computeAdjacentReorderTarget moves one step up or down across visible cards", () => {
+    const visible: TaskItem[] = [
+      makeTask({ id: "t1", projectId: "p1" }),
+      makeTask({ id: "t2", projectId: "p1" }),
+      makeTask({ id: "t3", projectId: "p2" }),
+    ];
+
+    assert.equal(computeAdjacentReorderTarget(visible, "t1", "up"), null);
+    assert.equal(computeAdjacentReorderTarget(visible, "t3", "down"), null);
+    assert.deepEqual(computeAdjacentReorderTarget(visible, "t2", "up"), {
+      destinationProjectId: null,
+      previousTaskId: null,
+    });
+    assert.deepEqual(computeAdjacentReorderTarget(visible, "t1", "down"), {
+      destinationProjectId: null,
+      previousTaskId: "t2",
+    });
+    assert.deepEqual(computeAdjacentReorderTarget(visible, "t3", "up"), {
+      destinationProjectId: "p1",
+      previousTaskId: "t1",
+    });
+  });
+
+  it("applyMoveTaskToList repositions parent and subtasks and updates projectId on cross-list move", () => {
+    const tasks: TaskItem[] = [
+      makeTask({ id: "p1-a", projectId: "p1" }),
+      makeTask({ id: "p1-a-sub", projectId: "p1", parentId: "p1-a" }),
+      makeTask({ id: "p1-b", projectId: "p1" }),
+      makeTask({ id: "p2-x", projectId: "p2" }),
+      makeTask({ id: "p2-y", projectId: "p2" }),
+    ];
+
+    const reordered = applyMoveTaskToList(tasks, "p1-b", null, null);
+    assert.deepEqual(
+      reordered.map((t) => t.id),
+      ["p1-b", "p1-a", "p1-a-sub", "p2-x", "p2-y"]
+    );
+
+    const movedCrossList = applyMoveTaskToList(reordered, "p1-a", "p2", "p2-x");
+    assert.deepEqual(
+      movedCrossList.map((t) => [t.id, t.projectId]),
+      [
+        ["p1-b", "p1"],
+        ["p2-x", "p2"],
+        ["p1-a", "p2"],
+        ["p1-a-sub", "p2"],
+        ["p2-y", "p2"],
+      ]
+    );
+
+    const movedToEmpty = applyMoveTaskToList(movedCrossList, "p1-b", "p3", null);
+    assert.deepEqual(
+      movedToEmpty.map((t) => [t.id, t.projectId]),
+      [
+        ["p2-x", "p2"],
+        ["p1-a", "p2"],
+        ["p1-a-sub", "p2"],
+        ["p2-y", "p2"],
+        ["p1-b", "p3"],
+      ]
+    );
   });
 });

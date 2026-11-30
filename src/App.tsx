@@ -7,6 +7,7 @@ import { ProjectList } from "./components/ProjectList";
 import { QuickAdd, type QuickAddSubmitOptions } from "./components/QuickAdd";
 import { StatusBar } from "./components/StatusBar";
 import {
+  applyMoveTaskToList,
   checkForUpdate,
   closeQuickCapture,
   coalescePendingSync,
@@ -31,6 +32,7 @@ import {
   getNotchUrgency,
   getPinned,
   getSidebarOpen,
+  getTaskCurrentPreviousId,
   getUpdateState,
   googleLogin,
   hasActiveDraftOrTyping,
@@ -42,6 +44,7 @@ import {
   MAX_STARRED_TASKS,
   MAX_TITLE_LENGTH,
   moveNotchToCursor,
+  moveTask,
   onFocusModeChanged,
   onPowerAutoPopup,
   onPowerSyncPause,
@@ -444,10 +447,22 @@ function App() {
                   remainingTempIds.add(failed.op.tempId);
                 }
               }
-              const flushedCreates = prevSnapshot.offlineQueue.filter(
-                (op) =>
-                  op.type === "createTask" && !remainingTempIds.has(op.tempId)
-              );
+              const flushedCreates = prevSnapshot.offlineQueue
+                .filter(
+                  (op) =>
+                    op.type === "createTask" && !remainingTempIds.has(op.tempId)
+                )
+                .map((op) => {
+                  if (op.type !== "createTask") {
+                    return op;
+                  }
+                  const localTask = prevSnapshot.tasks.find(
+                    (t) => t.id === op.tempId
+                  );
+                  return localTask
+                    ? { ...op, projectId: localTask.projectId }
+                    : op;
+                });
               const changed = detectExternalTaskChanges(
                 prevSnapshot.tasks,
                 updated.tasks,
@@ -1203,6 +1218,129 @@ function App() {
       );
     },
     [handleUpdateTask]
+  );
+
+  const handleMoveTask = useCallback(
+    async (
+      task: TaskItem,
+      destinationProjectId: string | null,
+      previousTaskId: string | null,
+      options?: { skipUndoToast?: boolean }
+    ): Promise<boolean> => {
+      const current = cacheRef.current;
+      if (!current) {
+        return false;
+      }
+      const normalizedDest =
+        destinationProjectId && destinationProjectId !== task.projectId
+          ? destinationProjectId
+          : null;
+      const prevLocation = {
+        projectId: task.projectId,
+        previousTaskId: getTaskCurrentPreviousId(
+          visibleTasksRef.current,
+          task.id
+        ),
+      };
+      if (
+        normalizedDest === null &&
+        previousTaskId === prevLocation.previousTaskId
+      ) {
+        return false;
+      }
+      if (!options?.skipUndoToast) {
+        commitActiveUndoToastRef.current();
+      }
+
+      const latestBeforeMove = cacheRef.current ?? current;
+      const optimisticTasks = applyMoveTaskToList(
+        latestBeforeMove.tasks,
+        task.id,
+        normalizedDest,
+        previousTaskId
+      );
+      applyCache({ ...latestBeforeMove, tasks: optimisticTasks });
+      setErrorMessage(null);
+
+      const wasLocalOnlyQueue =
+        latestBeforeMove.offlineQueue.some(
+          (op) =>
+            op.type === "createTask" &&
+            (op.tempId === task.id || op.tempId === previousTaskId)
+        ) ||
+        (latestBeforeMove.failedOps ?? []).some(
+          (item) =>
+            item.op.type === "createTask" && item.op.tempId === task.id
+        );
+
+      try {
+        const result = await moveTask(
+          task.projectId,
+          task.id,
+          normalizedDest,
+          previousTaskId
+        );
+        if (!isMountedRef.current) {
+          return true;
+        }
+        applyWriteResult(result, { skipOnlineReset: wasLocalOnlyQueue });
+        if (result.queuedOffline && wasLocalOnlyQueue && navigator.onLine) {
+          setIsOffline(false);
+        }
+
+        if (!options?.skipUndoToast) {
+          const targetProjectAfterMove = normalizedDest ?? task.projectId;
+          const revertDest =
+            normalizedDest !== null ? prevLocation.projectId : null;
+          const movedTaskAfter =
+            result.cache.tasks.find((t) => t.id === task.id) ?? {
+              ...task,
+              projectId: targetProjectAfterMove,
+            };
+          const undoLabel =
+            normalizedDest !== null ? "Tugas dipindahkan" : "Urutan diubah";
+          pushUndoToast({
+            kind: "move",
+            label: undoLabel,
+            onCommit: () => {
+              flushPendingSync();
+            },
+            onUndo: () => {
+              void handleMoveTask(
+                movedTaskAfter,
+                revertDest,
+                prevLocation.previousTaskId,
+                { skipUndoToast: true }
+              );
+            },
+          });
+        }
+        return true;
+      } catch (err) {
+        if (!isMountedRef.current) {
+          return false;
+        }
+        loadCache().then(applyCache).catch(() => {});
+        if (isNotFoundError(err)) {
+          showToast("Item sudah dihapus di Google Tasks");
+          return false;
+        }
+        handleApiError("Gagal memindahkan tugas", err);
+        return false;
+      } finally {
+        if (options?.skipUndoToast || activeUndoToastRef.current === null) {
+          flushPendingSync();
+        }
+      }
+    },
+    [
+      applyCache,
+      applyWriteResult,
+      flushPendingSync,
+      handleApiError,
+      pushUndoToast,
+      showToast,
+    ]
   );
 
   const handleOpenExternalUrl = useCallback(
@@ -2977,6 +3115,7 @@ function App() {
               onDeleteSubtask={handleDeleteSubtask}
               onRequestDeleteTask={handleRequestDeleteTask}
               onUpdateTask={handleUpdateTask}
+              onMoveTask={handleMoveTask}
               onSnoozeTask={handleSnoozeTask}
               onSetTaskDueDate={handleSetTaskDueDate}
               onOpenUrl={handleOpenExternalUrl}

@@ -308,6 +308,12 @@
   animation: syncRingSpin 900ms linear infinite;
 }
 
+.is-dragging-card,
+.is-dragging-card * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+
 .bento-scroll {
   scrollbar-width: none;
 }

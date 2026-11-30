@@ -131,8 +131,82 @@ fn is_op_referencing_task(op: &OfflineOp, task_id: &str) -> bool {
             | OfflineOp::UncompleteTask { task_id: existing, .. }
             | OfflineOp::DeleteTask { task_id: existing, .. }
             | OfflineOp::UpdateTask { task_id: existing, .. }
+            | OfflineOp::MoveTask { task_id: existing, .. }
             if existing == task_id
     )
+}
+
+pub fn clear_previous_task_id_refs(queue: &mut [OfflineOp], deleted_task_id: &str) {
+    for op in queue.iter_mut() {
+        if let OfflineOp::MoveTask {
+            previous_task_id, ..
+        } = op
+        {
+            if previous_task_id.as_deref() == Some(deleted_task_id) {
+                *previous_task_id = None;
+            }
+        }
+    }
+}
+
+fn clear_previous_task_id_refs_in_failed(failed_ops: &mut [FailedOp], deleted_task_id: &str) {
+    for item in failed_ops.iter_mut() {
+        if let OfflineOp::MoveTask {
+            previous_task_id, ..
+        } = &mut item.op
+        {
+            if previous_task_id.as_deref() == Some(deleted_task_id) {
+                *previous_task_id = None;
+            }
+        }
+    }
+}
+
+pub fn update_queued_ops_project_for_task(
+    queue: &mut [OfflineOp],
+    target_task_id: &str,
+    from_project_id: &str,
+    to_project_id: &str,
+) {
+    if from_project_id == to_project_id {
+        return;
+    }
+    for op in queue.iter_mut() {
+        match op {
+            OfflineOp::CreateTask {
+                project_id,
+                parent_id: Some(pid),
+                ..
+            } if pid == target_task_id && project_id == from_project_id => {
+                *project_id = to_project_id.to_string();
+            }
+            OfflineOp::CompleteTask {
+                project_id,
+                task_id,
+            }
+            | OfflineOp::UncompleteTask {
+                project_id,
+                task_id,
+            }
+            | OfflineOp::DeleteTask {
+                project_id,
+                task_id,
+            }
+            | OfflineOp::UpdateTask {
+                project_id,
+                task_id,
+                ..
+            }
+            | OfflineOp::MoveTask {
+                project_id,
+                task_id,
+                ..
+            } if task_id == target_task_id && project_id == from_project_id => {
+                *project_id = to_project_id.to_string();
+            }
+            _ => {}
+        }
+    }
 }
 
 fn remove_pending_offline_create(queue: &mut Vec<OfflineOp>, task_id: &str) -> bool {
@@ -142,6 +216,7 @@ fn remove_pending_offline_create(queue: &mut Vec<OfflineOp>, task_id: &str) -> b
         queue.remove(pos);
         // Drop offline subtasks and queued edits targeting this cancelled parent.
         queue.retain(|op| !is_op_referencing_task(op, task_id));
+        clear_previous_task_id_refs(queue, task_id);
         true
     } else {
         false
@@ -154,6 +229,7 @@ fn remove_failed_offline_create(failed_ops: &mut Vec<FailedOp>, task_id: &str) -
     }) {
         failed_ops.remove(pos);
         failed_ops.retain(|item| !is_op_referencing_task(&item.op, task_id));
+        clear_previous_task_id_refs_in_failed(failed_ops, task_id);
         true
     } else {
         false
@@ -257,6 +333,107 @@ pub fn enqueue_update(
     });
 }
 
+pub fn enqueue_move(
+    queue: &mut Vec<OfflineOp>,
+    id: String,
+    project_id: String,
+    task_id: String,
+    destination_project_id: Option<String>,
+    previous_task_id: Option<String>,
+) {
+    let dest = destination_project_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && s != &project_id);
+    let prev = previous_task_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    queue.push(OfflineOp::MoveTask {
+        id,
+        project_id,
+        task_id,
+        destination_project_id: dest,
+        previous_task_id: prev,
+    });
+}
+
+pub fn apply_move_task_to_cache(
+    tasks: &mut Vec<TaskItem>,
+    task_id: &str,
+    destination_project_id: Option<&str>,
+    previous_task_id: Option<&str>,
+) -> bool {
+    let Some(source_idx) = tasks.iter().position(|t| t.id == task_id) else {
+        return false;
+    };
+    let source_project_id = tasks[source_idx].project_id.clone();
+    let target_project_id = destination_project_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != source_project_id.as_str())
+        .map(str::to_string)
+        .unwrap_or_else(|| source_project_id.clone());
+
+    let mut moved_ids = std::collections::HashSet::new();
+    moved_ids.insert(task_id.to_string());
+    loop {
+        let mut added = false;
+        for t in tasks.iter() {
+            if let Some(ref pid) = t.parent_id {
+                if moved_ids.contains(pid) && moved_ids.insert(t.id.clone()) {
+                    added = true;
+                }
+            }
+        }
+        if !added {
+            break;
+        }
+    }
+
+    let mut moved_block = Vec::new();
+    let mut remaining = Vec::with_capacity(tasks.len());
+    for mut task in tasks.drain(..) {
+        if moved_ids.contains(&task.id) {
+            if task.id == task_id {
+                task.parent_id = None;
+            }
+            task.project_id = target_project_id.clone();
+            moved_block.push(task);
+        } else {
+            remaining.push(task);
+        }
+    }
+
+    let prev_id = previous_task_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != task_id);
+
+    let insert_idx = if let Some(prev) = prev_id {
+        if let Some(prev_idx) = remaining
+            .iter()
+            .position(|t| t.id == prev && t.project_id == target_project_id)
+        {
+            let mut idx = prev_idx + 1;
+            while idx < remaining.len() && remaining[idx].parent_id.as_deref() == Some(prev) {
+                idx += 1;
+            }
+            idx
+        } else {
+            remaining
+                .iter()
+                .position(|t| t.project_id == target_project_id)
+                .unwrap_or(remaining.len())
+        }
+    } else {
+        remaining
+            .iter()
+            .position(|t| t.project_id == target_project_id)
+            .unwrap_or(remaining.len())
+    };
+
+    remaining.splice(insert_idx..insert_idx, moved_block);
+    *tasks = remaining;
+    true
+}
+
 pub fn remap_offline_op_ids(op: &OfflineOp, id_remap: &HashMap<String, String>) -> OfflineOp {
     match op.clone() {
         OfflineOp::CreateTask {
@@ -307,6 +484,20 @@ pub fn remap_offline_op_ids(op: &OfflineOp, id_remap: &HashMap<String, String>) 
             title,
             notes,
             due,
+        },
+        OfflineOp::MoveTask {
+            id,
+            project_id,
+            task_id,
+            destination_project_id,
+            previous_task_id,
+        } => OfflineOp::MoveTask {
+            id,
+            project_id,
+            task_id: id_remap.get(&task_id).cloned().unwrap_or(task_id),
+            destination_project_id,
+            previous_task_id: previous_task_id
+                .map(|pid| id_remap.get(&pid).cloned().unwrap_or(pid)),
         },
     }
 }
@@ -377,6 +568,36 @@ pub fn enqueue_delete(queue: &mut Vec<OfflineOp>, project_id: String, task_id: S
         return;
     }
 
+    // Preserve the pre-move server list ID if a queued cross-list MoveTask is about to be dropped.
+    let server_project_id = queue
+        .iter()
+        .find_map(|op| match op {
+            OfflineOp::MoveTask {
+                project_id: op_pid,
+                task_id: existing,
+                ..
+            }
+            | OfflineOp::UpdateTask {
+                project_id: op_pid,
+                task_id: existing,
+                ..
+            }
+            | OfflineOp::CompleteTask {
+                project_id: op_pid,
+                task_id: existing,
+            }
+            | OfflineOp::UncompleteTask {
+                project_id: op_pid,
+                task_id: existing,
+            }
+            | OfflineOp::DeleteTask {
+                project_id: op_pid,
+                task_id: existing,
+            } if existing == &task_id => Some(op_pid.clone()),
+            _ => None,
+        })
+        .unwrap_or(project_id);
+
     drop_queued_child_creates(queue, &task_id);
     queue.retain(|op| {
         !matches!(
@@ -384,16 +605,18 @@ pub fn enqueue_delete(queue: &mut Vec<OfflineOp>, project_id: String, task_id: S
             OfflineOp::CompleteTask { task_id: existing, .. }
                 | OfflineOp::UncompleteTask { task_id: existing, .. }
                 | OfflineOp::UpdateTask { task_id: existing, .. }
+                | OfflineOp::MoveTask { task_id: existing, .. }
                 if existing == &task_id
         )
     });
+    clear_previous_task_id_refs(queue, &task_id);
 
     let already_queued = queue.iter().any(|op| {
         matches!(op, OfflineOp::DeleteTask { task_id: existing, .. } if existing == &task_id)
     });
     if !already_queued {
         queue.push(OfflineOp::DeleteTask {
-            project_id,
+            project_id: server_project_id,
             task_id,
         });
     }
@@ -424,9 +647,11 @@ pub fn cancel_offline_create_in_dir(
     cache
         .offline_queue
         .retain(|op| !is_op_referencing_task(op, task_id));
+    clear_previous_task_id_refs(&mut cache.offline_queue, task_id);
     cache
         .failed_ops
         .retain(|item| !is_op_referencing_task(&item.op, task_id));
+    clear_previous_task_id_refs_in_failed(&mut cache.failed_ops, task_id);
     remove_task_and_children(&mut cache.tasks, task_id);
     prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
     write_cache_unlocked(dir, &cache)?;
@@ -474,6 +699,19 @@ fn apply_offline_op(tasks: &mut Vec<TaskItem>, op: &OfflineOp) {
         } => {
             apply_task_update(tasks, task_id, title, notes, due);
         }
+        OfflineOp::MoveTask {
+            task_id,
+            destination_project_id,
+            previous_task_id,
+            ..
+        } => {
+            apply_move_task_to_cache(
+                tasks,
+                task_id,
+                destination_project_id.as_deref(),
+                previous_task_id.as_deref(),
+            );
+        }
     }
 }
 
@@ -506,16 +744,10 @@ pub fn discard_failed_ops_in_dir(dir: &Path) -> Result<AppCache, String> {
         for item in discarded {
             if let OfflineOp::CreateTask { temp_id, .. } = item.op {
                 drop_queued_child_creates(&mut cache.offline_queue, &temp_id);
-                cache.offline_queue.retain(|op| {
-                    !matches!(
-                        op,
-                        OfflineOp::CompleteTask { task_id, .. }
-                            | OfflineOp::UncompleteTask { task_id, .. }
-                            | OfflineOp::DeleteTask { task_id, .. }
-                            | OfflineOp::UpdateTask { task_id, .. }
-                            if task_id == &temp_id
-                    )
-                });
+                cache
+                    .offline_queue
+                    .retain(|op| !is_op_referencing_task(op, &temp_id));
+                clear_previous_task_id_refs(&mut cache.offline_queue, &temp_id);
                 remove_task_and_children(&mut cache.tasks, &temp_id);
             }
         }
@@ -554,13 +786,18 @@ pub fn set_project_color_in_dir(
     })
 }
 
-fn op_project_id(op: &OfflineOp) -> &str {
+fn op_references_project(op: &OfflineOp, project_id: &str) -> bool {
     match op {
-        OfflineOp::CreateTask { project_id, .. }
-        | OfflineOp::CompleteTask { project_id, .. }
-        | OfflineOp::UncompleteTask { project_id, .. }
-        | OfflineOp::DeleteTask { project_id, .. }
-        | OfflineOp::UpdateTask { project_id, .. } => project_id,
+        OfflineOp::MoveTask {
+            project_id: src,
+            destination_project_id,
+            ..
+        } => src == project_id || destination_project_id.as_deref() == Some(project_id),
+        OfflineOp::CreateTask { project_id: pid, .. }
+        | OfflineOp::CompleteTask { project_id: pid, .. }
+        | OfflineOp::UncompleteTask { project_id: pid, .. }
+        | OfflineOp::DeleteTask { project_id: pid, .. }
+        | OfflineOp::UpdateTask { project_id: pid, .. } => pid == project_id,
     }
 }
 
@@ -575,10 +812,10 @@ pub fn remove_project_from_cache_in_dir(
         cache.expanded_projects.remove(project_id);
         cache
             .offline_queue
-            .retain(|op| op_project_id(op) != project_id);
+            .retain(|op| !op_references_project(op, project_id));
         cache
             .failed_ops
-            .retain(|item| op_project_id(&item.op) != project_id);
+            .retain(|item| !op_references_project(&item.op, project_id));
         if cache.last_used_project_id.as_deref() == Some(project_id) {
             cache.last_used_project_id = cache.projects.first().map(|p| p.id.clone());
         }
@@ -1884,6 +2121,277 @@ mod tests {
             .expect("cancel offline create")
             .expect("cache updated");
         assert!(updated.starred_task_ids.is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn make_test_task(id: &str, project_id: &str, parent_id: Option<&str>) -> TaskItem {
+        TaskItem {
+            id: id.to_string(),
+            project_id: project_id.to_string(),
+            title: format!("Task {id}"),
+            notes: None,
+            due_date: None,
+            parent_id: parent_id.map(str::to_string),
+            completed: false,
+            completed_at: None,
+        }
+    }
+
+    #[test]
+    fn move_task_offline_op_roundtrip_and_missing_id_deserialization() {
+        let dir = make_temp_dir("move_task_roundtrip");
+        let cache = AppCache {
+            offline_queue: vec![
+                OfflineOp::MoveTask {
+                    id: "move-1".to_string(),
+                    project_id: "p1".to_string(),
+                    task_id: "t1".to_string(),
+                    destination_project_id: Some("p2".to_string()),
+                    previous_task_id: None,
+                },
+                OfflineOp::MoveTask {
+                    id: "move-2".to_string(),
+                    project_id: "p2".to_string(),
+                    task_id: "t2".to_string(),
+                    destination_project_id: None,
+                    previous_task_id: Some("t1".to_string()),
+                },
+            ],
+            ..AppCache::default()
+        };
+
+        save_cache_to_dir(&dir, &cache).expect("save cache with move ops");
+        let loaded = load_cache_from_dir(&dir).expect("reload cache");
+        assert_eq!(loaded.offline_queue, cache.offline_queue);
+
+        let partial_json = r#"{
+            "offlineQueue": [{
+                "type": "moveTask",
+                "projectId": "p1",
+                "taskId": "t1",
+                "destinationProjectId": "p2",
+                "previousTaskId": "t0"
+            }]
+        }"#;
+        fs::write(dir.join(CACHE_FILE_NAME), partial_json).expect("write partial json");
+        let partial = load_cache_from_dir(&dir).expect("load partial move op");
+        assert_eq!(
+            partial.offline_queue,
+            vec![OfflineOp::MoveTask {
+                id: String::new(),
+                project_id: "p1".to_string(),
+                task_id: "t1".to_string(),
+                destination_project_id: Some("p2".to_string()),
+                previous_task_id: Some("t0".to_string()),
+            }]
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn apply_pending_offline_ops_handles_same_list_reorder_and_cross_list_move() {
+        let mut tasks = vec![
+            make_test_task("p1-a", "p1", None),
+            make_test_task("p1-a-sub", "p1", Some("p1-a")),
+            make_test_task("p1-b", "p1", None),
+            make_test_task("p1-c", "p1", None),
+            make_test_task("p2-x", "p2", None),
+            make_test_task("p2-y", "p2", None),
+        ];
+
+        let queue = vec![
+            // Same-list reorder: move p1-c to the top of p1
+            OfflineOp::MoveTask {
+                id: "m1".to_string(),
+                project_id: "p1".to_string(),
+                task_id: "p1-c".to_string(),
+                destination_project_id: None,
+                previous_task_id: None,
+            },
+            // Cross-list move: move p1-a (with subtask p1-a-sub) to p2 after p2-x
+            OfflineOp::MoveTask {
+                id: "m2".to_string(),
+                project_id: "p1".to_string(),
+                task_id: "p1-a".to_string(),
+                destination_project_id: Some("p2".to_string()),
+                previous_task_id: Some("p2-x".to_string()),
+            },
+        ];
+
+        apply_pending_offline_ops(&mut tasks, &queue);
+        let summary: Vec<(&str, &str)> = tasks
+            .iter()
+            .map(|t| (t.id.as_str(), t.project_id.as_str()))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("p1-c", "p1"),
+                ("p1-b", "p1"),
+                ("p2-x", "p2"),
+                ("p1-a", "p2"),
+                ("p1-a-sub", "p2"),
+                ("p2-y", "p2"),
+            ]
+        );
+
+        // Move into an empty project p3 and verify apply_failed_ops uses the same handler.
+        let failed = vec![FailedOp {
+            op: OfflineOp::MoveTask {
+                id: "m3".to_string(),
+                project_id: "p2".to_string(),
+                task_id: "p2-y".to_string(),
+                destination_project_id: Some("p3".to_string()),
+                previous_task_id: None,
+            },
+            reason: "HTTP 400".to_string(),
+            failed_at: "2026-12-01T00:00:00Z".to_string(),
+        }];
+        apply_failed_ops(&mut tasks, &failed);
+        let moved_y = tasks.iter().find(|t| t.id == "p2-y").unwrap();
+        assert_eq!(moved_y.project_id, "p3");
+        assert_eq!(tasks.last().unwrap().id, "p2-y");
+    }
+
+    #[test]
+    fn remap_offline_op_ids_remaps_both_task_id_and_previous_task_id_on_move_task() {
+        let mut remap = HashMap::new();
+        remap.insert("offline-1".to_string(), "real-1".to_string());
+        remap.insert("offline-prev".to_string(), "real-prev".to_string());
+
+        let op = OfflineOp::MoveTask {
+            id: "move-1".to_string(),
+            project_id: "p1".to_string(),
+            task_id: "offline-1".to_string(),
+            destination_project_id: Some("p2".to_string()),
+            previous_task_id: Some("offline-prev".to_string()),
+        };
+
+        assert_eq!(
+            remap_offline_op_ids(&op, &remap),
+            OfflineOp::MoveTask {
+                id: "move-1".to_string(),
+                project_id: "p1".to_string(),
+                task_id: "real-1".to_string(),
+                destination_project_id: Some("p2".to_string()),
+                previous_task_id: Some("real-prev".to_string()),
+            }
+        );
+    }
+
+    #[test]
+    fn enqueue_delete_and_cancel_offline_create_clean_up_move_tasks_and_previous_refs() {
+        let mut queue = Vec::new();
+        enqueue_move(
+            &mut queue,
+            "m1".to_string(),
+            "p1".to_string(),
+            "remote-1".to_string(),
+            Some("p2".to_string()),
+            None,
+        );
+        enqueue_move(
+            &mut queue,
+            "m2".to_string(),
+            "p2".to_string(),
+            "remote-2".to_string(),
+            None,
+            Some("remote-1".to_string()),
+        );
+
+        // Deleting remote-1 drops its cross-list move, targets server project p1, and clears previous_task_id on remote-2.
+        enqueue_delete(&mut queue, "p2".to_string(), "remote-1".to_string());
+        assert_eq!(
+            queue,
+            vec![
+                OfflineOp::MoveTask {
+                    id: "m2".to_string(),
+                    project_id: "p2".to_string(),
+                    task_id: "remote-2".to_string(),
+                    destination_project_id: None,
+                    previous_task_id: None,
+                },
+                OfflineOp::DeleteTask {
+                    project_id: "p1".to_string(),
+                    task_id: "remote-1".to_string(),
+                },
+            ]
+        );
+
+        // Cancelling an offline-created task drops its MoveTask and clears previous_task_id refs on other MoveTasks.
+        let dir = make_temp_dir("cancel_move_refs");
+        let seed = AppCache {
+            projects: vec![
+                Project {
+                    id: "p1".to_string(),
+                    title: "Satu".to_string(),
+                },
+                Project {
+                    id: "p2".to_string(),
+                    title: "Dua".to_string(),
+                },
+            ],
+            tasks: vec![
+                make_test_task("offline-1", "p2", None),
+                make_test_task("remote-2", "p2", None),
+            ],
+            offline_queue: vec![
+                OfflineOp::CreateTask {
+                    temp_id: "offline-1".to_string(),
+                    project_id: "p1".to_string(),
+                    title: "Draft".to_string(),
+                    due_date: None,
+                    notes: None,
+                    parent_id: None,
+                },
+                OfflineOp::MoveTask {
+                    id: "m-off".to_string(),
+                    project_id: "p1".to_string(),
+                    task_id: "offline-1".to_string(),
+                    destination_project_id: Some("p2".to_string()),
+                    previous_task_id: None,
+                },
+                OfflineOp::MoveTask {
+                    id: "m-rem".to_string(),
+                    project_id: "p2".to_string(),
+                    task_id: "remote-2".to_string(),
+                    destination_project_id: None,
+                    previous_task_id: Some("offline-1".to_string()),
+                },
+            ],
+            ..AppCache::default()
+        };
+        save_cache_to_dir(&dir, &seed).expect("save seed");
+
+        let cancelled = cancel_offline_create_in_dir(&dir, "offline-1")
+            .expect("cancel offline create")
+            .expect("cache updated");
+        assert_eq!(
+            cancelled.offline_queue,
+            vec![OfflineOp::MoveTask {
+                id: "m-rem".to_string(),
+                project_id: "p2".to_string(),
+                task_id: "remote-2".to_string(),
+                destination_project_id: None,
+                previous_task_id: None,
+            }]
+        );
+
+        // Removing project p2 also removes queued MoveTasks referencing p2 as source or destination.
+        let mut proj_seed = cancelled.clone();
+        proj_seed.offline_queue.push(OfflineOp::MoveTask {
+            id: "m-to-p2".to_string(),
+            project_id: "p1".to_string(),
+            task_id: "remote-9".to_string(),
+            destination_project_id: Some("p2".to_string()),
+            previous_task_id: None,
+        });
+        save_cache_to_dir(&dir, &proj_seed).expect("save proj seed");
+        let after_proj_del =
+            remove_project_from_cache_in_dir(&dir, "p2").expect("remove project p2");
+        assert!(after_proj_del.offline_queue.is_empty());
 
         let _ = fs::remove_dir_all(&dir);
     }

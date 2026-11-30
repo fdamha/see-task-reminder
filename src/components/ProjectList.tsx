@@ -10,10 +10,13 @@ import {
 import {
   buildCalendarMonthGrid,
   clampTaskText,
+  computeAdjacentReorderTarget,
+  computeMoveTargetForCardDrop,
   computeSnoozeDueDate,
   daysUntilAutoDelete,
   didCompleteLastSubtask,
   evaluateSwipeMove,
+  exceededPointerSlop,
   formatMonthYearId,
   getLocalDateString,
   getTaskCardColorHex,
@@ -66,6 +69,11 @@ interface ProjectListProps {
     taskId: string,
     patch: UpdateTaskPatch
   ) => Promise<boolean>;
+  onMoveTask: (
+    task: TaskItem,
+    destinationProjectId: string | null,
+    previousTaskId: string | null
+  ) => Promise<boolean> | void;
   onSnoozeTask: (task: TaskItem, choice: SnoozeChoice) => void | Promise<void>;
   onSetTaskDueDate: (
     task: TaskItem,
@@ -135,16 +143,21 @@ const CALENDAR_WEEKDAYS_ID = [
 ] as const;
 
 const EXPAND_IGNORE_SELECTOR =
-  "a, button, input, textarea, [contenteditable], [data-no-expand]";
+  "a, button, input, textarea, [contenteditable], [data-no-expand], [data-drag-handle]";
 const SWIPE_IGNORE_SELECTOR =
-  "button, a, input, textarea, [contenteditable]";
+  "button, a, input, textarea, [contenteditable], [data-drag-handle]";
 
 function isInteractiveTarget(target: EventTarget | null): boolean {
   return (
     target instanceof Element &&
-    Boolean(target.closest("a, button, input, textarea"))
+    Boolean(target.closest("a, button, input, textarea, [data-drag-handle]"))
   );
 }
+
+type DragDropTarget =
+  | { kind: "category"; projectId: string; title: string }
+  | { kind: "card"; taskId: string; edge: "before" | "after" }
+  | null;
 
 const SHORT_MONTHS = [
   "Jan",
@@ -204,26 +217,6 @@ function formatDueBadge(
   return { label: formatted, urgency };
 }
 
-function sortActiveTasks(list: TaskItem[], today: string): TaskItem[] {
-  const rank: Record<DateUrgency, number> = {
-    overdue: 0,
-    today: 1,
-    future: 2,
-    none: 3,
-  };
-  return [...list].sort((a, b) => {
-    const ua = getDateUrgency(a.dueDate, today);
-    const ub = getDateUrgency(b.dueDate, today);
-    if (rank[ua] !== rank[ub]) {
-      return rank[ua] - rank[ub];
-    }
-    if (a.dueDate && b.dueDate && a.dueDate !== b.dueDate) {
-      return a.dueDate.localeCompare(b.dueDate);
-    }
-    return a.title.localeCompare(b.title);
-  });
-}
-
 function sortCompletedTasks(list: TaskItem[]): TaskItem[] {
   return [...list].sort((a, b) => {
     const ta = a.completedAt ? Date.parse(a.completedAt) : 0;
@@ -264,6 +257,7 @@ export function ProjectList({
   onToggleStarTask,
   onFocusStarredTask,
   onUpdateTask,
+  onMoveTask,
   onSnoozeTask,
   onSetTaskDueDate,
   onOpenUrl,
@@ -317,6 +311,17 @@ export function ProjectList({
     cardWidth: number;
     isSnapping: boolean;
   } | null>(null);
+  const [dragState, setDragState] = useState<{
+    task: TaskItem;
+    clientX: number;
+    clientY: number;
+    target: DragDropTarget;
+  } | null>(null);
+  const [moveMenu, setMoveMenu] = useState<{
+    taskId: string;
+    x: number;
+    y: number;
+  } | null>(null);
 
   const parentPromptTimerRef = useRef<number | null>(null);
   const onMenuOpenChangeRef = useRef(onMenuOpenChange);
@@ -324,6 +329,7 @@ export function ProjectList({
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const colorPopoverRef = useRef<HTMLDivElement | null>(null);
   const datePickerRef = useRef<HTMLDivElement | null>(null);
+  const moveMenuRef = useRef<HTMLDivElement | null>(null);
   const inlineSubtaskInputRef = useRef<HTMLInputElement | null>(null);
   const editInputRef = useRef<HTMLInputElement | null>(null);
   const editTextareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -337,6 +343,16 @@ export function ProjectList({
     cardWidth: number;
     phase: "tracking" | "locked";
   } | null>(null);
+  const dragGestureRef = useRef<{
+    task: TaskItem;
+    pointerId: number;
+    handleEl: HTMLButtonElement;
+    startX: number;
+    startY: number;
+    active: boolean;
+    target: DragDropTarget;
+  } | null>(null);
+  const suppressHandleClickTaskIdRef = useRef<string | null>(null);
   const suppressClickTaskIdRef = useRef<string | null>(null);
   const swipeSnapTimerRef = useRef<number | null>(null);
   const prevCardRectsRef = useRef<Map<string, { left: number; top: number }>>(
@@ -412,6 +428,22 @@ export function ProjectList({
     setSwipeState(null);
   }, []);
 
+  const cancelCardDrag = useCallback(() => {
+    const active = dragGestureRef.current;
+    dragGestureRef.current = null;
+    if (active) {
+      try {
+        if (active.handleEl.hasPointerCapture(active.pointerId)) {
+          active.handleEl.releasePointerCapture(active.pointerId);
+        }
+      } catch {
+        // Ignore if capture was already released.
+      }
+    }
+    document.body.classList.remove("is-dragging-card");
+    setDragState(null);
+  }, []);
+
   useEffect(() => {
     return () => {
       if (parentPromptTimerRef.current !== null) {
@@ -422,11 +454,23 @@ export function ProjectList({
         window.clearTimeout(swipeSnapTimerRef.current);
         swipeSnapTimerRef.current = null;
       }
+      document.body.classList.remove("is-dragging-card");
       flipCleanupRef.current?.();
       flipCleanupRef.current = null;
       onMenuOpenChangeRef.current?.(false);
     };
   }, []);
+
+  useEffect(() => {
+    if (!dragState) {
+      return;
+    }
+    const onWindowBlur = () => {
+      cancelCardDrag();
+    };
+    window.addEventListener("blur", onWindowBlur);
+    return () => window.removeEventListener("blur", onWindowBlur);
+  }, [dragState, cancelCardDrag]);
 
   useEffect(() => {
     setConfirmDeleteProjectId(null);
@@ -441,6 +485,9 @@ export function ProjectList({
     if (datePicker && !taskIds.has(datePicker.taskId)) {
       setDatePicker(null);
     }
+    if (moveMenu && !taskIds.has(moveMenu.taskId)) {
+      setMoveMenu(null);
+    }
     if (promptCompleteParentId) {
       const parent = tasks.find((t) => t.id === promptCompleteParentId);
       const hasIncompleteChild = tasks.some(
@@ -454,6 +501,7 @@ export function ProjectList({
     tasks,
     inlineSubtaskTargetId,
     datePicker,
+    moveMenu,
     promptCompleteParentId,
     clearParentCompletePrompt,
   ]);
@@ -463,16 +511,25 @@ export function ProjectList({
       setContextMenu(null);
       setColorPopover(null);
       setDatePicker(null);
+      setMoveMenu(null);
       setInlineSubtaskTargetId(null);
       setInlineSubtaskText("");
       clearParentCompletePrompt();
       clearSwipeState();
+      cancelCardDrag();
     }
-  }, [closeOverlaysSignal, clearParentCompletePrompt, clearSwipeState]);
+  }, [
+    closeOverlaysSignal,
+    clearParentCompletePrompt,
+    clearSwipeState,
+    cancelCardDrag,
+  ]);
 
   useEffect(() => {
     clearSwipeState();
-  }, [panelOpenSeq, activeCategory, clearSwipeState]);
+    cancelCardDrag();
+    setMoveMenu(null);
+  }, [panelOpenSeq, activeCategory, clearSwipeState, cancelCardDrag]);
 
   useEffect(() => {
     if (
@@ -481,17 +538,32 @@ export function ProjectList({
     ) {
       clearSwipeState();
     }
-  }, [editingTaskId, swipeState, clearSwipeState]);
+    if (
+      dragGestureRef.current?.task.id === editingTaskId ||
+      dragState?.task.id === editingTaskId
+    ) {
+      cancelCardDrag();
+    }
+  }, [editingTaskId, swipeState, clearSwipeState, dragState, cancelCardDrag]);
 
   useEffect(() => {
     onMenuOpenChange?.(
-      Boolean(contextMenu || colorPopover || datePicker || inlineSubtaskTargetId)
+      Boolean(
+        contextMenu ||
+          colorPopover ||
+          datePicker ||
+          moveMenu ||
+          inlineSubtaskTargetId ||
+          dragState
+      )
     );
   }, [
     contextMenu,
     colorPopover,
     datePicker,
+    moveMenu,
     inlineSubtaskTargetId,
+    dragState,
     onMenuOpenChange,
   ]);
 
@@ -514,7 +586,7 @@ export function ProjectList({
   }, [panelOpenSeq, clearParentCompletePrompt]);
 
   useEffect(() => {
-    if (!contextMenu && !colorPopover && !datePicker) {
+    if (!contextMenu && !colorPopover && !datePicker && !moveMenu) {
       return;
     }
 
@@ -544,13 +616,20 @@ export function ProjectList({
       ) {
         setDatePicker(null);
       }
+      if (
+        moveMenu &&
+        moveMenuRef.current &&
+        !moveMenuRef.current.contains(target)
+      ) {
+        setMoveMenu(null);
+      }
     };
 
     document.addEventListener("pointerdown", handlePointerDown);
     return () => {
       document.removeEventListener("pointerdown", handlePointerDown);
     };
-  }, [contextMenu, colorPopover, datePicker]);
+  }, [contextMenu, colorPopover, datePicker, moveMenu]);
 
   const projectMetaMap = useMemo(() => {
     const map = new Map<
@@ -593,14 +672,13 @@ export function ProjectList({
     if (activeCategory === "completed") {
       return completedTopLevel;
     }
-    const filtered = topLevelTasks.filter((t) => {
+    return topLevelTasks.filter((t) => {
       if (t.completed) {
         return false;
       }
       return activeCategory === "all" || t.projectId === activeCategory;
     });
-    return sortActiveTasks(filtered, today);
-  }, [activeCategory, completedTopLevel, topLevelTasks, today]);
+  }, [activeCategory, completedTopLevel, topLevelTasks]);
 
   const showSkeleton =
     isLoadingCache ||
@@ -1499,11 +1577,318 @@ export function ProjectList({
     );
   };
 
+  const resolveDragDropTarget = (
+    clientX: number,
+    clientY: number,
+    draggedTask: TaskItem
+  ): DragDropTarget => {
+    const elements = document.elementsFromPoint(clientX, clientY);
+    for (const el of elements) {
+      const tile = el.closest("[data-drop-category-id]");
+      if (tile) {
+        const catId = tile.getAttribute("data-drop-category-id");
+        if (
+          catId &&
+          catId !== "all" &&
+          catId !== "completed" &&
+          catId !== draggedTask.projectId
+        ) {
+          const meta = projectMetaMap.get(catId);
+          return {
+            kind: "category",
+            projectId: catId,
+            title: meta?.project.title ?? "Kategori",
+          };
+        }
+        return null;
+      }
+    }
+
+    for (const el of elements) {
+      const cardEl = el.closest("[data-task-card-id]");
+      if (!cardEl || !bentoScrollRef.current?.contains(cardEl)) {
+        continue;
+      }
+      const cardId = cardEl.getAttribute("data-task-card-id");
+      if (!cardId || cardId === draggedTask.id) {
+        return null;
+      }
+      if (!visibleCards.some((t) => t.id === cardId)) {
+        continue;
+      }
+      const rect = cardEl.getBoundingClientRect();
+      const edge: "before" | "after" =
+        clientY < rect.top + rect.height / 2 ? "before" : "after";
+      const moveTarget = computeMoveTargetForCardDrop(
+        visibleCards,
+        draggedTask.id,
+        cardId,
+        edge
+      );
+      if (!moveTarget) {
+        return null;
+      }
+      return { kind: "card", taskId: cardId, edge };
+    }
+
+    return null;
+  };
+
+  const handleDragPointerDown = (
+    event: React.PointerEvent<HTMLButtonElement>,
+    task: TaskItem
+  ) => {
+    event.stopPropagation();
+    if (event.button !== 0 || !event.isPrimary) {
+      return;
+    }
+    setContextMenu(null);
+    setColorPopover(null);
+    setDatePicker(null);
+    setMoveMenu(null);
+    setIsStaggerActive(false);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Ignore if pointer capture is unavailable.
+    }
+    dragGestureRef.current = {
+      task,
+      pointerId: event.pointerId,
+      handleEl: event.currentTarget,
+      startX: event.clientX,
+      startY: event.clientY,
+      active: false,
+      target: null,
+    };
+  };
+
+  const handleDragPointerMove = (
+    event: React.PointerEvent<HTMLButtonElement>,
+    task: TaskItem
+  ) => {
+    const gesture = dragGestureRef.current;
+    if (
+      !gesture ||
+      gesture.task.id !== task.id ||
+      gesture.pointerId !== event.pointerId
+    ) {
+      return;
+    }
+    if (!gesture.active) {
+      if (
+        !exceededPointerSlop(
+          gesture.startX,
+          gesture.startY,
+          event.clientX,
+          event.clientY
+        )
+      ) {
+        return;
+      }
+      gesture.active = true;
+      suppressHandleClickTaskIdRef.current = task.id;
+      document.body.classList.add("is-dragging-card");
+    }
+
+    const scrollEl = bentoScrollRef.current;
+    if (scrollEl) {
+      const rect = scrollEl.getBoundingClientRect();
+      if (event.clientY >= rect.top && event.clientY <= rect.bottom) {
+        if (event.clientY - rect.top < 26) {
+          scrollEl.scrollTop -= 8;
+        } else if (rect.bottom - event.clientY < 26) {
+          scrollEl.scrollTop += 8;
+        }
+      }
+    }
+    const catScrollEl = categoryScrollRef.current;
+    if (catScrollEl && isScrollableCategories) {
+      const rect = catScrollEl.getBoundingClientRect();
+      if (event.clientY >= rect.top && event.clientY <= rect.bottom) {
+        if (event.clientX - rect.left < 22) {
+          catScrollEl.scrollLeft -= 10;
+        } else if (rect.right - event.clientX < 22) {
+          catScrollEl.scrollLeft += 10;
+        }
+      }
+    }
+
+    const hitTarget = resolveDragDropTarget(
+      event.clientX,
+      event.clientY,
+      gesture.task
+    );
+    gesture.target = hitTarget;
+    setDragState({
+      task: gesture.task,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      target: hitTarget,
+    });
+  };
+
+  const handleDragPointerUpOrCancel = (
+    event: React.PointerEvent<HTMLButtonElement>,
+    task: TaskItem
+  ) => {
+    const gesture = dragGestureRef.current;
+    if (
+      !gesture ||
+      gesture.task.id !== task.id ||
+      gesture.pointerId !== event.pointerId
+    ) {
+      return;
+    }
+    dragGestureRef.current = null;
+    try {
+      if (gesture.handleEl.hasPointerCapture(gesture.pointerId)) {
+        gesture.handleEl.releasePointerCapture(gesture.pointerId);
+      }
+    } catch {
+      // Ignore if pointer capture was already released.
+    }
+    document.body.classList.remove("is-dragging-card");
+    setDragState(null);
+
+    if (!gesture.active) {
+      return;
+    }
+
+    suppressHandleClickTaskIdRef.current = task.id;
+    window.setTimeout(() => {
+      if (suppressHandleClickTaskIdRef.current === task.id) {
+        suppressHandleClickTaskIdRef.current = null;
+      }
+    }, 0);
+
+    if (event.type !== "pointerup" || !gesture.target) {
+      return;
+    }
+
+    if (gesture.target.kind === "category") {
+      void onMoveTask(gesture.task, gesture.target.projectId, null);
+      return;
+    }
+
+    const moveTarget = computeMoveTargetForCardDrop(
+      visibleCards,
+      gesture.task.id,
+      gesture.target.taskId,
+      gesture.target.edge
+    );
+    if (moveTarget) {
+      void onMoveTask(
+        gesture.task,
+        moveTarget.destinationProjectId,
+        moveTarget.previousTaskId
+      );
+    }
+  };
+
+  const openMoveMenu = (
+    event: React.MouseEvent<HTMLButtonElement>,
+    task: TaskItem
+  ) => {
+    setContextMenu(null);
+    setColorPopover(null);
+    setDatePicker(null);
+    if (moveMenu?.taskId === task.id) {
+      setMoveMenu(null);
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const menuWidth = 184;
+    const otherCount = Math.max(0, projects.length - 1);
+    const menuHeight = Math.min(220, 76 + (otherCount > 0 ? 22 + otherCount * 24 : 0));
+    const panelRightLimit = Math.min(window.innerWidth - 10, 368);
+    const x = Math.max(8, Math.min(rect.right - menuWidth, panelRightLimit - menuWidth - 8));
+    const belowY = rect.bottom + 4;
+    const aboveY = rect.top - menuHeight - 4;
+    const y =
+      belowY + menuHeight <= window.innerHeight - 8
+        ? belowY
+        : Math.max(8, Math.min(aboveY, window.innerHeight - menuHeight - 8));
+    setMoveMenu({ taskId: task.id, x, y });
+  };
+
+  const renderDragHandle = (task: TaskItem, canDrag: boolean) => {
+    if (!canDrag) {
+      return null;
+    }
+    return (
+      <button
+        type="button"
+        data-drag-handle
+        onPointerDown={(e) => handleDragPointerDown(e, task)}
+        onPointerMove={(e) => handleDragPointerMove(e, task)}
+        onPointerUp={(e) => handleDragPointerUpOrCancel(e, task)}
+        onPointerCancel={(e) => handleDragPointerUpOrCancel(e, task)}
+        onLostPointerCapture={(e) => handleDragPointerUpOrCancel(e, task)}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (suppressHandleClickTaskIdRef.current === task.id) {
+            suppressHandleClickTaskIdRef.current = null;
+            return;
+          }
+          openMoveMenu(e, task);
+        }}
+        onDoubleClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (
+            e.key === "ArrowUp" ||
+            e.key === "ArrowLeft" ||
+            e.key === "ArrowDown" ||
+            e.key === "ArrowRight"
+          ) {
+            e.preventDefault();
+            e.stopPropagation();
+            const dir =
+              e.key === "ArrowUp" || e.key === "ArrowLeft" ? "up" : "down";
+            const target = computeAdjacentReorderTarget(
+              visibleCards,
+              task.id,
+              dir
+            );
+            if (target) {
+              setIsStaggerActive(false);
+              void onMoveTask(
+                task,
+                target.destinationProjectId,
+                target.previousTaskId
+              );
+            }
+          }
+        }}
+        aria-label={`Ubah urutan atau pindah kategori ${task.title}`}
+        title="Seret untuk geser/pindah kategori (klik atau panah untuk menu)"
+        className="flex h-5 w-4 shrink-0 cursor-grab items-center justify-center rounded-md text-[#1e1f22] opacity-0 transition hover:bg-[#1e1f22]/16 active:cursor-grabbing group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+      >
+        <svg
+          className="h-3 w-3"
+          viewBox="0 0 16 16"
+          fill="currentColor"
+          aria-hidden="true"
+        >
+          <circle cx="5.5" cy="3.5" r="1.2" />
+          <circle cx="10.5" cy="3.5" r="1.2" />
+          <circle cx="5.5" cy="8" r="1.2" />
+          <circle cx="10.5" cy="8" r="1.2" />
+          <circle cx="5.5" cy="12.5" r="1.2" />
+          <circle cx="10.5" cy="12.5" r="1.2" />
+        </svg>
+      </button>
+    );
+  };
+
   const contextTask = contextMenu
     ? tasks.find((t) => t.id === contextMenu.taskId) ?? null
     : null;
   const datePickerTask = datePicker
     ? tasks.find((t) => t.id === datePicker.taskId) ?? null
+    : null;
+  const moveMenuTask = moveMenu
+    ? tasks.find((t) => t.id === moveMenu.taskId) ?? null
     : null;
   const colorTargetMeta = colorPopover
     ? projectMetaMap.get(colorPopover.projectId) ?? null
@@ -1569,29 +1954,44 @@ export function ProjectList({
               meta?.hex ??
               COLOR_HEX[resolveProjectColorId(project.id, projectColors, idx)];
             const isActive = activeCategory === project.id;
+            const isDropTarget =
+              dragState?.target?.kind === "category" &&
+              dragState.target.projectId === project.id;
+            const isValidDropTile =
+              Boolean(dragState) && dragState?.task.projectId !== project.id;
             return (
               <button
                 key={project.id}
                 type="button"
+                data-drop-category-id={project.id}
                 onClick={() => onSelectCategory(project.id)}
                 onContextMenu={(e) => openProjectColorPopover(e, project.id)}
                 aria-pressed={isActive}
                 title={`${project.title} (klik kanan untuk warna & hapus)`}
                 style={{ backgroundColor: fill, color: "#1e1f22" }}
-                className={`flex flex-col items-center justify-center rounded-xl px-1.5 py-1.5 transition focus-visible:outline-2 focus-visible:outline-[#ecece8] ${
+                className={`relative flex flex-col items-center justify-center rounded-xl px-1.5 py-1.5 transition focus-visible:outline-2 focus-visible:outline-[#ecece8] ${
                   isScrollableCategories
                     ? "min-w-[70px] shrink-0"
                     : "min-w-0 flex-1"
                 } ${
-                  isActive
-                    ? "font-bold ring-2 ring-[#ecece8]"
-                    : "font-semibold opacity-70 hover:opacity-95"
+                  isDropTarget
+                    ? "font-bold opacity-100 ring-2 ring-[#ecece8] ring-offset-2 ring-offset-[#16171a] outline-2 outline-dashed outline-[#1e1f22] -outline-offset-3"
+                    : isActive
+                      ? "font-bold ring-2 ring-[#ecece8]"
+                      : isValidDropTile
+                        ? "font-semibold opacity-95"
+                        : "font-semibold opacity-70 hover:opacity-95"
                 }`}
               >
-                <span className="max-w-full truncate text-[10.5px] leading-none tracking-tight">
-                  {project.title}
+                <span className="inline-flex max-w-full items-center gap-0.5 truncate text-[10.5px] leading-none tracking-tight">
+                  {isDropTarget && (
+                    <span className="font-black" aria-hidden="true">
+                      +
+                    </span>
+                  )}
+                  <span className="truncate">{project.title}</span>
                 </span>
-                {isActive && (
+                {isActive && !isDropTarget && (
                   <span
                     className="mt-1 h-0.5 w-4 rounded-full bg-[#1e1f22]/75"
                     aria-hidden="true"
@@ -1903,13 +2303,24 @@ export function ProjectList({
             const isEditingCard = editingDraft?.taskId === task.id;
             const canExpandSubtasks = totalSub > 0 && !isEditingCard;
             const hasOpenOverlay = Boolean(
-              contextMenu || colorPopover || datePicker || inlineSubtaskTargetId
+              contextMenu ||
+                colorPopover ||
+                datePicker ||
+                moveMenu ||
+                inlineSubtaskTargetId
             );
-            const canSwipeCard =
+            const canDragCard =
               activeCategory !== "completed" &&
               !task.completed &&
-              !isEditingCard &&
-              !hasOpenOverlay;
+              !isEditingCard;
+            const canSwipeCard =
+              canDragCard && !hasOpenOverlay && !dragState;
+            const isBeingDragged = dragState?.task.id === task.id;
+            const cardDropEdge =
+              dragState?.target?.kind === "card" &&
+              dragState.target.taskId === task.id
+                ? dragState.target.edge
+                : null;
             const isSwipeActive = swipeState?.taskId === task.id;
             const swipeDx = isSwipeActive ? swipeState.dx : 0;
             const isSwipeSnapping = isSwipeActive && swipeState.isSnapping;
@@ -1951,9 +2362,33 @@ export function ProjectList({
                 } ${canExpandSubtasks ? "cursor-pointer" : ""} ${
                   shouldAnimate ? "bento-item-in" : ""
                 } ${isHighlighted ? "ring-2 ring-[#ecece8]" : ""} ${
-                  task.completed ? "opacity-75" : ""
+                  isBeingDragged
+                    ? "opacity-45"
+                    : task.completed
+                      ? "opacity-75"
+                      : ""
                 }`}
               >
+                {cardDropEdge === "before" && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -top-[4px] right-1 left-1 z-30 flex items-center"
+                  >
+                    <span className="h-2 w-2 rounded-full bg-[#ecece8]" />
+                    <span className="h-[2.5px] flex-1 bg-[#ecece8]" />
+                    <span className="h-2 w-2 rounded-full bg-[#ecece8]" />
+                  </div>
+                )}
+                {cardDropEdge === "after" && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute right-1 -bottom-[4px] left-1 z-30 flex items-center"
+                  >
+                    <span className="h-2 w-2 rounded-full bg-[#ecece8]" />
+                    <span className="h-[2.5px] flex-1 bg-[#ecece8]" />
+                    <span className="h-2 w-2 rounded-full bg-[#ecece8]" />
+                  </div>
+                )}
                 <div
                   className={`relative flex flex-1 flex-col rounded-xl ${
                     isSwipeActive ? "overflow-hidden select-none" : ""
@@ -2097,6 +2532,7 @@ export function ProjectList({
                           </div>
 
                           <div className="flex shrink-0 items-center gap-1">
+                            {renderDragHandle(task, canDragCard)}
                             {renderStarButton(task)}
                             <button
                               type="button"
@@ -2275,6 +2711,7 @@ export function ProjectList({
                           </div>
 
                           <div className="flex shrink-0 items-center gap-1">
+                            {renderDragHandle(task, canDragCard)}
                             {renderStarButton(task)}
                             <button
                               type="button"
@@ -2720,6 +3157,155 @@ export function ProjectList({
                 </button>
               )}
             </div>
+          </div>
+        );
+      })()}
+
+      {moveMenu && moveMenuTask && (() => {
+        const upTarget = computeAdjacentReorderTarget(
+          visibleCards,
+          moveMenuTask.id,
+          "up"
+        );
+        const downTarget = computeAdjacentReorderTarget(
+          visibleCards,
+          moveMenuTask.id,
+          "down"
+        );
+        const otherProjects = projects.filter(
+          (p) => p.id !== moveMenuTask.projectId
+        );
+        return (
+          <div
+            ref={moveMenuRef}
+            role="menu"
+            aria-label={`Pindah posisi atau kategori ${moveMenuTask.title}`}
+            style={{ left: `${moveMenu.x}px`, top: `${moveMenu.y}px` }}
+            className="fixed z-50 max-h-[220px] w-[184px] overflow-y-auto rounded-xl border border-white/10 bg-[#27292e] p-1 text-xs text-[#ecece8]"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              disabled={!upTarget}
+              onClick={() => {
+                setMoveMenu(null);
+                if (upTarget) {
+                  setIsStaggerActive(false);
+                  void onMoveTask(
+                    moveMenuTask,
+                    upTarget.destinationProjectId,
+                    upTarget.previousTaskId
+                  );
+                }
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-[#353840] focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-45"
+            >
+              <svg
+                className="h-3 w-3 shrink-0"
+                viewBox="0 0 16 16"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path d="M8 3l5 5H9.5v5h-3V8H3l5-5z" />
+              </svg>
+              <span>Geser naik</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              disabled={!downTarget}
+              onClick={() => {
+                setMoveMenu(null);
+                if (downTarget) {
+                  setIsStaggerActive(false);
+                  void onMoveTask(
+                    moveMenuTask,
+                    downTarget.destinationProjectId,
+                    downTarget.previousTaskId
+                  );
+                }
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-[#353840] focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-45"
+            >
+              <svg
+                className="h-3 w-3 shrink-0"
+                viewBox="0 0 16 16"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path d="M8 13l-5-5h3.5V3h3v5H13l-5 5z" />
+              </svg>
+              <span>Geser turun</span>
+            </button>
+
+            {otherProjects.length > 0 && (
+              <div className="mt-1 border-t border-white/10 pt-1">
+                <div className="px-2 py-0.5 text-[10px] font-semibold text-[#b4b8c2]">
+                  Pindah ke kategori
+                </div>
+                {otherProjects.map((project, idx) => {
+                  const meta = projectMetaMap.get(project.id);
+                  const swatch =
+                    meta?.hex ??
+                    COLOR_HEX[
+                      resolveProjectColorId(project.id, projectColors, idx)
+                    ];
+                  return (
+                    <button
+                      key={project.id}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoveMenu(null);
+                        setIsStaggerActive(false);
+                        void onMoveTask(moveMenuTask, project.id, null);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1 text-left text-[11px] transition hover:bg-[#353840] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+                    >
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: swatch }}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">{project.title}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {dragState && (() => {
+        const draggedMeta = projectMetaMap.get(dragState.task.projectId);
+        const swatchHex = draggedMeta?.hex ?? "#f4d18c";
+        const previewLeft = Math.max(
+          8,
+          Math.min(dragState.clientX - 72, window.innerWidth - 190)
+        );
+        const previewTop = Math.max(
+          8,
+          Math.min(dragState.clientY - 18, window.innerHeight - 48)
+        );
+        return (
+          <div
+            aria-hidden="true"
+            style={{
+              transform: `translate3d(${previewLeft}px, ${previewTop}px, 0)`,
+            }}
+            className="pointer-events-none fixed top-0 left-0 z-50 flex max-w-[180px] items-center gap-1.5 rounded-xl border border-white/25 bg-[#27292e] px-2.5 py-1.5 text-[11px] font-semibold text-[#ecece8]"
+          >
+            <span
+              className="h-2.5 w-2.5 shrink-0 rounded-full"
+              style={{ backgroundColor: swatchHex }}
+            />
+            <span className="truncate">
+              {dragState.target?.kind === "category"
+                ? `Ke ${dragState.target.title}`
+                : dragState.task.title}
+            </span>
           </div>
         );
       })()}

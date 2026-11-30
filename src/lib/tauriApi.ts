@@ -952,6 +952,181 @@ export function updateTask(
   });
 }
 
+export function moveTask(
+  projectId: string,
+  taskId: string,
+  destinationProjectId: string | null = null,
+  previousTaskId: string | null = null
+): Promise<WriteResult> {
+  return invoke<WriteResult>("move_task", {
+    projectId,
+    taskId,
+    destinationProjectId,
+    previousTaskId,
+  });
+}
+
+export interface MoveTarget {
+  destinationProjectId: string | null;
+  previousTaskId: string | null;
+}
+
+export function getTaskCurrentPreviousId(
+  tasks: TaskItem[],
+  taskId: string
+): string | null {
+  const target = tasks.find((t) => t.id === taskId);
+  if (!target) {
+    return null;
+  }
+  const allIds = new Set(tasks.map((t) => t.id));
+  const siblings = tasks.filter(
+    (t) =>
+      !t.completed &&
+      t.projectId === target.projectId &&
+      (!t.parentId || !allIds.has(t.parentId))
+  );
+  const idx = siblings.findIndex((t) => t.id === taskId);
+  return idx > 0 ? siblings[idx - 1].id : null;
+}
+
+export function computeMoveTargetForCardDrop(
+  visibleCards: TaskItem[],
+  draggedTaskId: string,
+  targetTaskId: string,
+  edge: "before" | "after"
+): MoveTarget | null {
+  if (draggedTaskId === targetTaskId) {
+    return null;
+  }
+  const dragged = visibleCards.find((t) => t.id === draggedTaskId);
+  const target = visibleCards.find((t) => t.id === targetTaskId);
+  if (!dragged || !target) {
+    return null;
+  }
+  const destinationProjectId =
+    target.projectId !== dragged.projectId ? target.projectId : null;
+  const targetSiblings = visibleCards.filter(
+    (t) => t.projectId === target.projectId && t.id !== dragged.id
+  );
+  const targetIdx = targetSiblings.findIndex((t) => t.id === target.id);
+  if (targetIdx < 0) {
+    return null;
+  }
+  const previousTaskId =
+    edge === "after"
+      ? target.id
+      : targetIdx > 0
+        ? targetSiblings[targetIdx - 1].id
+        : null;
+
+  if (
+    destinationProjectId === null &&
+    previousTaskId === getTaskCurrentPreviousId(visibleCards, dragged.id)
+  ) {
+    return null;
+  }
+
+  return { destinationProjectId, previousTaskId };
+}
+
+export function computeAdjacentReorderTarget(
+  visibleCards: TaskItem[],
+  taskId: string,
+  direction: "up" | "down"
+): MoveTarget | null {
+  const idx = visibleCards.findIndex((t) => t.id === taskId);
+  if (idx < 0) {
+    return null;
+  }
+  const neighborIdx = direction === "up" ? idx - 1 : idx + 1;
+  if (neighborIdx < 0 || neighborIdx >= visibleCards.length) {
+    return null;
+  }
+  return computeMoveTargetForCardDrop(
+    visibleCards,
+    taskId,
+    visibleCards[neighborIdx].id,
+    direction === "up" ? "before" : "after"
+  );
+}
+
+export function applyMoveTaskToList(
+  tasks: TaskItem[],
+  taskId: string,
+  destinationProjectId: string | null,
+  previousTaskId: string | null
+): TaskItem[] {
+  const sourceTask = tasks.find((t) => t.id === taskId);
+  if (!sourceTask) {
+    return tasks;
+  }
+  const trimmedDest = destinationProjectId?.trim() ?? "";
+  const targetProjectId =
+    trimmedDest && trimmedDest !== sourceTask.projectId
+      ? trimmedDest
+      : sourceTask.projectId;
+
+  const movedIds = new Set<string>([taskId]);
+  let added = true;
+  while (added) {
+    added = false;
+    for (const task of tasks) {
+      if (task.parentId && movedIds.has(task.parentId) && !movedIds.has(task.id)) {
+        movedIds.add(task.id);
+        added = true;
+      }
+    }
+  }
+
+  const movedBlock: TaskItem[] = [];
+  const remaining: TaskItem[] = [];
+  for (const task of tasks) {
+    if (movedIds.has(task.id)) {
+      movedBlock.push({
+        ...task,
+        parentId: task.id === taskId ? null : task.parentId,
+        projectId: targetProjectId,
+      });
+    } else {
+      remaining.push(task);
+    }
+  }
+
+  const prevId =
+    previousTaskId && previousTaskId.trim() && previousTaskId.trim() !== taskId
+      ? previousTaskId.trim()
+      : null;
+
+  let insertIdx = -1;
+  if (prevId) {
+    const prevIdx = remaining.findIndex(
+      (t) => t.id === prevId && t.projectId === targetProjectId
+    );
+    if (prevIdx >= 0) {
+      insertIdx = prevIdx + 1;
+      while (
+        insertIdx < remaining.length &&
+        remaining[insertIdx].parentId === prevId
+      ) {
+        insertIdx += 1;
+      }
+    }
+  }
+  if (insertIdx < 0) {
+    const firstTargetIdx = remaining.findIndex(
+      (t) => t.projectId === targetProjectId
+    );
+    insertIdx = firstTargetIdx >= 0 ? firstTargetIdx : remaining.length;
+  }
+
+  return [
+    ...remaining.slice(0, insertIdx),
+    ...movedBlock,
+    ...remaining.slice(insertIdx),
+  ];
+}
+
 export function retryFailedOps(): Promise<AppCache> {
   return invoke<AppCache>("retry_failed_ops");
 }

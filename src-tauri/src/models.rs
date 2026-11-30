@@ -75,6 +75,17 @@ pub enum OfflineOp {
         )]
         due: Option<Option<String>>,
     },
+    #[serde(rename_all = "camelCase")]
+    MoveTask {
+        #[serde(default)]
+        id: String,
+        project_id: String,
+        task_id: String,
+        #[serde(default)]
+        destination_project_id: Option<String>,
+        #[serde(default)]
+        previous_task_id: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

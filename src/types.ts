@@ -46,6 +46,14 @@ export type OfflineOp =
       title?: string;
       notes?: string;
       due?: string | null;
+    }
+  | {
+      type: "moveTask";
+      id: string;
+      projectId: string;
+      taskId: string;
+      destinationProjectId: string | null;
+      previousTaskId: string | null;
     };
 
 export interface FailedOp {
