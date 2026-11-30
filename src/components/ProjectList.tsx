@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import {
   clampTaskText,
   daysUntilAutoDelete,
+  didCompleteLastSubtask,
   getLocalDateString,
   getTaskCardColorHex,
   MAX_NOTES_LENGTH,
@@ -27,10 +28,12 @@ interface ProjectListProps {
   recentAddedTaskId?: string | null;
   highlightedTaskIds?: Set<string>;
   failedTaskIds?: Set<string>;
-  flushPendingCompletesSignal?: number;
   closeOverlaysSignal?: number;
   editingDraft: EditingDraft | null;
   isOffline: boolean;
+  isFocusMode: boolean;
+  completedTodayCount: number;
+  showAllDoneCheck: boolean;
   onEditingDraftChange: (draft: EditingDraft | null) => void;
   onSelectCategory: (categoryId: string) => void;
   onSetProjectColor: (projectId: string, color: string | null) => void;
@@ -55,7 +58,7 @@ interface ProjectListProps {
   onRequestDeleteTask: (task: TaskItem) => void;
   onClearCompleted: () => void | Promise<void>;
   onCopyText: (text: string) => void;
-  onPendingCompleteChange?: (hasPending: boolean) => void;
+  onFocusQuickAdd: () => void;
   onMenuOpenChange?: (isOpen: boolean) => void;
 }
 
@@ -72,8 +75,10 @@ const COLOR_LABELS: Record<ProjectColorId, string> = {
 
 const ALL_CATEGORY_FILL = "#d9e3ac";
 const COMPLETED_CATEGORY_FILL = "#cfd4dc";
-const COMPLETE_UNDO_DELAY_MS = 3000;
+const PARENT_COMPLETE_CHIP_MS = 4000;
 const STAGGER_RESET_MS = 460;
+const RING_RADIUS = 5.5;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 const EMPTY_ID_SET = new Set<string>();
 
 const SNOOZE_OPTIONS: { choice: SnoozeChoice; label: string }[] = [
@@ -191,10 +196,12 @@ export function ProjectList({
   recentAddedTaskId = null,
   highlightedTaskIds = EMPTY_ID_SET,
   failedTaskIds = EMPTY_ID_SET,
-  flushPendingCompletesSignal = 0,
   closeOverlaysSignal = 0,
   editingDraft,
   isOffline,
+  isFocusMode,
+  completedTodayCount,
+  showAllDoneCheck,
   onEditingDraftChange,
   onSelectCategory,
   onSetProjectColor,
@@ -211,12 +218,12 @@ export function ProjectList({
   onRequestDeleteTask,
   onClearCompleted,
   onCopyText,
-  onPendingCompleteChange,
+  onFocusQuickAdd,
   onMenuOpenChange,
 }: ProjectListProps) {
-  const [pendingCompleteIds, setPendingCompleteIds] = useState<
-    Record<string, boolean>
-  >({});
+  const [promptCompleteParentId, setPromptCompleteParentId] = useState<
+    string | null
+  >(null);
   const [isStaggerActive, setIsStaggerActive] = useState<boolean>(false);
   const [contextMenu, setContextMenu] = useState<{
     taskId: string;
@@ -241,11 +248,7 @@ export function ProjectList({
     () => new Set()
   );
 
-  const pendingTimersRef = useRef<Map<string, number>>(new Map());
-  const onCompleteRef = useRef(onCompleteTask);
-  onCompleteRef.current = onCompleteTask;
-  const onPendingChangeRef = useRef(onPendingCompleteChange);
-  onPendingChangeRef.current = onPendingCompleteChange;
+  const parentPromptTimerRef = useRef<number | null>(null);
   const onMenuOpenChangeRef = useRef(onMenuOpenChange);
   onMenuOpenChangeRef.current = onMenuOpenChange;
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
@@ -258,6 +261,25 @@ export function ProjectList({
   const editingDraftRef = useRef<EditingDraft | null>(editingDraft);
   editingDraftRef.current = editingDraft;
   const editingTaskId = editingDraft?.taskId ?? null;
+
+  const clearParentCompletePrompt = useCallback(() => {
+    if (parentPromptTimerRef.current !== null) {
+      window.clearTimeout(parentPromptTimerRef.current);
+      parentPromptTimerRef.current = null;
+    }
+    setPromptCompleteParentId(null);
+  }, []);
+
+  const showParentCompletePrompt = useCallback((parentId: string) => {
+    if (parentPromptTimerRef.current !== null) {
+      window.clearTimeout(parentPromptTimerRef.current);
+    }
+    setPromptCompleteParentId(parentId);
+    parentPromptTimerRef.current = window.setTimeout(() => {
+      parentPromptTimerRef.current = null;
+      setPromptCompleteParentId(null);
+    }, PARENT_COMPLETE_CHIP_MS);
+  }, []);
 
   useEffect(() => {
     if (!editingTaskId) {
@@ -290,45 +312,15 @@ export function ProjectList({
     }
   }, [inlineSubtaskTargetId]);
 
-  const flushAllPendingCompletes = useCallback(() => {
-    const timers = pendingTimersRef.current;
-    if (timers.size === 0) {
-      return;
-    }
-    const ids = Array.from(timers.keys());
-    timers.forEach((timerId) => window.clearTimeout(timerId));
-    timers.clear();
-    setPendingCompleteIds({});
-    onPendingChangeRef.current?.(false);
-    for (const id of ids) {
-      void onCompleteRef.current(id);
-    }
-  }, []);
-
   useEffect(() => {
     return () => {
-      const timers = pendingTimersRef.current;
-      const ids = Array.from(timers.keys());
-      timers.forEach((timerId) => window.clearTimeout(timerId));
-      timers.clear();
-      onPendingChangeRef.current?.(false);
-      onMenuOpenChangeRef.current?.(false);
-      for (const id of ids) {
-        void onCompleteRef.current(id);
+      if (parentPromptTimerRef.current !== null) {
+        window.clearTimeout(parentPromptTimerRef.current);
+        parentPromptTimerRef.current = null;
       }
+      onMenuOpenChangeRef.current?.(false);
     };
   }, []);
-
-  useEffect(() => {
-    if (flushPendingCompletesSignal > 0) {
-      flushAllPendingCompletes();
-    }
-  }, [flushPendingCompletesSignal, flushAllPendingCompletes]);
-
-  useEffect(() => {
-    const hasPending = Object.keys(pendingCompleteIds).length > 0;
-    onPendingChangeRef.current?.(hasPending);
-  }, [pendingCompleteIds]);
 
   useEffect(() => {
     setConfirmDeleteProjectId(null);
@@ -340,31 +332,21 @@ export function ProjectList({
       setInlineSubtaskTargetId(null);
       setInlineSubtaskText("");
     }
-    const timers = pendingTimersRef.current;
-    const staleIds: string[] = [];
-    timers.forEach((timerId, taskId) => {
-      if (!taskIds.has(taskId)) {
-        window.clearTimeout(timerId);
-        staleIds.push(taskId);
+    if (promptCompleteParentId) {
+      const parent = tasks.find((t) => t.id === promptCompleteParentId);
+      const hasIncompleteChild = tasks.some(
+        (t) => t.parentId === promptCompleteParentId && !t.completed
+      );
+      if (!parent || parent.completed || hasIncompleteChild) {
+        clearParentCompletePrompt();
       }
-    });
-    if (staleIds.length > 0) {
-      for (const id of staleIds) {
-        timers.delete(id);
-      }
-      setPendingCompleteIds((prev) => {
-        const next = { ...prev };
-        let changed = false;
-        for (const id of staleIds) {
-          if (next[id]) {
-            delete next[id];
-            changed = true;
-          }
-        }
-        return changed ? next : prev;
-      });
     }
-  }, [tasks, inlineSubtaskTargetId]);
+  }, [
+    tasks,
+    inlineSubtaskTargetId,
+    promptCompleteParentId,
+    clearParentCompletePrompt,
+  ]);
 
   useEffect(() => {
     if (closeOverlaysSignal > 0) {
@@ -372,8 +354,9 @@ export function ProjectList({
       setColorPopover(null);
       setInlineSubtaskTargetId(null);
       setInlineSubtaskText("");
+      clearParentCompletePrompt();
     }
-  }, [closeOverlaysSignal]);
+  }, [closeOverlaysSignal, clearParentCompletePrompt]);
 
   useEffect(() => {
     onMenuOpenChange?.(
@@ -383,7 +366,7 @@ export function ProjectList({
 
   // Replay staggered card entrance only when opening the panel or switching categories.
   useEffect(() => {
-    if (prefersReducedMotion()) {
+    if (isFocusMode || prefersReducedMotion()) {
       setIsStaggerActive(false);
       return;
     }
@@ -392,11 +375,12 @@ export function ProjectList({
       setIsStaggerActive(false);
     }, STAGGER_RESET_MS);
     return () => window.clearTimeout(timer);
-  }, [panelOpenSeq, activeCategory]);
+  }, [panelOpenSeq, activeCategory, isFocusMode]);
 
   useEffect(() => {
     setExpandedSubtaskIds((prev) => (prev.size === 0 ? prev : new Set()));
-  }, [panelOpenSeq]);
+    clearParentCompletePrompt();
+  }, [panelOpenSeq, clearParentCompletePrompt]);
 
   useEffect(() => {
     if (!contextMenu && !colorPopover) {
@@ -463,11 +447,8 @@ export function ProjectList({
   const tomorrow = getLocalDateString(1);
 
   const completedTopLevel = useMemo(
-    () =>
-      sortCompletedTasks(
-        topLevelTasks.filter((t) => t.completed && !pendingCompleteIds[t.id])
-      ),
-    [topLevelTasks, pendingCompleteIds]
+    () => sortCompletedTasks(topLevelTasks.filter((t) => t.completed)),
+    [topLevelTasks]
   );
 
   const visibleCards = useMemo(() => {
@@ -475,63 +456,37 @@ export function ProjectList({
       return completedTopLevel;
     }
     const filtered = topLevelTasks.filter((t) => {
-      const isVisibleActive = !t.completed || Boolean(pendingCompleteIds[t.id]);
-      if (!isVisibleActive) {
+      if (t.completed) {
         return false;
       }
       return activeCategory === "all" || t.projectId === activeCategory;
     });
     return sortActiveTasks(filtered, today);
-  }, [activeCategory, completedTopLevel, topLevelTasks, pendingCompleteIds, today]);
-
-  const startPendingComplete = (taskId: string) => {
-    setIsStaggerActive(false);
-    if (pendingTimersRef.current.has(taskId)) {
-      return;
-    }
-    setPendingCompleteIds((prev) => ({ ...prev, [taskId]: true }));
-    const timerId = window.setTimeout(() => {
-      pendingTimersRef.current.delete(taskId);
-      setPendingCompleteIds((prev) => {
-        if (!prev[taskId]) {
-          return prev;
-        }
-        const next = { ...prev };
-        delete next[taskId];
-        return next;
-      });
-      void onCompleteRef.current(taskId);
-    }, COMPLETE_UNDO_DELAY_MS);
-    pendingTimersRef.current.set(taskId, timerId);
-  };
-
-  const cancelPendingComplete = (taskId: string) => {
-    const timerId = pendingTimersRef.current.get(taskId);
-    if (timerId !== undefined) {
-      window.clearTimeout(timerId);
-      pendingTimersRef.current.delete(taskId);
-    }
-    setPendingCompleteIds((prev) => {
-      if (!prev[taskId]) {
-        return prev;
-      }
-      const next = { ...prev };
-      delete next[taskId];
-      return next;
-    });
-  };
+  }, [activeCategory, completedTopLevel, topLevelTasks, today]);
 
   const handleToggleTopLevel = (task: TaskItem) => {
-    if (pendingCompleteIds[task.id]) {
-      cancelPendingComplete(task.id);
-      return;
+    setIsStaggerActive(false);
+    if (promptCompleteParentId === task.id) {
+      clearParentCompletePrompt();
     }
     if (task.completed) {
-      setIsStaggerActive(false);
       void onUncompleteTask(task.id);
       return;
     }
-    startPendingComplete(task.id);
+    void onCompleteTask(task.id);
+  };
+
+  const handleToggleSubtaskClick = (sub: TaskItem) => {
+    setIsStaggerActive(false);
+    if (sub.completed && promptCompleteParentId === sub.parentId) {
+      clearParentCompletePrompt();
+    } else {
+      const completedParentId = didCompleteLastSubtask(tasks, sub);
+      if (completedParentId) {
+        showParentCompletePrompt(completedParentId);
+      }
+    }
+    void onToggleSubtask(sub);
   };
 
   const handleCopyCard = (task: TaskItem) => {
@@ -746,10 +701,7 @@ export function ProjectList({
               >
                 <button
                   type="button"
-                  onClick={() => {
-                    setIsStaggerActive(false);
-                    void onToggleSubtask(sub);
-                  }}
+                  onClick={() => handleToggleSubtaskClick(sub)}
                   aria-pressed={sub.completed}
                   aria-label={
                     sub.completed
@@ -892,6 +844,83 @@ export function ProjectList({
             />
           </div>
         )}
+      </div>
+    );
+  };
+
+  const renderSubtaskProgressRing = (
+    doneSub: number,
+    totalSub: number,
+    isPopping: boolean
+  ) => {
+    const ratio = totalSub > 0 ? Math.min(1, doneSub / totalSub) : 0;
+    const dashOffset = RING_CIRCUMFERENCE * (1 - ratio);
+    return (
+      <span
+        aria-label={`${doneSub} dari ${totalSub} subtask selesai`}
+        className={`inline-flex shrink-0 items-center gap-1 rounded-full bg-[#1e1f22]/14 px-1.5 py-0.5 text-[8.5px] font-bold tabular-nums text-[#1e1f22] ${
+          isPopping && !isFocusMode ? "subtask-ring-pop" : ""
+        }`}
+      >
+        <svg
+          className="h-3 w-3 shrink-0"
+          viewBox="0 0 16 16"
+          fill="none"
+          aria-hidden="true"
+        >
+          <circle
+            cx="8"
+            cy="8"
+            r={RING_RADIUS}
+            stroke="rgba(30, 31, 34, 0.22)"
+            strokeWidth="2.2"
+          />
+          <circle
+            cx="8"
+            cy="8"
+            r={RING_RADIUS}
+            stroke="#1e1f22"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            strokeDasharray={RING_CIRCUMFERENCE}
+            strokeDashoffset={dashOffset}
+            transform="rotate(-90 8 8)"
+          />
+        </svg>
+        <span>
+          {doneSub}/{totalSub}
+        </span>
+      </span>
+    );
+  };
+
+  const renderParentCompleteChip = (task: TaskItem) => {
+    if (promptCompleteParentId !== task.id || task.completed) {
+      return null;
+    }
+    return (
+      <div className="mt-1.5 flex items-center justify-end" data-no-expand>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            clearParentCompletePrompt();
+            void onCompleteTask(task.id);
+          }}
+          className={`inline-flex items-center gap-1 rounded-full bg-[#1e1f22] px-2.5 py-0.5 text-[10px] font-bold text-[#ecece8] transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#1e1f22] ${
+            !isFocusMode ? "chip-fade-in" : ""
+          }`}
+        >
+          <svg
+            className="h-2.5 w-2.5 shrink-0"
+            viewBox="0 0 16 16"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <path d="M6.2 12.2L2 8l1.4-1.4 2.8 2.8 6.4-6.4L14 4.4l-7.8 7.8z" />
+          </svg>
+          <span>Selesaikan induk?</span>
+        </button>
       </div>
     );
   };
@@ -1042,25 +1071,105 @@ export function ProjectList({
       )}
 
       <div className="bento-scroll relative mt-1.5 min-h-0 flex-1 overflow-y-auto grid grid-cols-2 auto-rows-min content-start gap-1.5">
+        {showAllDoneCheck && !isFocusMode && (
+          <div
+            aria-hidden="true"
+            className="all-done-check pointer-events-none absolute inset-0 z-20 flex items-center justify-center"
+          >
+            <span className="flex h-16 w-16 items-center justify-center rounded-full bg-[#d9e3ac]/20 text-[#d9e3ac]">
+              <svg
+                className="h-10 w-10"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M5 13l4.5 4.5L19 7.5" />
+              </svg>
+            </span>
+          </div>
+        )}
+
         {projects.length === 0 ? (
           <div className="col-span-2 rounded-xl bg-[#202226] px-3 py-8 text-center text-xs font-medium text-[#b4b8c2]">
             Belum ada daftar proyek. Klik Sync di atas untuk memuat data Google Tasks.
           </div>
         ) : visibleCards.length === 0 ? (
-          <div className="col-span-2 rounded-xl bg-[#202226] px-3 py-8 text-center text-xs font-medium text-[#b4b8c2]">
-            {activeCategory === "completed"
-              ? "Belum ada catatan atau tugas selesai."
-              : "Belum ada catatan atau tugas aktif di kategori ini."}
-          </div>
+          activeCategory === "completed" ? (
+            <div className="col-span-2 rounded-xl bg-[#202226] px-3 py-8 text-center text-xs font-medium text-[#b4b8c2]">
+              Belum ada catatan atau tugas selesai.
+            </div>
+          ) : (
+            <div className="col-span-2 flex flex-col items-center justify-center gap-2.5 rounded-xl bg-[#202226] px-4 py-7 text-center">
+              <svg
+                width="44"
+                height="44"
+                viewBox="0 0 44 44"
+                fill="none"
+                aria-hidden="true"
+                className="text-[#ecece8]"
+              >
+                <rect
+                  x="8"
+                  y="9"
+                  width="28"
+                  height="28"
+                  rx="7"
+                  stroke="currentColor"
+                  strokeOpacity="0.28"
+                  strokeWidth="1.75"
+                />
+                <rect
+                  x="16"
+                  y="5.5"
+                  width="12"
+                  height="6"
+                  rx="3"
+                  fill="#202226"
+                  stroke="currentColor"
+                  strokeOpacity="0.45"
+                  strokeWidth="1.75"
+                />
+                <path
+                  d="M16.5 23.5L20.5 27.5L28 19"
+                  stroke="#d9e3ac"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <div className="space-y-0.5">
+                <p className="text-xs font-bold text-[#ecece8]">
+                  {completedTodayCount > 0
+                    ? "Semua beres"
+                    : "Belum ada tugas aktif"}
+                </p>
+                <p className="text-[11px] font-medium text-[#b4b8c2] tabular-nums">
+                  {completedTodayCount > 0
+                    ? `${completedTodayCount} selesai hari ini`
+                    : "Belum ada tugas selesai hari ini"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onFocusQuickAdd}
+                className="rounded-full bg-[#ecece8] px-3 py-1 text-[11px] font-bold text-[#16171a] transition hover:bg-white focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+              >
+                Tambah task
+              </button>
+            </div>
+          )
         ) : (
           visibleCards.map((task, idx) => {
             const meta = projectMetaMap.get(task.projectId);
             const bgColor = getTaskCardColorHex(meta?.colorId, task.id);
             const projectLabel = meta?.project.title ?? "Tugas";
             const hasNotes = Boolean(task.notes && task.notes.trim().length > 0);
-            const isPendingComplete = Boolean(pendingCompleteIds[task.id]);
             const isNewlyAdded = recentAddedTaskId === task.id;
-            const shouldAnimate = isStaggerActive || isNewlyAdded;
+            const shouldAnimate = !isFocusMode && (isStaggerActive || isNewlyAdded);
             const delayMs = isStaggerActive ? Math.min(idx, 6) * 28 : 0;
             const subtasks = subtasksByParent.get(task.id) ?? [];
             const isHighlighted =
@@ -1068,37 +1177,16 @@ export function ProjectList({
               subtasks.some((s) => highlightedTaskIds.has(s.id));
             const doneSub = subtasks.filter((s) => s.completed).length;
             const totalSub = subtasks.length;
+            const isSubtaskPromptActive = promptCompleteParentId === task.id;
             const dueBadge = !task.completed
               ? formatDueBadge(task.dueDate, today, tomorrow)
               : null;
-            const daysLeft =
-              task.completed && !isPendingComplete
-                ? daysUntilAutoDelete(task.completedAt)
-                : null;
-
-            const undoOverlay = isPendingComplete ? (
-              <button
-                type="button"
-                onClick={() => cancelPendingComplete(task.id)}
-                title="Urungkan"
-                aria-label={`Urungkan selesai ${task.title}`}
-                className="group/undo absolute inset-0 z-10 flex h-full w-full items-center justify-center rounded-xl bg-[#16171a]/82 transition hover:bg-[#16171a]/75 focus-visible:outline-2 focus-visible:outline-[#ecece8]"
-              >
-                <svg
-                  style={{ color: bgColor }}
-                  className="h-8 w-8 transition-transform group-hover/undo:scale-110"
-                  viewBox="0 0 16 16"
-                  fill="currentColor"
-                  aria-hidden="true"
-                >
-                  <path d="M6 2L1 6.5 6 11V8h3.5a3 3 0 0 1 0 6H7v2h2.5a5 5 0 0 0 0-10H6V2z" />
-                </svg>
-              </button>
-            ) : null;
+            const daysLeft = task.completed
+              ? daysUntilAutoDelete(task.completedAt)
+              : null;
 
             const isEditingCard = editingDraft?.taskId === task.id;
-            const canExpandSubtasks =
-              totalSub > 0 && !isEditingCard && !isPendingComplete;
+            const canExpandSubtasks = totalSub > 0 && !isEditingCard;
 
             if (hasNotes) {
               return (
@@ -1109,7 +1197,7 @@ export function ProjectList({
                   }
                   onContextMenu={(e) => openCardContextMenu(e, task.id)}
                   onDoubleClick={(e) => {
-                    if (!isPendingComplete && !isInteractiveTarget(e.target)) {
+                    if (!isInteractiveTarget(e.target)) {
                       startInlineEdit(task);
                     }
                   }}
@@ -1121,11 +1209,8 @@ export function ProjectList({
                     canExpandSubtasks ? "cursor-pointer" : ""
                   } ${shouldAnimate ? "bento-item-in" : ""} ${
                     isHighlighted ? "bento-item-highlight ring-2 ring-[#ecece8]" : ""
-                  } ${
-                    task.completed && !isPendingComplete ? "opacity-75" : ""
-                  }`}
+                  } ${task.completed ? "opacity-75" : ""}`}
                 >
-                  {undoOverlay}
                   <div className="mb-1 flex items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-1.5">
                       <button
@@ -1159,6 +1244,13 @@ export function ProjectList({
                       <span className="truncate text-[9.5px] font-bold uppercase tracking-wider text-[#1e1f22]/75">
                         {projectLabel}
                       </span>
+
+                      {totalSub > 0 &&
+                        renderSubtaskProgressRing(
+                          doneSub,
+                          totalSub,
+                          isSubtaskPromptActive
+                        )}
 
                       {dueBadge && (
                         <span
@@ -1277,6 +1369,7 @@ export function ProjectList({
                     </>
                   )}
                   {renderSubtasks(task)}
+                  {renderParentCompleteChip(task)}
                 </article>
               );
             }
@@ -1289,7 +1382,7 @@ export function ProjectList({
                 }
                 onContextMenu={(e) => openCardContextMenu(e, task.id)}
                 onDoubleClick={(e) => {
-                  if (!isPendingComplete && !isInteractiveTarget(e.target)) {
+                  if (!isInteractiveTarget(e.target)) {
                     startInlineEdit(task);
                   }
                 }}
@@ -1301,11 +1394,8 @@ export function ProjectList({
                   canExpandSubtasks ? "cursor-pointer" : ""
                 } ${shouldAnimate ? "bento-item-in" : ""} ${
                   isHighlighted ? "bento-item-highlight ring-2 ring-[#ecece8]" : ""
-                } ${
-                  task.completed && !isPendingComplete ? "opacity-75" : ""
-                }`}
+                } ${task.completed ? "opacity-75" : ""}`}
               >
-                {undoOverlay}
                 <div className="flex items-start justify-between gap-1.5">
                   <div className="flex min-w-0 flex-1 items-start gap-2 text-left">
                     <button
@@ -1402,17 +1492,19 @@ export function ProjectList({
                 </div>
 
                 {renderSubtasks(task)}
+                {renderParentCompleteChip(task)}
 
                 <div className="flex items-center justify-between gap-1 pl-5">
                   <span className="truncate text-[9px] font-bold uppercase tracking-wider text-[#1e1f22]/75">
                     {projectLabel}
                   </span>
                   <div className="flex shrink-0 items-center gap-1">
-                    {totalSub > 0 && (
-                      <span className="rounded-full bg-[#1e1f22]/14 px-1.5 py-0.5 text-[8.5px] font-bold tabular-nums">
-                        {doneSub}/{totalSub}
-                      </span>
-                    )}
+                    {totalSub > 0 &&
+                      renderSubtaskProgressRing(
+                        doneSub,
+                        totalSub,
+                        isSubtaskPromptActive
+                      )}
                     {dueBadge && (
                       <span
                         className={`rounded-full px-1.5 py-0.5 text-[8.5px] font-bold ${

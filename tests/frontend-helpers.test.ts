@@ -4,8 +4,10 @@ import {
   clampTaskText,
   computeSnoozeDueDate,
   countActiveTasks,
+  countCompletedStats,
   daysUntilAutoDelete,
   detectExternalTaskChanges,
+  didCompleteLastSubtask,
   exceededPointerSlop,
   getFailedTaskIds,
   getNotchUrgency,
@@ -917,5 +919,99 @@ describe("resolveRestartAction", () => {
       resolveRestartAction({ hasDraft: false, alreadyConfirmed: true }),
       "install"
     );
+  });
+});
+
+describe("countCompletedStats", () => {
+  it("counts top-level tasks completed today and within the current Monday-start local week", () => {
+    // Wednesday 2026-12-02 15:00 local time (Monday of this week is 2026-11-30)
+    const wed = new Date(2026, 11, 2, 15, 0, 0);
+    const todayMorning = new Date(2026, 11, 2, 8, 30, 0).toISOString();
+    const todayLate = new Date(2026, 11, 2, 23, 59, 0).toISOString();
+    const mondayMorning = new Date(2026, 10, 30, 0, 5, 0).toISOString();
+    const prevSundayLate = new Date(2026, 10, 29, 23, 55, 0).toISOString();
+
+    const tasks: TaskItem[] = [
+      makeTask({ id: "t-today-1", completed: true, completedAt: todayMorning }),
+      makeTask({ id: "t-today-2", completed: true, completedAt: todayLate }),
+      makeTask({ id: "t-monday", completed: true, completedAt: mondayMorning }),
+      makeTask({ id: "t-prev-sun", completed: true, completedAt: prevSundayLate }),
+      // Subtask of existing parent is not double-counted
+      makeTask({
+        id: "sub-today",
+        parentId: "t-today-1",
+        completed: true,
+        completedAt: todayMorning,
+      }),
+      // Orphan subtask IS counted (consistent with countActiveTasks)
+      makeTask({
+        id: "orphan-sub",
+        parentId: "missing-parent",
+        completed: true,
+        completedAt: todayMorning,
+      }),
+      // Incomplete or invalid completedAt are ignored
+      makeTask({ id: "active", completed: false, completedAt: todayMorning }),
+      makeTask({ id: "null-ts", completed: true, completedAt: null }),
+      makeTask({ id: "bad-ts", completed: true, completedAt: "not-a-date" }),
+    ];
+
+    assert.deepEqual(countCompletedStats(tasks, wed), { today: 3, week: 4 });
+    assert.deepEqual(countCompletedStats([], wed), { today: 0, week: 0 });
+  });
+
+  it("treats Sunday as the last day of the Monday-start local week", () => {
+    // Sunday 2026-12-06 14:00 local time (Monday of this week is 2026-11-30)
+    const sun = new Date(2026, 11, 6, 14, 0, 0);
+    const mondayStart = new Date(2026, 10, 30, 9, 0, 0).toISOString();
+    const sundayNow = new Date(2026, 11, 6, 10, 0, 0).toISOString();
+    const prevWeekSun = new Date(2026, 10, 29, 20, 0, 0).toISOString();
+
+    const tasks: TaskItem[] = [
+      makeTask({ id: "mon", completed: true, completedAt: mondayStart }),
+      makeTask({ id: "sun", completed: true, completedAt: sundayNow }),
+      makeTask({ id: "old", completed: true, completedAt: prevWeekSun }),
+    ];
+
+    assert.deepEqual(countCompletedStats(tasks, sun), { today: 1, week: 2 });
+  });
+});
+
+describe("didCompleteLastSubtask", () => {
+  it("returns parentId only when checking off the last incomplete subtask of an active parent", () => {
+    const parent = makeTask({ id: "p-1", completed: false });
+    const subDone = makeTask({ id: "s-1", parentId: "p-1", completed: true });
+    const subLast = makeTask({ id: "s-2", parentId: "p-1", completed: false });
+    const subOther = makeTask({ id: "s-3", parentId: "p-1", completed: false });
+
+    // Checking off s-2 when s-1 is already done -> last subtask completed!
+    assert.equal(
+      didCompleteLastSubtask([parent, subDone, subLast], subLast),
+      "p-1"
+    );
+
+    // Checking off s-2 when s-3 is still incomplete -> not the last
+    assert.equal(
+      didCompleteLastSubtask([parent, subDone, subLast, subOther], subLast),
+      null
+    );
+
+    // Unchecking an already-completed subtask -> null
+    assert.equal(
+      didCompleteLastSubtask([parent, subDone], subDone),
+      null
+    );
+
+    // Parent already completed -> null
+    const doneParent = makeTask({ id: "p-1", completed: true });
+    assert.equal(
+      didCompleteLastSubtask([doneParent, subLast], subLast),
+      null
+    );
+
+    // Top-level task or orphan subtask -> null
+    assert.equal(didCompleteLastSubtask([parent], parent), null);
+    const orphan = makeTask({ id: "s-orphan", parentId: "missing", completed: false });
+    assert.equal(didCompleteLastSubtask([orphan], orphan), null);
   });
 });

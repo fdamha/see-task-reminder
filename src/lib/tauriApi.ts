@@ -253,6 +253,80 @@ export function countActiveTasks(tasks: TaskItem[]): number {
   return count;
 }
 
+/**
+ * Counts top-level (and orphan subtask) completions falling on today's local
+ * date and within the current Monday-start local week.
+ */
+export function countCompletedStats(
+  tasks: TaskItem[],
+  now: Date = new Date()
+): { today: number; week: number } {
+  const allIds = new Set(tasks.map((t) => t.id));
+  const todayStart = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate()
+  ).getTime();
+  const tomorrowStart = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + 1
+  ).getTime();
+  const daysSinceMonday = (now.getDay() + 6) % 7;
+  const weekStart = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() - daysSinceMonday
+  ).getTime();
+  const nextWeekStart = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() - daysSinceMonday + 7
+  ).getTime();
+
+  let today = 0;
+  let week = 0;
+  for (const task of tasks) {
+    if (!task.completed || !task.completedAt) {
+      continue;
+    }
+    if (task.parentId && allIds.has(task.parentId)) {
+      continue;
+    }
+    const ms = Date.parse(task.completedAt);
+    if (Number.isNaN(ms)) {
+      continue;
+    }
+    if (ms >= todayStart && ms < tomorrowStart) {
+      today += 1;
+    }
+    if (ms >= weekStart && ms < nextWeekStart) {
+      week += 1;
+    }
+  }
+  return { today, week };
+}
+
+export function didCompleteLastSubtask(
+  tasks: TaskItem[],
+  toggledSubtask: TaskItem
+): string | null {
+  if (toggledSubtask.completed || !toggledSubtask.parentId) {
+    return null;
+  }
+  const parent = tasks.find((t) => t.id === toggledSubtask.parentId);
+  if (!parent || parent.completed) {
+    return null;
+  }
+  const hasOtherIncomplete = tasks.some(
+    (t) =>
+      t.parentId === parent.id &&
+      t.id !== toggledSubtask.id &&
+      !t.completed
+  );
+  return hasOtherIncomplete ? null : parent.id;
+}
+
 export type NotchUrgency = "overdue" | "today" | "neutral";
 
 export function getNotchUrgency(

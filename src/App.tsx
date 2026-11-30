@@ -9,6 +9,7 @@ import {
   completeTask,
   computeSnoozeDueDate,
   countActiveTasks,
+  countCompletedStats,
   createTask,
   deleteProject,
   deleteTask,
@@ -86,10 +87,23 @@ const MOUSE_LEAVE_TICK_MS = 150;
 const AUTO_POPUP_TICK_MS = 250;
 const AUTO_REFRESH_INTERVAL_MS = 150_000;
 const CLOSE_MORPH_DURATION_MS = 240;
-const UNDO_DELETE_MS = 3000;
+const UNDO_TOAST_MS = 4000;
+const ALL_DONE_CHECK_MS = 280;
 const RECENT_ADD_HIGHLIGHT_MS = 350;
 const EXTERNAL_HIGHLIGHT_MS = 1800;
 const COPY_TOAST_MS = 1400;
+
+type UndoToastKind = "complete" | "delete" | "snooze" | "edit" | "move";
+
+interface ActiveUndoToast {
+  id: number;
+  kind: UndoToastKind;
+  label: string;
+  deferredTask?: TaskItem;
+  deferredCompletedAt?: string;
+  onCommit?: () => void;
+  onUndo: () => void | Promise<void>;
+}
 
 const NOTCH_URGENCY_COLOR: Record<NotchUrgency, string> = {
   overdue: "#f87171",
@@ -102,7 +116,6 @@ export { transitionMorphPhase, type MorphEvent, type MorphPhase };
 function App() {
   const [morphPhase, setMorphPhase] = useState<MorphPhase>("closed");
   const [panelOpenSeq, setPanelOpenSeq] = useState<number>(0);
-  const [flushCompletesSignal, setFlushCompletesSignal] = useState<number>(0);
   const [closeOverlaysSignal, setCloseOverlaysSignal] = useState<number>(0);
   const [isPinned, setIsPinned] = useState<boolean>(false);
   const [isFocusMode, setIsFocusMode] = useState<boolean>(false);
@@ -116,7 +129,9 @@ function App() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [activeCategory, setActiveCategory] = useState<string>("all");
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
-  const [pendingDelete, setPendingDelete] = useState<TaskItem | null>(null);
+  const [activeUndoToast, setActiveUndoToast] =
+    useState<ActiveUndoToast | null>(null);
+  const [showAllDoneCheck, setShowAllDoneCheck] = useState<boolean>(false);
   const [recentAddedTaskId, setRecentAddedTaskId] = useState<string | null>(
     null
   );
@@ -144,6 +159,7 @@ function App() {
   const isQuickCaptureOpenRef = useRef<boolean>(false);
   isQuickCaptureOpenRef.current = isQuickCaptureOpen;
   const qcInputRef = useRef<HTMLInputElement | null>(null);
+  const quickAddInputRef = useRef<HTMLTextAreaElement | null>(null);
   const panelMainRef = useRef<HTMLElement | null>(null);
   const notchButtonRef = useRef<HTMLButtonElement | null>(null);
   const externalChangedIdsRef = useRef<string[]>([]);
@@ -160,8 +176,9 @@ function App() {
   const cacheRef = useRef<AppCache | null>(null);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const isMountedRef = useRef<boolean>(true);
-  const pendingDeleteRef = useRef<TaskItem | null>(null);
-  const hasPendingCompleteRef = useRef<boolean>(false);
+  const activeUndoToastRef = useRef<ActiveUndoToast | null>(null);
+  const undoToastSeqRef = useRef<number>(0);
+  const allDoneCheckTimerRef = useRef<number | null>(null);
   const hasOpenMenuRef = useRef<boolean>(false);
   const undoTimerRef = useRef<number | null>(null);
   const recentAddedTimerRef = useRef<number | null>(null);
@@ -247,11 +264,13 @@ function App() {
     }
   }, [applyMorphEvent, clearCloseAnimTimer]);
 
+  const commitActiveUndoToastRef = useRef<() => void>(() => {});
+
   const requestAnimatedCollapse = useCallback(() => {
     if (morphPhaseRef.current !== "open") {
       return;
     }
-    setFlushCompletesSignal((n) => n + 1);
+    commitActiveUndoToastRef.current();
     if (prefersReducedMotion()) {
       clearCloseAnimTimer();
       collapseSidebar().catch(() => {});
@@ -336,8 +355,7 @@ function App() {
 
       if (
         syncInFlightRef.current ||
-        pendingDeleteRef.current !== null ||
-        hasPendingCompleteRef.current ||
+        activeUndoToastRef.current?.onCommit !== undefined ||
         editingDraftRef.current !== null
       ) {
         pendingSyncRef.current = coalescePendingSync(
@@ -355,8 +373,7 @@ function App() {
       try {
         while (source !== null) {
           if (
-            pendingDeleteRef.current !== null ||
-            hasPendingCompleteRef.current ||
+            activeUndoToastRef.current?.onCommit !== undefined ||
             editingDraftRef.current !== null
           ) {
             pendingSyncRef.current = coalescePendingSync(
@@ -493,8 +510,7 @@ function App() {
     const queued = pendingSyncRef.current;
     if (
       queued &&
-      pendingDeleteRef.current === null &&
-      !hasPendingCompleteRef.current &&
+      activeUndoToastRef.current?.onCommit === undefined &&
       editingDraftRef.current === null &&
       isMountedRef.current
     ) {
@@ -831,32 +847,174 @@ function App() {
     });
   }, []);
 
-  const handleCompleteTask = useCallback(
-    async (taskId: string) => {
-      const current = cacheRef.current;
-      const task = current?.tasks.find((t) => t.id === taskId);
-      if (!task) {
+  const commitActiveUndoToast = useCallback(() => {
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    const current = activeUndoToastRef.current;
+    if (!current) {
+      return;
+    }
+    activeUndoToastRef.current = null;
+    if (isMountedRef.current) {
+      setActiveUndoToast(null);
+    }
+    if (current.onCommit) {
+      current.onCommit();
+    } else {
+      flushPendingSync();
+    }
+  }, [flushPendingSync]);
+
+  commitActiveUndoToastRef.current = commitActiveUndoToast;
+
+  const pushUndoToast = useCallback(
+    (next: Omit<ActiveUndoToast, "id">) => {
+      commitActiveUndoToast();
+      if (morphPhaseRef.current !== "open") {
+        next.onCommit?.();
         return;
       }
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+      setToastMessage(null);
+      const toast: ActiveUndoToast = {
+        ...next,
+        id: undoToastSeqRef.current + 1,
+      };
+      undoToastSeqRef.current = toast.id;
+      activeUndoToastRef.current = toast;
+      setActiveUndoToast(toast);
+      undoTimerRef.current = window.setTimeout(() => {
+        commitActiveUndoToast();
+      }, UNDO_TOAST_MS);
+    },
+    [commitActiveUndoToast]
+  );
+
+  const handleUndoToastClick = useCallback(() => {
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    const current = activeUndoToastRef.current;
+    if (!current) {
+      return;
+    }
+    activeUndoToastRef.current = null;
+    setActiveUndoToast(null);
+    void current.onUndo();
+    flushPendingSync();
+  }, [flushPendingSync]);
+
+  const triggerAllDoneCheck = useCallback(() => {
+    if (isFocusModeRef.current || prefersReducedMotion()) {
+      return;
+    }
+    if (allDoneCheckTimerRef.current !== null) {
+      window.clearTimeout(allDoneCheckTimerRef.current);
+    }
+    setShowAllDoneCheck(true);
+    allDoneCheckTimerRef.current = window.setTimeout(() => {
+      allDoneCheckTimerRef.current = null;
+      if (isMountedRef.current) {
+        setShowAllDoneCheck(false);
+      }
+    }, ALL_DONE_CHECK_MS);
+  }, []);
+
+  const commitCompleteTask = useCallback(
+    (task: TaskItem) => {
       const wasPendingOfflineCreate =
-        current?.offlineQueue.some(
-          (op) => op.type === "createTask" && op.tempId === taskId
+        cacheRef.current?.offlineQueue.some(
+          (op) => op.type === "createTask" && op.tempId === task.id
         ) ?? false;
       setErrorMessage(null);
-      try {
-        const result = await completeTask(task.projectId, taskId);
-        applyWriteResult(result, { skipOnlineReset: wasPendingOfflineCreate });
-      } catch (err) {
-        handleApiError("Gagal menandai tugas selesai", err);
-      } finally {
-        flushPendingSync();
-      }
+      void completeTask(task.projectId, task.id)
+        .then((result) => {
+          if (!isMountedRef.current) {
+            return;
+          }
+          applyWriteResult(result, {
+            skipOnlineReset: wasPendingOfflineCreate,
+          });
+        })
+        .catch((err) => {
+          if (!isMountedRef.current) {
+            return;
+          }
+          loadCache().then(applyCache).catch(() => {});
+          handleApiError("Gagal menandai tugas selesai", err);
+        })
+        .finally(() => {
+          flushPendingSync();
+        });
     },
-    [applyWriteResult, flushPendingSync, handleApiError]
+    [applyCache, applyWriteResult, flushPendingSync, handleApiError]
+  );
+
+  const handleCompleteTask = useCallback(
+    (taskId: string) => {
+      const current = cacheRef.current;
+      const task = current?.tasks.find((t) => t.id === taskId);
+      if (!task || !current) {
+        return;
+      }
+
+      if (activeCategory !== "completed") {
+        const prevToast = activeUndoToastRef.current;
+        const allIds = new Set(current.tasks.map((t) => t.id));
+        const activeInView = current.tasks.filter((t) => {
+          if (t.completed) {
+            return false;
+          }
+          if (t.parentId && allIds.has(t.parentId)) {
+            return false;
+          }
+          if (
+            prevToast?.deferredTask &&
+            (prevToast.kind === "complete" || prevToast.kind === "delete") &&
+            (t.id === prevToast.deferredTask.id ||
+              (prevToast.kind === "delete" &&
+                t.parentId === prevToast.deferredTask.id))
+          ) {
+            return false;
+          }
+          return activeCategory === "all" || t.projectId === activeCategory;
+        });
+        if (
+          activeInView.length === 1 &&
+          activeInView[0].id === task.id
+        ) {
+          triggerAllDoneCheck();
+        }
+      }
+
+      const completedAt = new Date().toISOString();
+      pushUndoToast({
+        kind: "complete",
+        label: "Tugas selesai",
+        deferredTask: task,
+        deferredCompletedAt: completedAt,
+        onCommit: () => commitCompleteTask(task),
+        onUndo: () => {},
+      });
+    },
+    [activeCategory, commitCompleteTask, pushUndoToast, triggerAllDoneCheck]
   );
 
   const handleUncompleteTask = useCallback(
     async (taskId: string) => {
+      if (
+        activeUndoToastRef.current?.kind === "complete" &&
+        activeUndoToastRef.current.deferredTask?.id === taskId
+      ) {
+        handleUndoToastClick();
+        return;
+      }
       const current = cacheRef.current;
       const task = current?.tasks.find((t) => t.id === taskId);
       if (!task) {
@@ -870,7 +1028,7 @@ function App() {
         handleApiError("Gagal mengembalikan tugas", err);
       }
     },
-    [applyWriteResult, handleApiError]
+    [applyWriteResult, handleApiError, handleUndoToastClick]
   );
 
   const handleToggleSubtask = useCallback(
@@ -915,8 +1073,15 @@ function App() {
     async (
       projectId: string,
       taskId: string,
-      patch: UpdateTaskPatch
+      patch: UpdateTaskPatch,
+      options?: {
+        skipUndoToast?: boolean;
+        undoKind?: "edit" | "snooze";
+        undoLabel?: string;
+      }
     ): Promise<boolean> => {
+      const prevTask =
+        cacheRef.current?.tasks.find((t) => t.id === taskId) ?? null;
       setErrorMessage(null);
       try {
         const result = await updateTask(projectId, taskId, patch);
@@ -925,6 +1090,28 @@ function App() {
             (op) => op.type === "createTask" && op.tempId === taskId
           ) ?? false;
         applyWriteResult(result, { skipOnlineReset: wasPendingOfflineCreate });
+
+        if (!options?.skipUndoToast && prevTask) {
+          const revertPatch: UpdateTaskPatch = {};
+          if (patch.title !== undefined) {
+            revertPatch.title = prevTask.title;
+          }
+          if (patch.notes !== undefined) {
+            revertPatch.notes = prevTask.notes ?? "";
+          }
+          if (patch.due !== undefined) {
+            revertPatch.due = prevTask.dueDate;
+          }
+          pushUndoToast({
+            kind: options?.undoKind ?? "edit",
+            label: options?.undoLabel ?? "Perubahan disimpan",
+            onUndo: () => {
+              void handleUpdateTask(projectId, taskId, revertPatch, {
+                skipUndoToast: true,
+              });
+            },
+          });
+        }
         return true;
       } catch (err) {
         if (isNotFoundError(err)) {
@@ -938,24 +1125,33 @@ function App() {
         flushPendingSync();
       }
     },
-    [applyCache, applyWriteResult, flushPendingSync, handleApiError, showToast]
+    [
+      applyCache,
+      applyWriteResult,
+      flushPendingSync,
+      handleApiError,
+      pushUndoToast,
+      showToast,
+    ]
   );
 
   const handleSnoozeTask = useCallback(
     async (task: TaskItem, choice: SnoozeChoice) => {
       const due = computeSnoozeDueDate(choice);
-      const ok = await handleUpdateTask(task.projectId, task.id, { due });
-      if (ok) {
-        const labels: Record<SnoozeChoice, string> = {
-          today: "Dijadwalkan hari ini",
-          tomorrow: "Dijadwalkan besok",
-          "next-monday": "Dijadwalkan Senin depan",
-          none: "Tanggal dihapus",
-        };
-        showToast(labels[choice]);
-      }
+      const labels: Record<SnoozeChoice, string> = {
+        today: "Dijadwalkan hari ini",
+        tomorrow: "Dijadwalkan besok",
+        "next-monday": "Dijadwalkan Senin depan",
+        none: "Tanggal dihapus",
+      };
+      await handleUpdateTask(
+        task.projectId,
+        task.id,
+        { due },
+        { undoKind: "snooze", undoLabel: labels[choice] }
+      );
     },
-    [handleUpdateTask, showToast]
+    [handleUpdateTask]
   );
 
   const handleOpenExternalUrl = useCallback(
@@ -1032,19 +1228,9 @@ function App() {
     }
   }, [applyWriteResult, handleApiError, showToast]);
 
-  const commitPendingDelete = useCallback(() => {
-    if (undoTimerRef.current !== null) {
-      window.clearTimeout(undoTimerRef.current);
-      undoTimerRef.current = null;
-    }
-    const pending = pendingDeleteRef.current;
-    if (!pending) {
-      return;
-    }
-    pendingDeleteRef.current = null;
-    if (isMountedRef.current) {
-      setPendingDelete(null);
-      if (cacheRef.current) {
+  const commitDeleteTask = useCallback(
+    (pending: TaskItem) => {
+      if (isMountedRef.current && cacheRef.current) {
         applyCache({
           ...cacheRef.current,
           tasks: cacheRef.current.tasks.filter(
@@ -1052,65 +1238,51 @@ function App() {
           ),
         });
       }
-    }
 
-    const wasPendingOfflineCreate =
-      cacheRef.current?.offlineQueue.some(
-        (op) => op.type === "createTask" && op.tempId === pending.id
-      ) ?? false;
+      const wasPendingOfflineCreate =
+        cacheRef.current?.offlineQueue.some(
+          (op) => op.type === "createTask" && op.tempId === pending.id
+        ) ?? false;
 
-    void deleteTask(pending.projectId, pending.id)
-      .then((result) => {
-        if (!isMountedRef.current) {
-          return;
-        }
-        applyCache(result.cache);
-        if (result.queuedOffline) {
-          setIsOffline(true);
-          setErrorMessage(null);
-        } else if (!result.cache.authExpired && !wasPendingOfflineCreate) {
-          setIsOffline(false);
-        }
-      })
-      .catch((err) => {
-        if (!isMountedRef.current) {
-          return;
-        }
-        loadCache().then(applyCache).catch(() => {});
-        handleApiError("Gagal menghapus tugas", err);
-      })
-      .finally(() => {
-        flushPendingSync();
-      });
-  }, [applyCache, flushPendingSync, handleApiError]);
+      void deleteTask(pending.projectId, pending.id)
+        .then((result) => {
+          if (!isMountedRef.current) {
+            return;
+          }
+          applyCache(result.cache);
+          if (result.queuedOffline) {
+            setIsOffline(true);
+            setErrorMessage(null);
+          } else if (!result.cache.authExpired && !wasPendingOfflineCreate) {
+            setIsOffline(false);
+          }
+        })
+        .catch((err) => {
+          if (!isMountedRef.current) {
+            return;
+          }
+          loadCache().then(applyCache).catch(() => {});
+          handleApiError("Gagal menghapus tugas", err);
+        })
+        .finally(() => {
+          flushPendingSync();
+        });
+    },
+    [applyCache, flushPendingSync, handleApiError]
+  );
 
   const handleRequestDeleteTask = useCallback(
     (task: TaskItem) => {
-      if (pendingDeleteRef.current) {
-        commitPendingDelete();
-      }
-      pendingDeleteRef.current = task;
-      if (morphPhaseRef.current !== "open") {
-        commitPendingDelete();
-        return;
-      }
-      setPendingDelete(task);
-      undoTimerRef.current = window.setTimeout(() => {
-        commitPendingDelete();
-      }, UNDO_DELETE_MS);
+      pushUndoToast({
+        kind: "delete",
+        label: "Item dihapus",
+        deferredTask: task,
+        onCommit: () => commitDeleteTask(task),
+        onUndo: () => {},
+      });
     },
-    [commitPendingDelete]
+    [commitDeleteTask, pushUndoToast]
   );
-
-  const handleUndoDelete = useCallback(() => {
-    if (undoTimerRef.current !== null) {
-      window.clearTimeout(undoTimerRef.current);
-      undoTimerRef.current = null;
-    }
-    pendingDeleteRef.current = null;
-    setPendingDelete(null);
-    flushPendingSync();
-  }, [flushPendingSync]);
 
   const handleSelectCategory = useCallback((categoryId: string) => {
     setActiveCategory(categoryId);
@@ -1159,13 +1331,13 @@ function App() {
         if (!isMountedRef.current) {
           return true;
         }
-        if (pendingDeleteRef.current?.projectId === projectId) {
+        if (activeUndoToastRef.current?.deferredTask?.projectId === projectId) {
           if (undoTimerRef.current !== null) {
             window.clearTimeout(undoTimerRef.current);
             undoTimerRef.current = null;
           }
-          pendingDeleteRef.current = null;
-          setPendingDelete(null);
+          activeUndoToastRef.current = null;
+          setActiveUndoToast(null);
         }
         applyCache(updated);
         setIsOffline(false);
@@ -1196,15 +1368,9 @@ function App() {
     [showToast]
   );
 
-  const handlePendingCompleteChange = useCallback(
-    (hasPending: boolean) => {
-      hasPendingCompleteRef.current = hasPending;
-      if (!hasPending) {
-        flushPendingSync();
-      }
-    },
-    [flushPendingSync]
-  );
+  const handleFocusQuickAdd = useCallback(() => {
+    quickAddInputRef.current?.focus();
+  }, []);
 
   const handleMenuOpenChange = useCallback((isOpen: boolean) => {
     hasOpenMenuRef.current = isOpen;
@@ -1268,8 +1434,7 @@ function App() {
             isPinned: isPinnedRef.current,
             isHovered: isSidebarHoveredRef.current,
             isTyping,
-            hasPendingUndo: pendingDeleteRef.current !== null,
-            hasPendingComplete: hasPendingCompleteRef.current,
+            hasPendingUndo: activeUndoToastRef.current !== null,
             hasOpenMenu: hasOpenMenuRef.current,
           })
         ) {
@@ -1323,14 +1488,15 @@ function App() {
     [startPausableCollapse]
   );
 
-  const commitPendingDeleteRef = useRef(commitPendingDelete);
-  commitPendingDeleteRef.current = commitPendingDelete;
-
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
-      commitPendingDeleteRef.current();
+      commitActiveUndoToastRef.current();
+      if (allDoneCheckTimerRef.current !== null) {
+        window.clearTimeout(allDoneCheckTimerRef.current);
+        allDoneCheckTimerRef.current = null;
+      }
       if (recentAddedTimerRef.current !== null) {
         window.clearTimeout(recentAddedTimerRef.current);
         recentAddedTimerRef.current = null;
@@ -1481,14 +1647,13 @@ function App() {
         clearCloseAnimTimer();
         applyMorphEvent(open ? "rustOpen" : "rustClosed");
         if (!open) {
-          setFlushCompletesSignal((n) => n + 1);
-          commitPendingDeleteRef.current();
-          hasPendingCompleteRef.current = false;
+          commitActiveUndoToastRef.current();
           hasOpenMenuRef.current = false;
           isSidebarHoveredRef.current = false;
           isPinnedRef.current = false;
           setIsPinned(false);
           setRestartConfirmPending(false);
+          setShowAllDoneCheck(false);
           cancelMouseLeaveClose();
           cancelAutoPopup();
           flushPendingSync();
@@ -1814,14 +1979,14 @@ function App() {
   };
 
   const handleHideClick = useCallback(() => {
-    commitPendingDelete();
+    commitActiveUndoToast();
     cancelMouseLeaveClose();
     cancelAutoPopup();
     requestAnimatedCollapse();
   }, [
     cancelAutoPopup,
     cancelMouseLeaveClose,
-    commitPendingDelete,
+    commitActiveUndoToast,
     requestAnimatedCollapse,
   ]);
 
@@ -2043,11 +2208,33 @@ function App() {
     return () => window.cancelAnimationFrame(frame);
   }, [morphPhase, panelOpenSeq, activeCategory, hasLoadedCache]);
 
-  const visibleTasks = pendingDelete
-    ? (cache?.tasks ?? []).filter(
-        (t) => t.id !== pendingDelete.id && t.parentId !== pendingDelete.id
-      )
-    : (cache?.tasks ?? []);
+  const visibleTasks = useMemo(() => {
+    const base = cache?.tasks ?? [];
+    if (!activeUndoToast?.deferredTask) {
+      return base;
+    }
+    const deferredId = activeUndoToast.deferredTask.id;
+    if (activeUndoToast.kind === "delete") {
+      return base.filter(
+        (t) => t.id !== deferredId && t.parentId !== deferredId
+      );
+    }
+    if (activeUndoToast.kind === "complete") {
+      const completedAt =
+        activeUndoToast.deferredCompletedAt ?? new Date().toISOString();
+      return base.map((t) =>
+        t.id === deferredId
+          ? { ...t, completed: true, completedAt }
+          : t
+      );
+    }
+    return base;
+  }, [cache?.tasks, activeUndoToast]);
+
+  const completedStats = useMemo(
+    () => countCompletedStats(visibleTasks),
+    [visibleTasks]
+  );
   const activeTaskCount = countActiveTasks(visibleTasks);
   const notchUrgency = getNotchUrgency(visibleTasks, getLocalDateString(0));
   const hasExternalChanges = externalChangedIds.length > 0;
@@ -2330,6 +2517,8 @@ function App() {
           isSyncing={isSyncing}
           isPinned={isPinned}
           lastSyncedAt={cache?.lastSyncedAt ?? null}
+          completedTodayCount={completedStats.today}
+          completedWeekCount={completedStats.week}
           errorMessage={errorMessage}
           wakeSecondsLeft={wakeSecondsLeft}
           updateStatus={updateStatus}
@@ -2346,74 +2535,92 @@ function App() {
           onInstallUpdate={() => handleInstallUpdate(false)}
         />
 
-        {isLoading ? (
-          <div className="mt-1.5 flex flex-1 items-center justify-center rounded-xl bg-[#202226] px-3 py-6 text-xs text-[#b4b8c2]">
-            Memuat catatan dan tugas...
-          </div>
-        ) : !cache ? (
-          <div className="mt-1.5 flex flex-1 flex-col items-center justify-center gap-2 rounded-xl bg-[#202226] p-4 text-center text-xs text-[#b4b8c2]">
-            <p>Data tugas tidak dapat dimuat dari penyimpanan lokal.</p>
-            <button
-              type="button"
-              onClick={loadInitial}
-              className="rounded-full bg-[#f4d18c] px-3 py-1 text-xs font-bold text-[#1e1f22] transition hover:bg-[#ecc474] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
-            >
-              Coba lagi
-            </button>
-          </div>
-        ) : (
-          <ProjectList
-            projects={cache.projects}
-            tasks={visibleTasks}
-            projectColors={cache.projectColors ?? {}}
-            activeCategory={activeCategory}
-            panelOpenSeq={panelOpenSeq}
-            recentAddedTaskId={recentAddedTaskId}
-            highlightedTaskIds={highlightedTaskIds}
-            failedTaskIds={failedTaskIds}
-            flushPendingCompletesSignal={flushCompletesSignal}
-            closeOverlaysSignal={closeOverlaysSignal}
-            onSelectCategory={handleSelectCategory}
-            onSetProjectColor={handleSetProjectColor}
-            onDeleteProject={handleDeleteProject}
-            isOffline={isOffline}
-            onCompleteTask={handleCompleteTask}
-            onUncompleteTask={handleUncompleteTask}
-            onCreateSubtask={handleCreateSubtask}
-            onToggleSubtask={handleToggleSubtask}
-            onDeleteSubtask={handleDeleteSubtask}
-            onRequestDeleteTask={handleRequestDeleteTask}
-            onUpdateTask={handleUpdateTask}
-            onSnoozeTask={handleSnoozeTask}
-            onOpenUrl={handleOpenExternalUrl}
-            onRevealPath={handleRevealFilePath}
-            editingDraft={editingDraft}
-            onEditingDraftChange={handleEditingDraftChange}
-            onClearCompleted={handleClearCompleted}
-            onCopyText={handleCopyText}
-            onPendingCompleteChange={handlePendingCompleteChange}
-            onMenuOpenChange={handleMenuOpenChange}
-          />
-        )}
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          {isLoading ? (
+            <div className="mt-1.5 flex flex-1 items-center justify-center rounded-xl bg-[#202226] px-3 py-6 text-xs text-[#b4b8c2]">
+              Memuat catatan dan tugas...
+            </div>
+          ) : !cache ? (
+            <div className="mt-1.5 flex flex-1 flex-col items-center justify-center gap-2 rounded-xl bg-[#202226] p-4 text-center text-xs text-[#b4b8c2]">
+              <p>Data tugas tidak dapat dimuat dari penyimpanan lokal.</p>
+              <button
+                type="button"
+                onClick={loadInitial}
+                className="rounded-full bg-[#f4d18c] px-3 py-1 text-xs font-bold text-[#1e1f22] transition hover:bg-[#ecc474] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+              >
+                Coba lagi
+              </button>
+            </div>
+          ) : (
+            <ProjectList
+              projects={cache.projects}
+              tasks={visibleTasks}
+              projectColors={cache.projectColors ?? {}}
+              activeCategory={activeCategory}
+              panelOpenSeq={panelOpenSeq}
+              recentAddedTaskId={recentAddedTaskId}
+              highlightedTaskIds={highlightedTaskIds}
+              failedTaskIds={failedTaskIds}
+              closeOverlaysSignal={closeOverlaysSignal}
+              onSelectCategory={handleSelectCategory}
+              onSetProjectColor={handleSetProjectColor}
+              onDeleteProject={handleDeleteProject}
+              isOffline={isOffline}
+              isFocusMode={isFocusMode}
+              completedTodayCount={completedStats.today}
+              showAllDoneCheck={showAllDoneCheck}
+              onCompleteTask={handleCompleteTask}
+              onUncompleteTask={handleUncompleteTask}
+              onCreateSubtask={handleCreateSubtask}
+              onToggleSubtask={handleToggleSubtask}
+              onDeleteSubtask={handleDeleteSubtask}
+              onRequestDeleteTask={handleRequestDeleteTask}
+              onUpdateTask={handleUpdateTask}
+              onSnoozeTask={handleSnoozeTask}
+              onOpenUrl={handleOpenExternalUrl}
+              onRevealPath={handleRevealFilePath}
+              editingDraft={editingDraft}
+              onEditingDraftChange={handleEditingDraftChange}
+              onClearCompleted={handleClearCompleted}
+              onCopyText={handleCopyText}
+              onFocusQuickAdd={handleFocusQuickAdd}
+              onMenuOpenChange={handleMenuOpenChange}
+            />
+          )}
 
-        {pendingDelete && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="mt-1.5 flex shrink-0 items-center justify-between gap-2 rounded-xl bg-[#27292e] px-2.5 py-1.5 text-xs text-[#ecece8]"
-          >
-            <span className="truncate text-[11px] font-medium">
-              Item dihapus
-            </span>
-            <button
-              type="button"
-              onClick={handleUndoDelete}
-              className="shrink-0 rounded-full bg-[#f4d18c] px-2.5 py-0.5 text-[10.5px] font-bold text-[#1e1f22] transition hover:bg-[#ecc474] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+          {activeUndoToast && (
+            <div
+              key={activeUndoToast.id}
+              role="status"
+              aria-live="polite"
+              className={`absolute right-0 bottom-1.5 left-0 z-30 overflow-hidden rounded-xl border border-white/12 bg-[#27292e] text-xs text-[#ecece8] ${
+                !isFocusMode ? "undo-toast-in" : ""
+              }`}
             >
-              Urungkan
-            </button>
-          </div>
-        )}
+              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                <span className="truncate text-[11px] font-medium">
+                  {activeUndoToast.label}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleUndoToastClick}
+                  className="shrink-0 rounded-full bg-[#f4d18c] px-2.5 py-0.5 text-[10.5px] font-bold text-[#1e1f22] transition hover:bg-[#ecc474] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+                >
+                  Urungkan
+                </button>
+              </div>
+              <div className="h-[2.5px] w-full bg-white/10" aria-hidden="true">
+                <div
+                  className={`h-full w-full bg-[#f4d18c] ${
+                    isFocusMode
+                      ? "undo-countdown-bar-static"
+                      : "undo-countdown-bar"
+                  }`}
+                />
+              </div>
+            </div>
+          )}
+        </div>
 
         <div className="mt-1.5 shrink-0 border-t border-white/[0.06] pt-1.5">
           <QuickAdd
@@ -2428,11 +2635,12 @@ function App() {
             onCycleTargetProject={handleCycleTargetProject}
             onSubmitNote={handleAddNote}
             onSubmitTodo={handleAddTodo}
+            inputRef={quickAddInputRef}
             disabled={isLoading || !cache}
           />
         </div>
 
-        {toastMessage && (
+        {toastMessage && !activeUndoToast && (
           <div
             role="status"
             aria-live="polite"

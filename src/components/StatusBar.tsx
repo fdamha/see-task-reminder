@@ -8,6 +8,8 @@ interface StatusBarProps {
   isSyncing: boolean;
   isPinned: boolean;
   lastSyncedAt: string | null;
+  completedTodayCount: number;
+  completedWeekCount: number;
   errorMessage: string | null;
   wakeSecondsLeft: number | null;
   updateStatus: UpdateStatus;
@@ -69,6 +71,8 @@ export function StatusBar({
   isSyncing,
   isPinned,
   lastSyncedAt,
+  completedTodayCount,
+  completedWeekCount,
   errorMessage,
   wakeSecondsLeft,
   updateStatus,
@@ -115,27 +119,36 @@ export function StatusBar({
 
       <div className="grid grid-cols-12 gap-1.5">
         <div
-          className="col-span-8 flex min-w-0 items-center gap-2 rounded-xl bg-[#202226] px-2.5 py-1.5"
+          className="col-span-8 flex min-w-0 items-center gap-1.5 rounded-xl bg-[#202226] px-2.5 py-1.5"
           title={formatSyncTooltip(lastSyncedAt)}
         >
           <span
             aria-hidden="true"
             className={`h-2 w-2 shrink-0 rounded-full ${dotColor}`}
           />
-          <div className="flex min-w-0 items-center gap-1.5 truncate text-[10.5px] font-semibold tracking-tight">
-            <span className="font-bold text-[#ecece8]">{todayLabel}</span>
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-[10.5px] font-semibold tracking-tight">
+            <span className="shrink-0 font-bold text-[#ecece8]">
+              {todayLabel}
+            </span>
             <span aria-hidden="true" className="text-[#7c818d]">
               ·
             </span>
             <span className="truncate text-[#b4b8c2]">{statusLabel}</span>
           </div>
+          <span
+            title={`${completedWeekCount} selesai minggu ini`}
+            aria-label={`${completedTodayCount} selesai hari ini, ${completedWeekCount} selesai minggu ini`}
+            className="shrink-0 text-[10px] font-bold tracking-tight text-[#d9e3ac] tabular-nums"
+          >
+            ✓ {completedTodayCount} hari ini
+          </span>
           {updateStatus.status === "available" && (
             <button
               type="button"
               onClick={onDownloadUpdate}
               aria-label={`Update${updateStatus.version ? ` v${updateStatus.version}` : ""} tersedia · Klik untuk unduh`}
               title={`Update${updateStatus.version ? ` v${updateStatus.version}` : ""} tersedia · Klik untuk unduh`}
-              className="ml-auto flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-full transition hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+              className="flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-full transition hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-[#ecece8]"
             >
               <span
                 aria-hidden="true"

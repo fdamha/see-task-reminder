@@ -4,6 +4,7 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent,
+  type RefObject,
 } from "react";
 import {
   MAX_NOTES_LENGTH,
@@ -31,6 +32,7 @@ interface QuickAddProps {
     rawText: string,
     dueDate?: string
   ) => Promise<boolean>;
+  inputRef?: RefObject<HTMLTextAreaElement | null>;
   disabled?: boolean;
 }
 
@@ -46,11 +48,13 @@ export function QuickAdd({
   onCycleTargetProject,
   onSubmitNote,
   onSubmitTodo,
+  inputRef,
   disabled = false,
 }: QuickAddProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [dismissedDateKey, setDismissedDateKey] = useState<string | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const internalTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const textareaRef = inputRef ?? internalTextareaRef;
 
   const firstLine = text.split(/\r?\n/, 1)[0] ?? "";
   const parsedDate = mode === "todo" ? parseTodoDateToken(firstLine) : null;
