@@ -136,29 +136,32 @@ fn is_op_referencing_task(op: &OfflineOp, task_id: &str) -> bool {
     )
 }
 
-pub fn clear_previous_task_id_refs(queue: &mut [OfflineOp], deleted_task_id: &str) {
-    for op in queue.iter_mut() {
-        if let OfflineOp::MoveTask {
-            previous_task_id, ..
-        } = op
-        {
-            if previous_task_id.as_deref() == Some(deleted_task_id) {
-                *previous_task_id = None;
-            }
+fn clear_previous_task_id_ref(op: &mut OfflineOp, deleted_task_id: &str) {
+    if let OfflineOp::MoveTask {
+        previous_task_id, ..
+    } = op
+    {
+        if previous_task_id.as_deref() == Some(deleted_task_id) {
+            *previous_task_id = None;
         }
     }
 }
 
-fn clear_previous_task_id_refs_in_failed(failed_ops: &mut [FailedOp], deleted_task_id: &str) {
+pub fn clear_previous_task_id_refs(queue: &mut [OfflineOp], deleted_task_id: &str) {
+    for op in queue.iter_mut() {
+        clear_previous_task_id_ref(op, deleted_task_id);
+    }
+}
+
+fn purge_task_refs_from_queue(queue: &mut Vec<OfflineOp>, task_id: &str) {
+    queue.retain(|op| !is_op_referencing_task(op, task_id));
+    clear_previous_task_id_refs(queue, task_id);
+}
+
+fn purge_task_refs_from_failed(failed_ops: &mut Vec<FailedOp>, task_id: &str) {
+    failed_ops.retain(|item| !is_op_referencing_task(&item.op, task_id));
     for item in failed_ops.iter_mut() {
-        if let OfflineOp::MoveTask {
-            previous_task_id, ..
-        } = &mut item.op
-        {
-            if previous_task_id.as_deref() == Some(deleted_task_id) {
-                *previous_task_id = None;
-            }
-        }
+        clear_previous_task_id_ref(&mut item.op, task_id);
     }
 }
 
@@ -215,8 +218,7 @@ fn remove_pending_offline_create(queue: &mut Vec<OfflineOp>, task_id: &str) -> b
     }) {
         queue.remove(pos);
         // Drop offline subtasks and queued edits targeting this cancelled parent.
-        queue.retain(|op| !is_op_referencing_task(op, task_id));
-        clear_previous_task_id_refs(queue, task_id);
+        purge_task_refs_from_queue(queue, task_id);
         true
     } else {
         false
@@ -228,8 +230,7 @@ fn remove_failed_offline_create(failed_ops: &mut Vec<FailedOp>, task_id: &str) -
         matches!(item.op, OfflineOp::CreateTask { ref temp_id, .. } if temp_id == task_id)
     }) {
         failed_ops.remove(pos);
-        failed_ops.retain(|item| !is_op_referencing_task(&item.op, task_id));
-        clear_previous_task_id_refs_in_failed(failed_ops, task_id);
+        purge_task_refs_from_failed(failed_ops, task_id);
         true
     } else {
         false
@@ -644,14 +645,12 @@ pub fn cancel_offline_create_in_dir(
     if !removed_queue && !removed_failed {
         return Ok(None);
     }
-    cache
-        .offline_queue
-        .retain(|op| !is_op_referencing_task(op, task_id));
-    clear_previous_task_id_refs(&mut cache.offline_queue, task_id);
-    cache
-        .failed_ops
-        .retain(|item| !is_op_referencing_task(&item.op, task_id));
-    clear_previous_task_id_refs_in_failed(&mut cache.failed_ops, task_id);
+    if !removed_queue {
+        purge_task_refs_from_queue(&mut cache.offline_queue, task_id);
+    }
+    if !removed_failed {
+        purge_task_refs_from_failed(&mut cache.failed_ops, task_id);
+    }
     remove_task_and_children(&mut cache.tasks, task_id);
     prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
     write_cache_unlocked(dir, &cache)?;
@@ -743,11 +742,7 @@ pub fn discard_failed_ops_in_dir(dir: &Path) -> Result<AppCache, String> {
         let discarded: Vec<FailedOp> = cache.failed_ops.drain(..).collect();
         for item in discarded {
             if let OfflineOp::CreateTask { temp_id, .. } = item.op {
-                drop_queued_child_creates(&mut cache.offline_queue, &temp_id);
-                cache
-                    .offline_queue
-                    .retain(|op| !is_op_referencing_task(op, &temp_id));
-                clear_previous_task_id_refs(&mut cache.offline_queue, &temp_id);
+                purge_task_refs_from_queue(&mut cache.offline_queue, &temp_id);
                 remove_task_and_children(&mut cache.tasks, &temp_id);
             }
         }

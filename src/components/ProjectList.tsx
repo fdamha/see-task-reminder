@@ -431,6 +431,7 @@ export function ProjectList({
   const cancelCardDrag = useCallback(() => {
     const active = dragGestureRef.current;
     dragGestureRef.current = null;
+    suppressHandleClickTaskIdRef.current = null;
     if (active) {
       try {
         if (active.handleEl.hasPointerCapture(active.pointerId)) {
@@ -1546,6 +1547,44 @@ export function ProjectList({
     );
   };
 
+  const renderDueDatePill = (
+    task: TaskItem,
+    dueBadge: ReturnType<typeof formatDueBadge>
+  ) => {
+    if (dueBadge) {
+      return (
+        <button
+          type="button"
+          data-no-expand
+          onClick={(e) => openDatePicker(e, task)}
+          aria-label={`Ubah tanggal jatuh tempo (${dueBadge.label})`}
+          title="Ubah tanggal"
+          className={`shrink-0 rounded-full px-1.5 py-0.5 text-[8.5px] font-bold transition hover:opacity-85 focus-visible:outline-2 focus-visible:outline-[#1e1f22] ${
+            dueBadge.urgency === "overdue"
+              ? "bg-[#991b1b] text-white"
+              : "bg-[#1e1f22]/15 text-[#1e1f22]"
+          }`}
+        >
+          {dueBadge.label}
+        </button>
+      );
+    }
+    if (!task.completed) {
+      return (
+        <button
+          type="button"
+          data-no-expand
+          onClick={(e) => openDatePicker(e, task)}
+          aria-label={`Tambah tanggal untuk ${task.title}`}
+          className="shrink-0 rounded-full bg-[#1e1f22]/14 px-1.5 py-0.5 text-[8.5px] font-bold text-[#1e1f22] opacity-0 transition hover:bg-[#1e1f22]/24 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+        >
+          + Tanggal
+        </button>
+      );
+    }
+    return null;
+  };
+
   const renderParentCompleteChip = (task: TaskItem) => {
     if (promptCompleteParentId !== task.id || task.completed) {
       return null;
@@ -2397,7 +2436,7 @@ export function ProjectList({
                   {isSwipeActive && (
                     <div
                       aria-hidden="true"
-                      className={`absolute inset-0 flex items-center rounded-xl px-3 text-[11px] font-bold transition-colors duration-150 ${
+                      className={`absolute inset-0 flex items-center rounded-xl px-3 text-[11px] font-bold ${
                         isSwipingRight
                           ? swipeAction === "complete"
                             ? "justify-start bg-[#d9e3ac] text-[#1e1f22]"
@@ -2491,32 +2530,7 @@ export function ProjectList({
                                 isSubtaskPromptActive
                               )}
 
-                            {dueBadge ? (
-                              <button
-                                type="button"
-                                data-no-expand
-                                onClick={(e) => openDatePicker(e, task)}
-                                aria-label={`Ubah tanggal jatuh tempo (${dueBadge.label})`}
-                                title="Ubah tanggal"
-                                className={`shrink-0 rounded-full px-1.5 py-0.5 text-[8.5px] font-bold transition hover:opacity-85 focus-visible:outline-2 focus-visible:outline-[#1e1f22] ${
-                                  dueBadge.urgency === "overdue"
-                                    ? "bg-[#991b1b] text-white"
-                                    : "bg-[#1e1f22]/15 text-[#1e1f22]"
-                                }`}
-                              >
-                                {dueBadge.label}
-                              </button>
-                            ) : !task.completed ? (
-                              <button
-                                type="button"
-                                data-no-expand
-                                onClick={(e) => openDatePicker(e, task)}
-                                aria-label={`Tambah tanggal untuk ${task.title}`}
-                                className="shrink-0 rounded-full bg-[#1e1f22]/14 px-1.5 py-0.5 text-[8.5px] font-bold text-[#1e1f22] opacity-0 transition hover:bg-[#1e1f22]/24 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
-                              >
-                                + Tanggal
-                              </button>
-                            ) : null}
+                            {renderDueDatePill(task, dueBadge)}
 
                             {daysLeft !== null && (
                               <span className="shrink-0 rounded-full bg-[#1e1f22]/15 px-1.5 py-0.5 text-[8.5px] font-bold">
@@ -2749,32 +2763,7 @@ export function ProjectList({
                                 totalSub,
                                 isSubtaskPromptActive
                               )}
-                            {dueBadge ? (
-                              <button
-                                type="button"
-                                data-no-expand
-                                onClick={(e) => openDatePicker(e, task)}
-                                aria-label={`Ubah tanggal jatuh tempo (${dueBadge.label})`}
-                                title="Ubah tanggal"
-                                className={`rounded-full px-1.5 py-0.5 text-[8.5px] font-bold transition hover:opacity-85 focus-visible:outline-2 focus-visible:outline-[#1e1f22] ${
-                                  dueBadge.urgency === "overdue"
-                                    ? "bg-[#991b1b] text-white"
-                                    : "bg-[#1e1f22]/15 text-[#1e1f22]"
-                                }`}
-                              >
-                                {dueBadge.label}
-                              </button>
-                            ) : !task.completed ? (
-                              <button
-                                type="button"
-                                data-no-expand
-                                onClick={(e) => openDatePicker(e, task)}
-                                aria-label={`Tambah tanggal untuk ${task.title}`}
-                                className="rounded-full bg-[#1e1f22]/14 px-1.5 py-0.5 text-[8.5px] font-bold text-[#1e1f22] opacity-0 transition hover:bg-[#1e1f22]/24 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
-                              >
-                                + Tanggal
-                              </button>
-                            ) : null}
+                            {renderDueDatePill(task, dueBadge)}
                             {daysLeft !== null && (
                               <span className="rounded-full bg-[#1e1f22]/15 px-1.5 py-0.5 text-[8.5px] font-bold">
                                 {daysLeft}h

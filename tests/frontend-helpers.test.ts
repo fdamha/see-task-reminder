@@ -12,6 +12,7 @@ import {
   daysUntilAutoDelete,
   detectExternalTaskChanges,
   didCompleteLastSubtask,
+  didExternalLayoutChange,
   evaluateSwipeMove,
   exceededPointerSlop,
   filterPaletteActions,
@@ -819,6 +820,36 @@ describe("detectExternalTaskChanges", () => {
   });
 });
 
+describe("didExternalLayoutChange", () => {
+  it("detects external deletions, top-level reorders, and cross-list projectId moves", () => {
+    const t1 = makeTask({ id: "t-1", projectId: "p-1", title: "Satu" });
+    const t2 = makeTask({ id: "t-2", projectId: "p-1", title: "Dua" });
+    const sub1 = makeTask({ id: "s-1", projectId: "p-1", parentId: "t-1", title: "Sub" });
+
+    assert.equal(didExternalLayoutChange([t1, sub1, t2], [t1, sub1, t2]), false);
+    assert.equal(
+      didExternalLayoutChange(
+        [t1, sub1, t2],
+        [t1, { ...sub1, title: "Sub edit" }, t2]
+      ),
+      false
+    );
+    // Deletion of a task (including subtask) triggers layout change.
+    assert.equal(didExternalLayoutChange([t1, sub1, t2], [t1, sub1]), true);
+    assert.equal(didExternalLayoutChange([t1, sub1, t2], [t1, t2]), true);
+    // Top-level reorder triggers layout change.
+    assert.equal(didExternalLayoutChange([t1, sub1, t2], [t2, t1, sub1]), true);
+    // Cross-list move (projectId change) triggers layout change.
+    assert.equal(
+      didExternalLayoutChange(
+        [t1, sub1, t2],
+        [t1, sub1, { ...t2, projectId: "p-2" }]
+      ),
+      true
+    );
+  });
+});
+
 describe("exceededPointerSlop", () => {
   it("returns false within or at the 4px threshold and true strictly beyond 4px", () => {
     assert.equal(exceededPointerSlop(10, 20, 10, 20), false);
@@ -1174,8 +1205,7 @@ describe("resolvePanelShortcut & tiered Escape with palette/date-picker", () => 
         isOpen: true,
         isComposing: false,
         repeat: false,
-        hasOpenOverlay: false,
-        hasDatePicker: true,
+        hasOpenOverlay: true,
         isQuickAddFocused: false,
         isPinned: false,
       }),

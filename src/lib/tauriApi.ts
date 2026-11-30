@@ -493,6 +493,39 @@ export function detectExternalTaskChanges(
   return changedIds;
 }
 
+export function didExternalLayoutChange(
+  prevTasks: TaskItem[],
+  nextTasks: TaskItem[]
+): boolean {
+  const nextById = new Map<string, TaskItem>();
+  for (const task of nextTasks) {
+    nextById.set(task.id, task);
+  }
+  for (const prev of prevTasks) {
+    const next = nextById.get(prev.id);
+    if (!next || next.projectId !== prev.projectId) {
+      return true;
+    }
+  }
+  const prevAllIds = new Set(prevTasks.map((t) => t.id));
+  const nextAllIds = new Set(nextTasks.map((t) => t.id));
+  const prevTopIds = prevTasks
+    .filter((t) => !t.parentId || !prevAllIds.has(t.parentId))
+    .map((t) => t.id);
+  const nextTopIds = nextTasks
+    .filter((t) => !t.parentId || !nextAllIds.has(t.parentId))
+    .map((t) => t.id);
+  if (prevTopIds.length !== nextTopIds.length) {
+    return true;
+  }
+  for (let i = 0; i < prevTopIds.length; i += 1) {
+    if (prevTopIds[i] !== nextTopIds[i]) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export const PROJECT_COLOR_IDS = [
   "amber",
   "blue",
@@ -649,14 +682,13 @@ export function resolveEscapeAction(state: {
   repeat: boolean;
   hasOpenOverlay: boolean;
   hasCommandPalette?: boolean;
-  hasDatePicker?: boolean;
   isQuickAddFocused: boolean;
   isPinned: boolean;
 }): EscapeAction {
   if (!state.isOpen || state.isComposing || state.repeat) {
     return "ignore";
   }
-  if (state.hasOpenOverlay || state.hasCommandPalette || state.hasDatePicker) {
+  if (state.hasOpenOverlay || state.hasCommandPalette) {
     return "close-overlay";
   }
   if (state.isQuickAddFocused) {

@@ -20,6 +20,7 @@ import {
   deleteProject,
   deleteTask,
   detectExternalTaskChanges,
+  didExternalLayoutChange,
   discardFailedOps,
   downloadUpdate,
   exceededPointerSlop,
@@ -379,7 +380,7 @@ function App() {
 
       if (
         syncInFlightRef.current ||
-        activeUndoToastRef.current?.onCommit !== undefined ||
+        activeUndoToastRef.current !== null ||
         editingDraftRef.current !== null
       ) {
         pendingSyncRef.current = coalescePendingSync(
@@ -397,7 +398,7 @@ function App() {
       try {
         while (source !== null) {
           if (
-            activeUndoToastRef.current?.onCommit !== undefined ||
+            activeUndoToastRef.current !== null ||
             editingDraftRef.current !== null
           ) {
             pendingSyncRef.current = coalescePendingSync(
@@ -468,10 +469,12 @@ function App() {
                 updated.tasks,
                 flushedCreates
               );
+              const layoutChanged =
+                changed.length > 0 ||
+                didExternalLayoutChange(prevSnapshot.tasks, updated.tasks);
               if (changed.length > 0) {
                 if (morphPhaseRef.current === "open") {
                   triggerExternalHighlight(changed);
-                  setExternalSyncSeq((seq) => seq + 1);
                 } else {
                   const merged = Array.from(
                     new Set([...externalChangedIdsRef.current, ...changed])
@@ -479,6 +482,9 @@ function App() {
                   externalChangedIdsRef.current = merged;
                   setExternalChangedIds(merged);
                 }
+              }
+              if (layoutChanged && morphPhaseRef.current === "open") {
+                setExternalSyncSeq((seq) => seq + 1);
               }
             }
             applyCache(updated);
@@ -547,7 +553,7 @@ function App() {
     const queued = pendingSyncRef.current;
     if (
       queued &&
-      activeUndoToastRef.current?.onCommit === undefined &&
+      activeUndoToastRef.current === null &&
       editingDraftRef.current === null &&
       isMountedRef.current
     ) {
@@ -895,32 +901,36 @@ function App() {
     });
   }, []);
 
-  const commitActiveUndoToast = useCallback(() => {
-    if (undoTimerRef.current !== null) {
-      window.clearTimeout(undoTimerRef.current);
-      undoTimerRef.current = null;
-    }
-    const current = activeUndoToastRef.current;
-    if (!current) {
-      return;
-    }
-    activeUndoToastRef.current = null;
-    if (isMountedRef.current) {
-      setActiveUndoToast(null);
-    }
-    if (current.onCommit) {
-      current.onCommit();
-    } else {
-      flushPendingSync();
-    }
-  }, [flushPendingSync]);
+  const commitActiveUndoToast = useCallback(
+    (options?: { skipFlush?: boolean }) => {
+      if (undoTimerRef.current !== null) {
+        window.clearTimeout(undoTimerRef.current);
+        undoTimerRef.current = null;
+      }
+      const current = activeUndoToastRef.current;
+      if (!current) {
+        return;
+      }
+      activeUndoToastRef.current = null;
+      if (isMountedRef.current) {
+        setActiveUndoToast(null);
+      }
+      if (current.onCommit) {
+        current.onCommit();
+      } else if (!options?.skipFlush) {
+        flushPendingSync();
+      }
+    },
+    [flushPendingSync]
+  );
 
   commitActiveUndoToastRef.current = commitActiveUndoToast;
 
   const pushUndoToast = useCallback(
     (next: Omit<ActiveUndoToast, "id">) => {
-      commitActiveUndoToast();
-      if (morphPhaseRef.current !== "open") {
+      const panelOpen = morphPhaseRef.current === "open";
+      commitActiveUndoToast({ skipFlush: panelOpen });
+      if (!panelOpen) {
         next.onCommit?.();
         return;
       }
@@ -1128,6 +1138,9 @@ function App() {
         undoLabel?: string;
       }
     ): Promise<boolean> => {
+      if (!options?.skipUndoToast) {
+        commitActiveUndoToast();
+      }
       const prevTask =
         cacheRef.current?.tasks.find((t) => t.id === taskId) ?? null;
       setErrorMessage(null);
@@ -1176,6 +1189,7 @@ function App() {
     [
       applyCache,
       applyWriteResult,
+      commitActiveUndoToast,
       flushPendingSync,
       handleApiError,
       pushUndoToast,
@@ -1253,6 +1267,7 @@ function App() {
       }
 
       const latestBeforeMove = cacheRef.current ?? current;
+      const prevTaskIds = new Set(latestBeforeMove.tasks.map((t) => t.id));
       const optimisticTasks = applyMoveTaskToList(
         latestBeforeMove.tasks,
         task.id,
@@ -1265,8 +1280,10 @@ function App() {
       const wasLocalOnlyQueue =
         latestBeforeMove.offlineQueue.some(
           (op) =>
-            op.type === "createTask" &&
-            (op.tempId === task.id || op.tempId === previousTaskId)
+            (op.type === "createTask" &&
+              (op.tempId === task.id || op.tempId === previousTaskId)) ||
+            (op.type === "moveTask" &&
+              (op.taskId === task.id || op.taskId === previousTaskId))
         ) ||
         (latestBeforeMove.failedOps ?? []).some(
           (item) =>
@@ -1293,7 +1310,12 @@ function App() {
           const revertDest =
             normalizedDest !== null ? prevLocation.projectId : null;
           const movedTaskAfter =
-            result.cache.tasks.find((t) => t.id === task.id) ?? {
+            result.cache.tasks.find((t) => t.id === task.id) ??
+            result.cache.tasks.find(
+              (t) =>
+                !prevTaskIds.has(t.id) &&
+                t.projectId === targetProjectAfterMove
+            ) ?? {
               ...task,
               projectId: targetProjectAfterMove,
             };
@@ -1302,9 +1324,6 @@ function App() {
           pushUndoToast({
             kind: "move",
             label: undoLabel,
-            onCommit: () => {
-              flushPendingSync();
-            },
             onUndo: () => {
               void handleMoveTask(
                 movedTaskAfter,
@@ -1601,7 +1620,25 @@ function App() {
       if (!current) {
         return;
       }
-      const prevIds = current.starredTaskIds ?? [];
+      const deferred = activeUndoToastRef.current;
+      const deferredId =
+        deferred?.deferredTask &&
+        (deferred.kind === "complete" || deferred.kind === "delete")
+          ? deferred.deferredTask.id
+          : null;
+      const activeNonDeferredIds = new Set(
+        current.tasks
+          .filter(
+            (t) =>
+              !t.completed &&
+              t.id !== deferredId &&
+              !(deferred?.kind === "delete" && t.parentId === deferredId)
+          )
+          .map((t) => t.id)
+      );
+      const prevIds = (current.starredTaskIds ?? []).filter((id) =>
+        activeNonDeferredIds.has(id)
+      );
       const { nextIds, evictedId } = toggleStarTaskIds(
         prevIds,
         taskId,
@@ -1952,6 +1989,7 @@ function App() {
     onWakeToastClicked(() => {
       if (!disposed) {
         cancelClosingMorph();
+        cancelMouseLeaveClose();
         cancelAutoPopup();
         setActiveCategory("all");
       }
