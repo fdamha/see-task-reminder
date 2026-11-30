@@ -3,6 +3,7 @@ import { ProjectList } from "./components/ProjectList";
 import { QuickAdd } from "./components/QuickAdd";
 import { StatusBar } from "./components/StatusBar";
 import {
+  closeQuickCapture,
   coalescePendingSync,
   collapseSidebar,
   completeTask,
@@ -24,19 +25,25 @@ import {
   isNetworkError,
   isNotFoundError,
   loadCache,
+  MAX_TITLE_LENGTH,
   onFocusModeChanged,
   onPowerAutoPopup,
   onPowerSyncPause,
   onPowerSyncResume,
+  onQuickCaptureClosed,
+  onQuickCaptureOpened,
   onSidebarStateChanged,
   onTrayReloginGoogle,
   onTraySyncNow,
   openExternalUrl,
   parseNoteQuickAdd,
+  parseTodoDateToken,
   parseTodoQuickAdd,
   prefersReducedMotion,
+  PROJECT_COLOR_HEX,
   reloginGoogle,
   resolveEscapeAction,
+  resolveProjectColorId,
   retryFailedOps,
   revealFileInExplorer,
   setPinned,
@@ -94,8 +101,18 @@ function App() {
   );
   const [wakeSecondsLeft, setWakeSecondsLeft] = useState<number | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [isQuickCaptureOpen, setIsQuickCaptureOpen] = useState<boolean>(false);
+  const [qcText, setQcText] = useState<string>("");
+  const [qcDismissedDateKey, setQcDismissedDateKey] = useState<string | null>(
+    null
+  );
+  const [qcSubmitting, setQcSubmitting] = useState<boolean>(false);
+  const [qcPrefillSeq, setQcPrefillSeq] = useState<number>(0);
 
   const morphPhaseRef = useRef<MorphPhase>("closed");
+  const isQuickCaptureOpenRef = useRef<boolean>(false);
+  isQuickCaptureOpenRef.current = isQuickCaptureOpen;
+  const qcInputRef = useRef<HTMLInputElement | null>(null);
   const closeAnimTimerRef = useRef<number | null>(null);
   const cacheRef = useRef<AppCache | null>(null);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
@@ -600,7 +617,11 @@ function App() {
   );
 
   const handleAddTodo = useCallback(
-    async (projectId: string, rawText: string): Promise<boolean> => {
+    async (
+      projectId: string,
+      rawText: string,
+      dueDate?: string
+    ): Promise<boolean> => {
       const { title, subtasks } = parseTodoQuickAdd(rawText);
       if (!cacheRef.current || !title) {
         return false;
@@ -611,7 +632,7 @@ function App() {
         const parentRes = await createTask(
           projectId,
           title,
-          getLocalDateString(0),
+          dueDate ?? getLocalDateString(0),
           null,
           null
         );
@@ -1214,6 +1235,8 @@ function App() {
       .catch(() => {});
 
     let unlistenSidebar: (() => void) | undefined;
+    let unlistenQcOpen: (() => void) | undefined;
+    let unlistenQcClose: (() => void) | undefined;
     let unlistenFocusMode: (() => void) | undefined;
     let unlistenAutoPopup: (() => void) | undefined;
     let unlistenPowerPause: (() => void) | undefined;
@@ -1221,6 +1244,56 @@ function App() {
     let unlistenTraySync: (() => void) | undefined;
     let unlistenTrayRelogin: (() => void) | undefined;
     let disposed = false;
+
+    onQuickCaptureOpened(({ prefill }) => {
+      if (!disposed) {
+        clearHoverTimer();
+        clearCloseAnimTimer();
+        cancelMouseLeaveClose();
+        cancelAutoPopup();
+        const normalized = prefill
+          .replace(/\r?\n+/g, " ")
+          .trim()
+          .slice(0, MAX_TITLE_LENGTH);
+        setQcText(normalized);
+        setQcDismissedDateKey(null);
+        setQcSubmitting(false);
+        const current = cacheRef.current;
+        if (current && current.projects.length > 0) {
+          const preferred =
+            current.lastUsedProjectId &&
+            current.projects.some((p) => p.id === current.lastUsedProjectId)
+              ? current.lastUsedProjectId
+              : current.projects[0].id;
+          setSelectedProjectId(preferred);
+        }
+        isQuickCaptureOpenRef.current = true;
+        setIsQuickCaptureOpen(true);
+        setQcPrefillSeq((seq) => seq + 1);
+      }
+    }).then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlistenQcOpen = fn;
+      }
+    });
+
+    onQuickCaptureClosed(() => {
+      if (!disposed) {
+        isQuickCaptureOpenRef.current = false;
+        setIsQuickCaptureOpen(false);
+        setQcText("");
+        setQcDismissedDateKey(null);
+        setQcSubmitting(false);
+      }
+    }).then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlistenQcClose = fn;
+      }
+    });
 
     onSidebarStateChanged((open) => {
       if (!disposed) {
@@ -1334,6 +1407,8 @@ function App() {
     return () => {
       disposed = true;
       unlistenSidebar?.();
+      unlistenQcOpen?.();
+      unlistenQcClose?.();
       unlistenFocusMode?.();
       unlistenAutoPopup?.();
       unlistenPowerPause?.();
@@ -1441,10 +1516,19 @@ function App() {
     return () => window.removeEventListener("contextmenu", onContextMenu);
   }, []);
 
-  // Single centralized capture-phase Escape handler: overlays -> Quick-Add blur -> collapse.
+  // Single centralized capture-phase Escape handler: Quick Capture -> overlays -> Quick-Add blur -> collapse.
   useEffect(() => {
     const onKeyDownCapture = (event: KeyboardEvent) => {
       if (event.key !== "Escape") {
+        return;
+      }
+      if (isQuickCaptureOpenRef.current) {
+        if (event.isComposing || event.repeat) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        closeQuickCapture().catch(() => {});
         return;
       }
       const activeEl = document.activeElement;
@@ -1488,6 +1572,87 @@ function App() {
       });
   }, []);
 
+  const qcParsedDate = useMemo(
+    () => (isQuickCaptureOpen ? parseTodoDateToken(qcText) : null),
+    [isQuickCaptureOpen, qcText]
+  );
+  const qcDateTokenKey = qcParsedDate
+    ? `${qcParsedDate.rawToken.toLowerCase()}|${qcParsedDate.dueDate}`
+    : null;
+  const qcActiveDateToken =
+    qcParsedDate && qcDismissedDateKey !== qcDateTokenKey ? qcParsedDate : null;
+
+  useEffect(() => {
+    if (qcDismissedDateKey !== null && qcDismissedDateKey !== qcDateTokenKey) {
+      setQcDismissedDateKey(null);
+    }
+  }, [qcDismissedDateKey, qcDateTokenKey]);
+
+  useEffect(() => {
+    if (!isQuickCaptureOpen) {
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      const input = qcInputRef.current;
+      if (!input) {
+        return;
+      }
+      input.focus();
+      if (input.value.length > 0) {
+        input.select();
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [isQuickCaptureOpen, qcPrefillSeq]);
+
+  const handleQuickCaptureSubmit = useCallback(async () => {
+    if (qcSubmitting) {
+      return;
+    }
+    const current = cacheRef.current;
+    const projects = current?.projects ?? [];
+    const targetProject =
+      projects.find((p) => p.id === selectedProjectId) ??
+      projects.find((p) => p.id === current?.lastUsedProjectId) ??
+      projects[0] ??
+      null;
+    const title = qcActiveDateToken
+      ? qcActiveDateToken.cleanTitle
+      : qcText.trim();
+    if (!targetProject || !title) {
+      return;
+    }
+    const dueDate = qcActiveDateToken
+      ? qcActiveDateToken.dueDate
+      : getLocalDateString(0);
+
+    setQcSubmitting(true);
+    try {
+      const result = await createTask(
+        targetProject.id,
+        title,
+        dueDate,
+        null,
+        null
+      );
+      applyWriteResult(result);
+      await closeQuickCapture().catch(() => {});
+    } catch (err) {
+      handleApiError("Gagal menyimpan tugas cepat", err);
+    } finally {
+      if (isMountedRef.current) {
+        setQcSubmitting(false);
+      }
+    }
+  }, [
+    applyWriteResult,
+    handleApiError,
+    qcActiveDateToken,
+    qcSubmitting,
+    qcText,
+    selectedProjectId,
+  ]);
+
   const visibleTasks = pendingDelete
     ? (cache?.tasks ?? []).filter(
         (t) => t.id !== pendingDelete.id && t.parentId !== pendingDelete.id
@@ -1498,6 +1663,119 @@ function App() {
     () => getFailedTaskIds(cache?.failedOps),
     [cache?.failedOps]
   );
+
+  if (isQuickCaptureOpen) {
+    const projects = cache?.projects ?? [];
+    const projectIndex = Math.max(
+      0,
+      projects.findIndex((p) => p.id === selectedProjectId)
+    );
+    const targetProject = projects[projectIndex] ?? projects[0] ?? null;
+    const targetHex = targetProject
+      ? PROJECT_COLOR_HEX[
+          resolveProjectColorId(
+            targetProject.id,
+            cache?.projectColors ?? {},
+            projectIndex
+          )
+        ]
+      : "#f4d18c";
+    const canSubmitQc =
+      !qcSubmitting &&
+      qcText.trim().length > 0 &&
+      targetProject !== null;
+
+    return (
+      <div
+        className="flex h-screen w-screen items-center bg-transparent pr-[10px]"
+        onClick={(event) => {
+          if (event.target === event.currentTarget) {
+            closeQuickCapture().catch(() => {});
+          }
+        }}
+      >
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void handleQuickCaptureSubmit();
+          }}
+          aria-label="Tangkap tugas cepat"
+          className="dark-bento-panel sidebar-morph-open flex h-full w-full flex-col justify-center gap-1.5 rounded-[20px] px-2.5 py-2 text-[#ecece8] select-none"
+        >
+          <div className="flex items-center justify-between gap-1.5">
+            <div className="flex min-w-0 items-center gap-1.5">
+              {targetProject ? (
+                <button
+                  type="button"
+                  onClick={handleCycleTargetProject}
+                  disabled={qcSubmitting || projects.length <= 1}
+                  title="Klik untuk ganti daftar tujuan"
+                  aria-label={`Target daftar ${targetProject.title}. Klik untuk ganti`}
+                  style={{ backgroundColor: targetHex }}
+                  className="inline-flex max-w-[140px] items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold text-[#1e1f22] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-60"
+                >
+                  <span className="truncate">+ {targetProject.title}</span>
+                </button>
+              ) : (
+                <span className="text-[10px] text-[#9ea3ae]">
+                  Belum ada daftar tugas
+                </span>
+              )}
+              {qcActiveDateToken && (
+                <button
+                  type="button"
+                  onClick={() => setQcDismissedDateKey(qcDateTokenKey)}
+                  disabled={qcSubmitting}
+                  title="Klik untuk membatalkan token tanggal"
+                  aria-label={`Batalkan tanggal ${qcActiveDateToken.label}`}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#d9e3ac] px-2 py-0.5 text-[10px] font-bold text-[#1e1f22] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
+                >
+                  <span>{qcActiveDateToken.label}</span>
+                  <span aria-hidden="true">×</span>
+                </button>
+              )}
+            </div>
+            <span className="shrink-0 text-[9.5px] text-[#9ea3ae]">
+              Enter · Esc
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <label htmlFor="quick-capture-input" className="sr-only">
+              Judul tugas cepat
+            </label>
+            <input
+              id="quick-capture-input"
+              ref={qcInputRef}
+              type="text"
+              maxLength={MAX_TITLE_LENGTH}
+              value={qcText}
+              onChange={(e) => setQcText(e.target.value)}
+              placeholder="Tugas cepat (besok, +3, senin, tgl 15)..."
+              disabled={qcSubmitting || targetProject === null}
+              className="h-8 flex-1 select-text rounded-lg bg-[#202226] px-2.5 text-xs text-[#ecece8] placeholder:text-[#9ea3ae] outline-none focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
+            />
+            <button
+              type="submit"
+              disabled={!canSubmitQc}
+              aria-label="Simpan tugas cepat"
+              title="Simpan tugas (Enter)"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#ecece8] text-[#16171a] transition hover:bg-white active:scale-95 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:bg-[#2e3138] disabled:text-[#7c818d]"
+            >
+              <svg
+                className="h-3.5 w-3.5"
+                viewBox="0 0 16 16"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path d="M7 2h2v5h5v2H9v5H7V9H2V7h5V2z" />
+              </svg>
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
 
   if (morphPhase === "closed") {
     const badgeLabel =

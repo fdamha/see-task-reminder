@@ -73,11 +73,29 @@ export function getFocusMode(): Promise<boolean> {
   return invoke<boolean>("get_focus_mode");
 }
 
+export function closeQuickCapture(): Promise<boolean> {
+  return invoke<boolean>("close_quick_capture");
+}
+
 export function onSidebarStateChanged(
   handler: (isOpen: boolean) => void
 ): Promise<UnlistenFn> {
   return listen<boolean>("sidebar-state-changed", (event) => {
     handler(event.payload);
+  });
+}
+
+export function onQuickCaptureOpened(
+  handler: (payload: { prefill: string }) => void
+): Promise<UnlistenFn> {
+  return listen<{ prefill: string }>("quick-capture-opened", (event) => {
+    handler(event.payload);
+  });
+}
+
+export function onQuickCaptureClosed(handler: () => void): Promise<UnlistenFn> {
+  return listen("quick-capture-closed", () => {
+    handler();
   });
 }
 
@@ -500,6 +518,149 @@ function formatDateYmd(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+}
+
+export interface ParsedTodoDateToken {
+  cleanTitle: string;
+  dueDate: string;
+  label: string;
+  rawToken: string;
+}
+
+const SHORT_MONTHS_ID = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "Mei",
+  "Jun",
+  "Jul",
+  "Agu",
+  "Sep",
+  "Okt",
+  "Nov",
+  "Des",
+] as const;
+
+const WEEKDAY_MAP_ID: Record<string, { dayIndex: number; label: string }> = {
+  minggu: { dayIndex: 0, label: "Minggu" },
+  senin: { dayIndex: 1, label: "Senin" },
+  selasa: { dayIndex: 2, label: "Selasa" },
+  rabu: { dayIndex: 3, label: "Rabu" },
+  kamis: { dayIndex: 4, label: "Kamis" },
+  jumat: { dayIndex: 5, label: "Jumat" },
+  sabtu: { dayIndex: 6, label: "Sabtu" },
+};
+
+const TRAILING_TODO_DATE_REGEX =
+  /\s+(hari\s+ini|besok|lusa|\+(\d{1,3})|(senin|selasa|rabu|kamis|jumat|sabtu|minggu)|tgl\s+(\d{1,2}))$/i;
+
+function formatShortDateId(date: Date): string {
+  return `${date.getDate()} ${SHORT_MONTHS_ID[date.getMonth()]}`;
+}
+
+function daysInMonth(year: number, monthIndex: number): number {
+  return new Date(year, monthIndex + 1, 0).getDate();
+}
+
+function resolveNextDayOfMonth(base: Date, targetDay: number): Date | null {
+  if (targetDay < 1 || targetDay > 31) {
+    return null;
+  }
+  const y0 = base.getFullYear();
+  const m0 = base.getMonth();
+  const d0 = base.getDate();
+  if (targetDay >= d0 && targetDay <= daysInMonth(y0, m0)) {
+    return new Date(y0, m0, targetDay);
+  }
+  for (let offset = 1; offset <= 12; offset += 1) {
+    const y = y0 + Math.floor((m0 + offset) / 12);
+    const m = (m0 + offset) % 12;
+    if (targetDay <= daysInMonth(y, m)) {
+      return new Date(y, m, targetDay);
+    }
+  }
+  return null;
+}
+
+export function parseTodoDateToken(
+  firstLine: string,
+  now: Date = new Date()
+): ParsedTodoDateToken | null {
+  const trimmed = firstLine.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const match = TRAILING_TODO_DATE_REGEX.exec(trimmed);
+  if (!match) {
+    return null;
+  }
+
+  const rawToken = match[1];
+  const cleanTitle = trimmed.slice(0, match.index).trim();
+  if (!cleanTitle) {
+    return null;
+  }
+
+  const base = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const lower = rawToken.toLowerCase();
+  const plusGroup = match[2];
+  const weekdayGroup = match[3];
+  const tglGroup = match[4];
+
+  let target: Date | null = null;
+  let prefix = "";
+
+  if (lower.startsWith("hari")) {
+    target = base;
+    prefix = "Hari ini";
+  } else if (lower === "besok") {
+    target = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 1);
+    prefix = "Besok";
+  } else if (lower === "lusa") {
+    target = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 2);
+    prefix = "Lusa";
+  } else if (plusGroup !== undefined) {
+    const offsetDays = Number.parseInt(plusGroup, 10);
+    if (!Number.isFinite(offsetDays) || offsetDays < 1 || offsetDays > 365) {
+      return null;
+    }
+    target = new Date(
+      base.getFullYear(),
+      base.getMonth(),
+      base.getDate() + offsetDays
+    );
+    prefix = `+${offsetDays}h`;
+  } else if (weekdayGroup !== undefined) {
+    const info = WEEKDAY_MAP_ID[weekdayGroup.toLowerCase()];
+    if (!info) {
+      return null;
+    }
+    const diff = (info.dayIndex - base.getDay() + 7) % 7;
+    const daysAhead = diff === 0 ? 7 : diff;
+    target = new Date(
+      base.getFullYear(),
+      base.getMonth(),
+      base.getDate() + daysAhead
+    );
+    prefix = info.label;
+  } else if (tglGroup !== undefined) {
+    const targetDay = Number.parseInt(tglGroup, 10);
+    target = resolveNextDayOfMonth(base, targetDay);
+  }
+
+  if (!target) {
+    return null;
+  }
+
+  const shortDate = formatShortDateId(target);
+  const label = prefix ? `${prefix} · ${shortDate}` : shortDate;
+  return {
+    cleanTitle,
+    dueDate: formatDateYmd(target),
+    label,
+    rawToken,
+  };
 }
 
 export function computeSnoozeDueDate(

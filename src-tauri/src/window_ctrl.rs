@@ -9,6 +9,8 @@ use tauri::{
 };
 
 pub const EVENT_SIDEBAR_STATE_CHANGED: &str = "sidebar-state-changed";
+pub const EVENT_QUICK_CAPTURE_OPENED: &str = "quick-capture-opened";
+pub const EVENT_QUICK_CAPTURE_CLOSED: &str = "quick-capture-closed";
 pub const EVENT_TRAY_SYNC_NOW: &str = "tray-sync-now";
 pub const EVENT_TRAY_RELOGIN_GOOGLE: &str = "tray-relogin-google";
 pub const EVENT_FOCUS_MODE_CHANGED: &str = "focus-mode-changed";
@@ -19,6 +21,9 @@ const COLLAPSED_HEIGHT_LOGICAL: f64 = 144.0;
 const EXPANDED_WIDTH_LOGICAL: f64 = 378.0;
 const EXPANDED_HEIGHT_RATIO: f64 = 0.80;
 const MIN_EXPANDED_HEIGHT_LOGICAL: f64 = 320.0;
+const QUICK_CAPTURE_WIDTH_LOGICAL: f64 = 378.0;
+const QUICK_CAPTURE_HEIGHT_LOGICAL: f64 = 88.0;
+const CLIPBOARD_MAX_CHARS: usize = 500;
 const TRAY_BLUR_DEBOUNCE: Duration = Duration::from_millis(250);
 const FOCUS_MODE_ONE_HOUR: Duration = Duration::from_secs(3600);
 #[cfg(target_os = "windows")]
@@ -41,9 +46,15 @@ enum ManualFocusMode {
     UntilOff,
 }
 
+#[derive(Clone, serde::Serialize)]
+struct QuickCaptureOpenedPayload {
+    prefill: String,
+}
+
 #[derive(Default)]
 pub struct WindowCtrlState {
     is_open: AtomicBool,
+    is_quick_capture: AtomicBool,
     is_pinned: AtomicBool,
     last_blur_collapse: Mutex<Option<Instant>>,
     poll_wakeup: (Mutex<()>, Condvar),
@@ -71,6 +82,10 @@ impl WindowCtrlState {
         self.is_open.load(Ordering::SeqCst)
     }
 
+    pub fn is_quick_capture(&self) -> bool {
+        self.is_quick_capture.load(Ordering::SeqCst)
+    }
+
     pub fn is_pinned(&self) -> bool {
         self.is_pinned.load(Ordering::SeqCst)
     }
@@ -82,12 +97,12 @@ impl WindowCtrlState {
     }
 
     fn should_collapse_on_blur(&self) -> bool {
-        self.is_open() && !self.is_pinned()
+        (self.is_open() && !self.is_pinned()) || self.is_quick_capture()
     }
 
     #[cfg(target_os = "windows")]
     fn should_poll_outside_click(&self) -> bool {
-        self.is_open() && !self.is_pinned()
+        (self.is_open() && !self.is_pinned()) || self.is_quick_capture()
     }
 
     fn notify_poll_state(&self) {
@@ -101,6 +116,12 @@ impl WindowCtrlState {
 
     fn swap_open(&self, open: bool) -> bool {
         let prev = self.is_open.swap(open, Ordering::SeqCst);
+        self.notify_poll_state();
+        prev
+    }
+
+    fn swap_quick_capture(&self, open: bool) -> bool {
+        let prev = self.is_quick_capture.swap(open, Ordering::SeqCst);
         self.notify_poll_state();
         prev
     }
@@ -301,10 +322,67 @@ fn apply_dock_geometry(
     Ok(())
 }
 
+pub fn filter_clipboard_prefill(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > CLIPBOARD_MAX_CHARS {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+pub fn compute_quick_capture_rect(
+    work_area: WorkArea,
+    scale_factor: f64,
+    notch_center_y: i32,
+) -> PhysicalRect {
+    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
+    let max_w = work_area.width.max(1);
+    let max_h = work_area.height.max(1);
+    let width = ((QUICK_CAPTURE_WIDTH_LOGICAL * scale).round() as u32).clamp(1, max_w);
+    let height = ((QUICK_CAPTURE_HEIGHT_LOGICAL * scale).round() as u32).clamp(1, max_h);
+    let x = work_area.x + work_area.width.saturating_sub(width) as i32;
+    let min_y = work_area.y;
+    let max_y = work_area.y + work_area.height.saturating_sub(height) as i32;
+    let desired_y = notch_center_y - (height / 2) as i32;
+    let y = desired_y.clamp(min_y, max_y);
+
+    PhysicalRect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+fn apply_quick_capture_geometry(
+    window: &WebviewWindow,
+    scale_override: Option<f64>,
+) -> Result<(), String> {
+    let (work_area, monitor_scale) = primary_work_area(window)?;
+    let scale = scale_override.unwrap_or(monitor_scale);
+    let notch = compute_dock_rect(work_area, scale, false);
+    let notch_center_y = notch.y + (notch.height / 2) as i32;
+    let rect = compute_quick_capture_rect(work_area, scale, notch_center_y);
+
+    let size = Size::Physical(PhysicalSize::new(rect.width, rect.height));
+    let pos = Position::Physical(PhysicalPosition::new(rect.x, rect.y));
+    window.set_position(pos).map_err(|e| e.to_string())?;
+    window.set_size(size).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 pub fn redock_current(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
-        let open = app.state::<WindowCtrlState>().is_open();
-        let _ = apply_dock_geometry(&window, open, None);
+        let state = app.state::<WindowCtrlState>();
+        if state.is_quick_capture() {
+            let _ = apply_quick_capture_geometry(&window, None);
+        } else {
+            let _ = apply_dock_geometry(&window, state.is_open(), None);
+        }
     }
 }
 
@@ -324,6 +402,7 @@ fn set_sidebar_open_inner(
     apply_dock_geometry(&window, open, None)?;
 
     let state = app.state::<WindowCtrlState>();
+    let was_quick_capture = state.swap_quick_capture(false);
     let prev = state.swap_open(open);
 
     if open {
@@ -365,11 +444,75 @@ fn set_sidebar_open_inner(
         let _ = restore_focus_on_close;
     }
 
+    if was_quick_capture {
+        let _ = app.emit(EVENT_QUICK_CAPTURE_CLOSED, ());
+    }
     if prev != open {
         let _ = app.emit(EVENT_SIDEBAR_STATE_CHANGED, open);
     }
 
     Ok(open)
+}
+
+pub fn open_quick_capture_inner(app: &AppHandle) -> Result<bool, String> {
+    let window = app
+        .get_webview_window(MAIN_WINDOW_LABEL)
+        .ok_or_else(|| "main window not found".to_string())?;
+
+    // Read clipboard strictly on Alt+Shift+N press, never on a timer or focus change.
+    #[cfg(target_os = "windows")]
+    let prefill = win32::read_clipboard_prefill().unwrap_or_default();
+    #[cfg(not(target_os = "windows"))]
+    let prefill = String::new();
+
+    apply_quick_capture_geometry(&window, None)?;
+
+    let state = app.state::<WindowCtrlState>();
+    let was_open = state.swap_open(false);
+    state.set_pinned(false);
+    state.swap_quick_capture(true);
+
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+
+    if was_open {
+        let _ = app.emit(EVENT_SIDEBAR_STATE_CHANGED, false);
+    }
+    let _ = app.emit(
+        EVENT_QUICK_CAPTURE_OPENED,
+        QuickCaptureOpenedPayload { prefill },
+    );
+    Ok(true)
+}
+
+fn close_quick_capture_inner(app: &AppHandle, restore_focus: bool) -> Result<bool, String> {
+    let window = app
+        .get_webview_window(MAIN_WINDOW_LABEL)
+        .ok_or_else(|| "main window not found".to_string())?;
+    apply_dock_geometry(&window, false, None)?;
+
+    let state = app.state::<WindowCtrlState>();
+    let was_qc = state.swap_quick_capture(false);
+    let was_open = state.swap_open(false);
+    state.set_pinned(false);
+
+    #[cfg(target_os = "windows")]
+    if restore_focus {
+        if let Ok(hwnd) = window.hwnd() {
+            win32::restore_previous_foreground(hwnd.0 as isize);
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = restore_focus;
+
+    if was_qc {
+        let _ = app.emit(EVENT_QUICK_CAPTURE_CLOSED, ());
+    }
+    if was_open {
+        let _ = app.emit(EVENT_SIDEBAR_STATE_CHANGED, false);
+    }
+    Ok(false)
 }
 
 pub fn toggle_sidebar_inner(app: &AppHandle) -> Result<bool, String> {
@@ -393,15 +536,22 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     window.on_window_event(move |event| match event {
         WindowEvent::Focused(false) => {
             let state = app_handle.state::<WindowCtrlState>();
-            if state.should_collapse_on_blur() {
+            if state.is_quick_capture() {
+                state.record_blur_collapse();
+                let _ = close_quick_capture_inner(&app_handle, false);
+            } else if state.should_collapse_on_blur() {
                 state.record_blur_collapse();
                 let _ = set_sidebar_open_inner(&app_handle, false, false, false);
             }
         }
         WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
             if let Some(win) = app_handle.get_webview_window(MAIN_WINDOW_LABEL) {
-                let open = app_handle.state::<WindowCtrlState>().is_open();
-                let _ = apply_dock_geometry(&win, open, Some(*scale_factor));
+                let state = app_handle.state::<WindowCtrlState>();
+                if state.is_quick_capture() {
+                    let _ = apply_quick_capture_geometry(&win, Some(*scale_factor));
+                } else {
+                    let _ = apply_dock_geometry(&win, state.is_open(), Some(*scale_factor));
+                }
             }
         }
         _ => {}
@@ -537,6 +687,18 @@ fn setup_hotkey(app: &App) {
     {
         eprintln!("failed to register global shortcut Alt+Shift+T: {err}");
     }
+
+    let qc_shortcut = Shortcut::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::KeyN);
+    if let Err(err) = app
+        .global_shortcut()
+        .on_shortcut(qc_shortcut, |app, _shortcut, event| {
+            if event.state == ShortcutState::Pressed {
+                let _ = open_quick_capture_inner(app);
+            }
+        })
+    {
+        eprintln!("failed to register global shortcut Alt+Shift+N: {err}");
+    }
 }
 
 #[tauri::command]
@@ -577,6 +739,11 @@ pub fn get_focus_mode(state: tauri::State<'_, WindowCtrlState>) -> bool {
     state.is_focus_mode_active()
 }
 
+#[tauri::command]
+pub fn close_quick_capture(app: AppHandle) -> Result<bool, String> {
+    close_quick_capture_inner(&app, true)
+}
+
 #[cfg(target_os = "windows")]
 mod win32 {
     use std::ptr;
@@ -585,6 +752,10 @@ mod win32 {
 
     use tauri::{AppHandle, Emitter, Manager};
     use windows_sys::Win32::Foundation::{HWND, POINT, RECT, S_OK};
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, GetClipboardData, OpenClipboard,
+    };
+    use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -601,13 +772,50 @@ mod win32 {
     };
 
     use super::{
-        is_fullscreen_notification_state, is_ignored_foreground_class, is_taskbar_or_tray_class,
-        set_sidebar_open_inner, sync_tray_focus_checkmarks, ManualFocusMode, WindowCtrlState,
-        EVENT_FOCUS_MODE_CHANGED, FOCUS_POLL_INTERVAL, MAIN_WINDOW_LABEL,
-        OUTSIDE_CLICK_POLL_INTERVAL,
+        close_quick_capture_inner, filter_clipboard_prefill, is_fullscreen_notification_state,
+        is_ignored_foreground_class, is_taskbar_or_tray_class, set_sidebar_open_inner,
+        sync_tray_focus_checkmarks, ManualFocusMode, WindowCtrlState, EVENT_FOCUS_MODE_CHANGED,
+        FOCUS_POLL_INTERVAL, MAIN_WINDOW_LABEL, OUTSIDE_CLICK_POLL_INTERVAL,
     };
 
     static LAST_FOREIGN_HWND: AtomicIsize = AtomicIsize::new(0);
+
+    pub(super) fn read_clipboard_prefill() -> Option<String> {
+        const CF_UNICODETEXT: u32 = 13;
+        const MAX_UTF16_SCAN: usize = 2048;
+        unsafe {
+            if OpenClipboard(ptr::null_mut()) == 0 {
+                return None;
+            }
+            let result = (|| {
+                let handle = GetClipboardData(CF_UNICODETEXT);
+                if handle.is_null() {
+                    return None;
+                }
+                let ptr = GlobalLock(handle as _) as *const u16;
+                if ptr.is_null() {
+                    return None;
+                }
+                let mut len = 0usize;
+                while len < MAX_UTF16_SCAN && *ptr.add(len) != 0 {
+                    len += 1;
+                }
+                let has_null = len < MAX_UTF16_SCAN;
+                let text = if has_null {
+                    String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len))
+                } else {
+                    String::new()
+                };
+                GlobalUnlock(handle as _);
+                if !has_null {
+                    return None;
+                }
+                filter_clipboard_prefill(&text)
+            })();
+            CloseClipboard();
+            result
+        }
+    }
 
     unsafe fn window_class_name(hwnd: HWND) -> String {
         let mut buf = [0u16; 128];
@@ -779,7 +987,11 @@ mod win32 {
                             if should_collapse {
                                 drop(guard);
                                 state.record_blur_collapse();
-                                let _ = set_sidebar_open_inner(&app, false, false, true);
+                                if state.is_quick_capture() {
+                                    let _ = close_quick_capture_inner(&app, false);
+                                } else {
+                                    let _ = set_sidebar_open_inner(&app, false, false, true);
+                                }
                                 guard = lock.lock().unwrap_or_else(|p| p.into_inner());
                             }
                         }
@@ -1008,5 +1220,72 @@ mod tests {
         assert!(is_fullscreen_notification_state(QUNS_RUNNING_D3D_FULL_SCREEN));
         assert!(is_fullscreen_notification_state(QUNS_PRESENTATION_MODE));
         assert!(!is_fullscreen_notification_state(QUNS_ACCEPTS_NOTIFICATIONS));
+    }
+
+    #[test]
+    fn filter_clipboard_prefill_enforces_char_limit_and_trimming() {
+        assert_eq!(filter_clipboard_prefill(""), None);
+        assert_eq!(filter_clipboard_prefill("   \r\n\t  "), None);
+        assert_eq!(
+            filter_clipboard_prefill("  Revisi denah lantai 2  "),
+            Some("Revisi denah lantai 2".to_string())
+        );
+
+        let exact_500 = "a".repeat(500);
+        assert_eq!(
+            filter_clipboard_prefill(&format!("  {exact_500}  ")),
+            Some(exact_500)
+        );
+
+        let over_500 = "a".repeat(501);
+        assert_eq!(filter_clipboard_prefill(&over_500), None);
+
+        // Multi-byte Unicode characters count by char count, not byte length.
+        let unicode_500 = "✓".repeat(500);
+        assert_eq!(unicode_500.len(), 1500);
+        assert_eq!(
+            filter_clipboard_prefill(&unicode_500),
+            Some(unicode_500)
+        );
+        let unicode_501 = "✓".repeat(501);
+        assert_eq!(filter_clipboard_prefill(&unicode_501), None);
+    }
+
+    #[test]
+    fn compute_quick_capture_rect_aligns_to_notch_and_clamps_to_work_area() {
+        let work_area = WorkArea {
+            x: 0,
+            y: 40,
+            width: 1920,
+            height: 1000,
+        };
+
+        // Centered on notch Y = 540 at 100% DPI -> 378x88, y = 496.
+        let centered = compute_quick_capture_rect(work_area, 1.0, 540);
+        assert_eq!(
+            centered,
+            PhysicalRect {
+                x: 1542,
+                y: 496,
+                width: 378,
+                height: 88,
+            }
+        );
+
+        // Clamped near top edge of work area.
+        let top = compute_quick_capture_rect(work_area, 1.0, 50);
+        assert_eq!(top.y, 40);
+        assert_eq!(top.height, 88);
+
+        // Clamped near bottom edge of work area.
+        let bottom = compute_quick_capture_rect(work_area, 1.0, 1030);
+        assert_eq!(bottom.y, 40 + 1000 - 88);
+
+        // 125% DPI scaling: 378 * 1.25 = 472.5 -> 473, 88 * 1.25 = 110.
+        let dpi_125 = compute_quick_capture_rect(work_area, 1.25, 540);
+        assert_eq!(dpi_125.width, 473);
+        assert_eq!(dpi_125.height, 110);
+        assert_eq!(dpi_125.x, 1920 - 473);
+        assert_eq!(dpi_125.y, 540 - 55);
     }
 }

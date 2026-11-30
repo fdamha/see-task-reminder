@@ -40,6 +40,7 @@ pub fn run() {
             window_ctrl::set_pinned,
             window_ctrl::get_pinned,
             window_ctrl::get_focus_mode,
+            window_ctrl::close_quick_capture,
             storage::load_cache,
             storage::save_cache,
             storage::set_project_color,

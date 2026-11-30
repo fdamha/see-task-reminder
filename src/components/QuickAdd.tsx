@@ -8,6 +8,7 @@ import {
 import {
   MAX_NOTES_LENGTH,
   MAX_TITLE_LENGTH,
+  parseTodoDateToken,
   PROJECT_COLOR_HEX,
   resolveProjectColorId,
   type ComposeMode,
@@ -25,7 +26,11 @@ interface QuickAddProps {
   onTextChange: (text: string) => void;
   onCycleTargetProject: () => void;
   onSubmitNote: (projectId: string, rawText: string) => Promise<boolean>;
-  onSubmitTodo: (projectId: string, rawText: string) => Promise<boolean>;
+  onSubmitTodo: (
+    projectId: string,
+    rawText: string,
+    dueDate?: string
+  ) => Promise<boolean>;
   disabled?: boolean;
 }
 
@@ -44,7 +49,22 @@ export function QuickAdd({
   disabled = false,
 }: QuickAddProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [dismissedDateKey, setDismissedDateKey] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const firstLine = text.split(/\r?\n/, 1)[0] ?? "";
+  const parsedDate = mode === "todo" ? parseTodoDateToken(firstLine) : null;
+  const dateTokenKey = parsedDate
+    ? `${parsedDate.rawToken.toLowerCase()}|${parsedDate.dueDate}`
+    : null;
+  const activeDateToken =
+    parsedDate && dismissedDateKey !== dateTokenKey ? parsedDate : null;
+
+  useEffect(() => {
+    if (dismissedDateKey !== null && dismissedDateKey !== dateTokenKey) {
+      setDismissedDateKey(null);
+    }
+  }, [dismissedDateKey, dateTokenKey]);
 
   const isGlobalTab =
     activeCategory === "all" || activeCategory === "completed";
@@ -99,12 +119,27 @@ export function QuickAdd({
 
     setIsSubmitting(true);
     try {
-      const saved =
-        mode === "note"
-          ? await onSubmitNote(effectiveProjectId, trimmed)
-          : await onSubmitTodo(effectiveProjectId, trimmed);
+      let saved = false;
+      if (mode === "note") {
+        saved = await onSubmitNote(effectiveProjectId, trimmed);
+      } else if (activeDateToken) {
+        const lines = text.split(/\r?\n/);
+        const rest = lines.slice(1).join("\n");
+        const cleanedRaw =
+          rest.length > 0
+            ? `${activeDateToken.cleanTitle}\n${rest}`
+            : activeDateToken.cleanTitle;
+        saved = await onSubmitTodo(
+          effectiveProjectId,
+          cleanedRaw,
+          activeDateToken.dueDate
+        );
+      } else {
+        saved = await onSubmitTodo(effectiveProjectId, trimmed);
+      }
       if (saved) {
         onTextChange("");
+        setDismissedDateKey(null);
         if (textareaRef.current) {
           textareaRef.current.style.height = "28px";
         }
@@ -132,22 +167,41 @@ export function QuickAdd({
       className="shrink-0 space-y-1 rounded-xl bg-[#202226] p-1"
       aria-label="Tambah catatan atau tugas cepat"
     >
-      {showTargetPill && targetProject && (
-        <div className="flex items-center justify-between gap-2 px-1">
-          <button
-            type="button"
-            onClick={onCycleTargetProject}
-            disabled={isDisabled}
-            title="Klik untuk ganti project tujuan"
-            aria-label={`Target proyek ${targetProject.title}. Klik untuk ganti`}
-            style={{ backgroundColor: targetHex }}
-            className="inline-flex max-w-[180px] items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold text-[#1e1f22] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
-          >
-            <span className="truncate">+ {targetProject.title}</span>
-          </button>
-          <span className="shrink-0 text-[9.5px] text-[#9ea3ae]">
-            Shift+Enter baris baru
-          </span>
+      {((showTargetPill && targetProject) || activeDateToken) && (
+        <div className="flex items-center justify-between gap-1.5 px-1">
+          <div className="flex min-w-0 items-center gap-1.5">
+            {showTargetPill && targetProject && (
+              <button
+                type="button"
+                onClick={onCycleTargetProject}
+                disabled={isDisabled}
+                title="Klik untuk ganti project tujuan"
+                aria-label={`Target proyek ${targetProject.title}. Klik untuk ganti`}
+                style={{ backgroundColor: targetHex }}
+                className="inline-flex max-w-[140px] items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold text-[#1e1f22] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
+              >
+                <span className="truncate">+ {targetProject.title}</span>
+              </button>
+            )}
+            {activeDateToken && (
+              <button
+                type="button"
+                onClick={() => setDismissedDateKey(dateTokenKey)}
+                disabled={isDisabled}
+                title="Klik untuk membatalkan token tanggal"
+                aria-label={`Batalkan tanggal ${activeDateToken.label}`}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#d9e3ac] px-2 py-0.5 text-[10px] font-bold text-[#1e1f22] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
+              >
+                <span>{activeDateToken.label}</span>
+                <span aria-hidden="true">×</span>
+              </button>
+            )}
+          </div>
+          {!activeDateToken && showTargetPill && (
+            <span className="shrink-0 text-[9.5px] text-[#9ea3ae]">
+              Shift+Enter baris baru
+            </span>
+          )}
         </div>
       )}
 

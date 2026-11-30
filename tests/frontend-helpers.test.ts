@@ -12,6 +12,7 @@ import {
   parseNoteInlineEdit,
   parseNoteQuickAdd,
   parseTextLinks,
+  parseTodoDateToken,
   parseTodoQuickAdd,
   resolveEscapeAction,
   resolveProjectColorId,
@@ -519,5 +520,130 @@ describe("clampTaskText", () => {
       title: "Judul",
       notes: "",
     });
+  });
+});
+
+describe("parseTodoDateToken", () => {
+  // 2026-11-30 is Monday
+  const monday = new Date(2026, 10, 30, 10, 0, 0);
+
+  it("parses hari ini, besok, lusa, and +N case-insensitively at end of line", () => {
+    assert.deepEqual(parseTodoDateToken("Kirim gambar Hari Ini", monday), {
+      cleanTitle: "Kirim gambar",
+      dueDate: "2026-11-30",
+      label: "Hari ini · 30 Nov",
+      rawToken: "Hari Ini",
+    });
+    assert.deepEqual(parseTodoDateToken("Revisi denah BESOK", monday), {
+      cleanTitle: "Revisi denah",
+      dueDate: "2026-12-01",
+      label: "Besok · 1 Des",
+      rawToken: "BESOK",
+    });
+    assert.deepEqual(parseTodoDateToken("Cek RAB lusa", monday), {
+      cleanTitle: "Cek RAB",
+      dueDate: "2026-12-02",
+      label: "Lusa · 2 Des",
+      rawToken: "lusa",
+    });
+    assert.deepEqual(parseTodoDateToken("Follow up vendor +5", monday), {
+      cleanTitle: "Follow up vendor",
+      dueDate: "2026-12-05",
+      label: "+5h · 5 Des",
+      rawToken: "+5",
+    });
+    assert.equal(parseTodoDateToken("Test batas +0", monday), null);
+    assert.equal(parseTodoDateToken("Test batas +366", monday), null);
+  });
+
+  it("parses weekdays senin-minggu strictly after today (1..7 days ahead)", () => {
+    // Monday -> next Monday is +7 days (2026-12-07)
+    assert.deepEqual(parseTodoDateToken("Rapat rutin senin", monday), {
+      cleanTitle: "Rapat rutin",
+      dueDate: "2026-12-07",
+      label: "Senin · 7 Des",
+      rawToken: "senin",
+    });
+    assert.deepEqual(parseTodoDateToken("Cek shop drawing Selasa", monday), {
+      cleanTitle: "Cek shop drawing",
+      dueDate: "2026-12-01",
+      label: "Selasa · 1 Des",
+      rawToken: "Selasa",
+    });
+    assert.deepEqual(parseTodoDateToken("Kirim spec rabu", monday), {
+      cleanTitle: "Kirim spec",
+      dueDate: "2026-12-02",
+      label: "Rabu · 2 Des",
+      rawToken: "rabu",
+    });
+    assert.deepEqual(parseTodoDateToken("Cek MEP kamis", monday), {
+      cleanTitle: "Cek MEP",
+      dueDate: "2026-12-03",
+      label: "Kamis · 3 Des",
+      rawToken: "kamis",
+    });
+    assert.deepEqual(parseTodoDateToken("Submit progres jumat", monday), {
+      cleanTitle: "Submit progres",
+      dueDate: "2026-12-04",
+      label: "Jumat · 4 Des",
+      rawToken: "jumat",
+    });
+    assert.deepEqual(parseTodoDateToken("Backup model sabtu", monday), {
+      cleanTitle: "Backup model",
+      dueDate: "2026-12-05",
+      label: "Sabtu · 5 Des",
+      rawToken: "sabtu",
+    });
+    assert.deepEqual(parseTodoDateToken("Review mingguan minggu", monday), {
+      cleanTitle: "Review mingguan",
+      dueDate: "2026-12-06",
+      label: "Minggu · 6 Des",
+      rawToken: "minggu",
+    });
+  });
+
+  it("parses tgl N in same month, wraps to next month, and skips months without day N", () => {
+    // Same month (today is Nov 30 -> tgl 30 stays Nov 30)
+    assert.deepEqual(parseTodoDateToken("Tagihan tgl 30", monday), {
+      cleanTitle: "Tagihan",
+      dueDate: "2026-11-30",
+      label: "30 Nov",
+      rawToken: "tgl 30",
+    });
+    // Past day in current month -> wraps to next month (Dec 15)
+    assert.deepEqual(parseTodoDateToken("Bayar listrik tgl 15", monday), {
+      cleanTitle: "Bayar listrik",
+      dueDate: "2026-12-15",
+      label: "15 Des",
+      rawToken: "tgl 15",
+    });
+    // Feb 10, 2026 + tgl 31 -> Feb has 28 days, wraps to March 31
+    const feb10 = new Date(2026, 1, 10, 9, 0, 0);
+    assert.deepEqual(parseTodoDateToken("Laporan akhir tgl 31", feb10), {
+      cleanTitle: "Laporan akhir",
+      dueDate: "2026-03-31",
+      label: "31 Mar",
+      rawToken: "tgl 31",
+    });
+    // Dec 25, 2026 + tgl 5 -> wraps to Jan 5, 2027
+    const dec25 = new Date(2026, 11, 25, 9, 0, 0);
+    assert.deepEqual(parseTodoDateToken("Kickoff tgl 5", dec25), {
+      cleanTitle: "Kickoff",
+      dueDate: "2027-01-05",
+      label: "5 Jan",
+      rawToken: "tgl 5",
+    });
+    assert.equal(parseTodoDateToken("Invalid tgl 0", monday), null);
+    assert.equal(parseTodoDateToken("Invalid tgl 32", monday), null);
+  });
+
+  it("ignores mid-line tokens and rejects tokens that would leave an empty title", () => {
+    assert.equal(parseTodoDateToken("Meeting besok pagi", monday), null);
+    assert.equal(parseTodoDateToken("Jadwal senin depan revisi", monday), null);
+    assert.equal(parseTodoDateToken("besok", monday), null);
+    assert.equal(parseTodoDateToken("   hari ini   ", monday), null);
+    assert.equal(parseTodoDateToken("+3", monday), null);
+    assert.equal(parseTodoDateToken("tgl 15", monday), null);
+    assert.equal(parseTodoDateToken("   ", monday), null);
   });
 });
