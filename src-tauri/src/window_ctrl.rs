@@ -21,6 +21,8 @@ const COLLAPSED_HEIGHT_LOGICAL: f64 = 144.0;
 const EXPANDED_WIDTH_LOGICAL: f64 = 378.0;
 const EXPANDED_HEIGHT_RATIO: f64 = 0.80;
 const MIN_EXPANDED_HEIGHT_LOGICAL: f64 = 320.0;
+const NOTCH_EDGE_MARGIN_RATIO: f64 = 0.15;
+const DEFAULT_NOTCH_Y_RATIO: f64 = 0.5;
 const QUICK_CAPTURE_WIDTH_LOGICAL: f64 = 378.0;
 const QUICK_CAPTURE_HEIGHT_LOGICAL: f64 = 88.0;
 const CLIPBOARD_MAX_CHARS: usize = 500;
@@ -34,6 +36,7 @@ const FOCUS_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const TRAY_TOGGLE_ID: &str = "tray_toggle_sidebar";
 const TRAY_FOCUS_1H_ID: &str = "tray_focus_1h";
 const TRAY_FOCUS_INDEF_ID: &str = "tray_focus_until_off";
+const TRAY_RESET_NOTCH_ID: &str = "tray_reset_notch";
 const TRAY_SYNC_ID: &str = "tray_sync_now";
 const TRAY_RELOGIN_ID: &str = "tray_relogin_google";
 const TRAY_QUIT_ID: &str = "tray_quit";
@@ -51,7 +54,6 @@ struct QuickCaptureOpenedPayload {
     prefill: String,
 }
 
-#[derive(Default)]
 pub struct WindowCtrlState {
     is_open: AtomicBool,
     is_quick_capture: AtomicBool,
@@ -61,6 +63,25 @@ pub struct WindowCtrlState {
     focus_mode_manual: AtomicBool,
     focus_mode_fullscreen: AtomicBool,
     focus_mode_kind: Mutex<(ManualFocusMode, Option<Instant>)>,
+    notch_y_ratio: Mutex<f64>,
+    expanded_height_logical: Mutex<Option<f64>>,
+}
+
+impl Default for WindowCtrlState {
+    fn default() -> Self {
+        Self {
+            is_open: AtomicBool::new(false),
+            is_quick_capture: AtomicBool::new(false),
+            is_pinned: AtomicBool::new(false),
+            last_blur_collapse: Mutex::new(None),
+            poll_wakeup: (Mutex::new(()), Condvar::new()),
+            focus_mode_manual: AtomicBool::new(false),
+            focus_mode_fullscreen: AtomicBool::new(false),
+            focus_mode_kind: Mutex::new((ManualFocusMode::Off, None)),
+            notch_y_ratio: Mutex::new(DEFAULT_NOTCH_Y_RATIO),
+            expanded_height_logical: Mutex::new(None),
+        }
+    }
 }
 
 static TRAY_FOCUS_ITEMS: Mutex<Option<(CheckMenuItem<tauri::Wry>, CheckMenuItem<tauri::Wry>)>> =
@@ -204,6 +225,36 @@ impl WindowCtrlState {
     pub fn is_focus_mode_active(&self) -> bool {
         self.is_focus_mode_active_at(Instant::now())
     }
+
+    pub fn notch_y_ratio(&self) -> f64 {
+        *self
+            .notch_y_ratio
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub fn set_notch_y_ratio_mem(&self, ratio: f64) -> f64 {
+        let clamped = crate::storage::clamp_notch_y_ratio(ratio);
+        *self
+            .notch_y_ratio
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = clamped;
+        clamped
+    }
+
+    pub fn expanded_height_logical(&self) -> Option<f64> {
+        *self
+            .expanded_height_logical
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub fn set_expanded_height_logical(&self, height: Option<f64>) {
+        *self
+            .expanded_height_logical
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = height;
+    }
 }
 
 pub(crate) fn is_ignored_foreground_class(class_name: &str) -> bool {
@@ -246,26 +297,71 @@ pub struct PhysicalRect {
     pub height: u32,
 }
 
-pub fn compute_dock_rect(work_area: WorkArea, scale_factor: f64, expanded: bool) -> PhysicalRect {
-    let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+fn normalized_scale(scale_factor: f64) -> f64 {
+    if scale_factor.is_finite() && scale_factor > 0.0 {
         scale_factor
     } else {
         1.0
-    };
+    }
+}
+
+pub fn compute_collapsed_rect(
+    work_area: WorkArea,
+    scale_factor: f64,
+    notch_y_ratio: f64,
+) -> PhysicalRect {
+    let scale = normalized_scale(scale_factor);
+    let max_w = work_area.width.max(1);
+    let max_h = work_area.height.max(1);
+    let width = ((COLLAPSED_WIDTH_LOGICAL * scale).round() as u32).clamp(1, max_w);
+    let height = ((COLLAPSED_HEIGHT_LOGICAL * scale).round() as u32).clamp(1, max_h);
+    let x = work_area.x + work_area.width.saturating_sub(width) as i32;
+
+    let ratio = crate::storage::clamp_notch_y_ratio(notch_y_ratio);
+    let min_center = work_area.y as f64 + work_area.height as f64 * NOTCH_EDGE_MARGIN_RATIO;
+    let max_center = work_area.y as f64 + work_area.height as f64 * (1.0 - NOTCH_EDGE_MARGIN_RATIO);
+    let center_y = min_center + ratio * (max_center - min_center);
+    let desired_y = (center_y - height as f64 / 2.0).round() as i32;
+    let min_y = work_area.y;
+    let max_y = work_area.y + work_area.height.saturating_sub(height) as i32;
+    let y = desired_y.clamp(min_y, max_y);
+
+    PhysicalRect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+pub fn ratio_from_cursor_y(work_area: WorkArea, cursor_y: i32) -> f64 {
+    let min_center = work_area.y as f64 + work_area.height as f64 * NOTCH_EDGE_MARGIN_RATIO;
+    let max_center = work_area.y as f64 + work_area.height as f64 * (1.0 - NOTCH_EDGE_MARGIN_RATIO);
+    let span = max_center - min_center;
+    if span <= 0.0 {
+        return DEFAULT_NOTCH_Y_RATIO;
+    }
+    ((cursor_y as f64 - min_center) / span).clamp(0.0, 1.0)
+}
+
+pub fn compute_expanded_rect(
+    work_area: WorkArea,
+    scale_factor: f64,
+    desired_logical_height: Option<f64>,
+) -> PhysicalRect {
+    let scale = normalized_scale(scale_factor);
     let max_w = work_area.width.max(1);
     let max_h = work_area.height.max(1);
 
-    let (width, height) = if expanded {
-        let w = ((EXPANDED_WIDTH_LOGICAL * scale).round() as u32).clamp(1, max_w);
-        let desired_h = (work_area.height as f64 * EXPANDED_HEIGHT_RATIO).round() as u32;
-        let min_h = (MIN_EXPANDED_HEIGHT_LOGICAL * scale).round() as u32;
-        let h = desired_h.max(min_h).min(max_h).max(1);
-        (w, h)
-    } else {
-        let w = ((COLLAPSED_WIDTH_LOGICAL * scale).round() as u32).clamp(1, max_w);
-        let h = ((COLLAPSED_HEIGHT_LOGICAL * scale).round() as u32).clamp(1, max_h);
-        (w, h)
+    let width = ((EXPANDED_WIDTH_LOGICAL * scale).round() as u32).clamp(1, max_w);
+    let max_allowed_h = (work_area.height as f64 * EXPANDED_HEIGHT_RATIO).round() as u32;
+    let min_h = (MIN_EXPANDED_HEIGHT_LOGICAL * scale).round() as u32;
+    let upper_h = max_allowed_h.max(min_h);
+    let raw_h = match desired_logical_height {
+        Some(h) if h.is_finite() && h > 0.0 => (h * scale).round() as u32,
+        _ => max_allowed_h,
     };
+    let height = raw_h.clamp(min_h, upper_h).min(max_h).max(1);
 
     let x = work_area.x + work_area.width.saturating_sub(width) as i32;
     let y = work_area.y + (work_area.height.saturating_sub(height) / 2) as i32;
@@ -275,6 +371,15 @@ pub fn compute_dock_rect(work_area: WorkArea, scale_factor: f64, expanded: bool)
         y,
         width,
         height,
+    }
+}
+
+#[cfg(test)]
+pub fn compute_dock_rect(work_area: WorkArea, scale_factor: f64, expanded: bool) -> PhysicalRect {
+    if expanded {
+        compute_expanded_rect(work_area, scale_factor, None)
+    } else {
+        compute_collapsed_rect(work_area, scale_factor, DEFAULT_NOTCH_Y_RATIO)
     }
 }
 
@@ -304,10 +409,16 @@ fn apply_dock_geometry(
     window: &WebviewWindow,
     expanded: bool,
     scale_override: Option<f64>,
+    notch_y_ratio: f64,
+    desired_logical_height: Option<f64>,
 ) -> Result<(), String> {
     let (work_area, monitor_scale) = primary_work_area(window)?;
     let scale = scale_override.unwrap_or(monitor_scale);
-    let rect = compute_dock_rect(work_area, scale, expanded);
+    let rect = if expanded {
+        compute_expanded_rect(work_area, scale, desired_logical_height)
+    } else {
+        compute_collapsed_rect(work_area, scale, notch_y_ratio)
+    };
 
     let size = Size::Physical(PhysicalSize::new(rect.width, rect.height));
     let pos = Position::Physical(PhysicalPosition::new(rect.x, rect.y));
@@ -361,10 +472,11 @@ pub fn compute_quick_capture_rect(
 fn apply_quick_capture_geometry(
     window: &WebviewWindow,
     scale_override: Option<f64>,
+    notch_y_ratio: f64,
 ) -> Result<(), String> {
     let (work_area, monitor_scale) = primary_work_area(window)?;
     let scale = scale_override.unwrap_or(monitor_scale);
-    let notch = compute_dock_rect(work_area, scale, false);
+    let notch = compute_collapsed_rect(work_area, scale, notch_y_ratio);
     let notch_center_y = notch.y + (notch.height / 2) as i32;
     let rect = compute_quick_capture_rect(work_area, scale, notch_center_y);
 
@@ -379,9 +491,15 @@ pub fn redock_current(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         let state = app.state::<WindowCtrlState>();
         if state.is_quick_capture() {
-            let _ = apply_quick_capture_geometry(&window, None);
+            let _ = apply_quick_capture_geometry(&window, None, state.notch_y_ratio());
         } else {
-            let _ = apply_dock_geometry(&window, state.is_open(), None);
+            let _ = apply_dock_geometry(
+                &window,
+                state.is_open(),
+                None,
+                state.notch_y_ratio(),
+                state.expanded_height_logical(),
+            );
         }
     }
 }
@@ -399,9 +517,14 @@ fn set_sidebar_open_inner(
     let window = app
         .get_webview_window(MAIN_WINDOW_LABEL)
         .ok_or_else(|| "main window not found".to_string())?;
-    apply_dock_geometry(&window, open, None)?;
-
     let state = app.state::<WindowCtrlState>();
+    apply_dock_geometry(
+        &window,
+        open,
+        None,
+        state.notch_y_ratio(),
+        state.expanded_height_logical(),
+    )?;
     let was_quick_capture = state.swap_quick_capture(false);
     let prev = state.swap_open(open);
 
@@ -465,9 +588,9 @@ pub fn open_quick_capture_inner(app: &AppHandle) -> Result<bool, String> {
     #[cfg(not(target_os = "windows"))]
     let prefill = String::new();
 
-    apply_quick_capture_geometry(&window, None)?;
-
     let state = app.state::<WindowCtrlState>();
+    apply_quick_capture_geometry(&window, None, state.notch_y_ratio())?;
+
     let was_open = state.swap_open(false);
     state.set_pinned(false);
     state.swap_quick_capture(true);
@@ -490,9 +613,9 @@ fn close_quick_capture_inner(app: &AppHandle, restore_focus: bool) -> Result<boo
     let window = app
         .get_webview_window(MAIN_WINDOW_LABEL)
         .ok_or_else(|| "main window not found".to_string())?;
-    apply_dock_geometry(&window, false, None)?;
-
     let state = app.state::<WindowCtrlState>();
+    apply_dock_geometry(&window, false, None, state.notch_y_ratio(), None)?;
+
     let was_qc = state.swap_quick_capture(false);
     let was_open = state.swap_open(false);
     state.set_pinned(false);
@@ -530,7 +653,10 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
         .get_webview_window(MAIN_WINDOW_LABEL)
         .ok_or("main window not found")?;
 
-    apply_dock_geometry(&window, false, None)?;
+    let initial_ratio = crate::storage::load_notch_y_ratio();
+    let state = app.state::<WindowCtrlState>();
+    let clamped_ratio = state.set_notch_y_ratio_mem(initial_ratio);
+    apply_dock_geometry(&window, false, None, clamped_ratio, None)?;
 
     let app_handle = app.handle().clone();
     window.on_window_event(move |event| match event {
@@ -548,9 +674,19 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
             if let Some(win) = app_handle.get_webview_window(MAIN_WINDOW_LABEL) {
                 let state = app_handle.state::<WindowCtrlState>();
                 if state.is_quick_capture() {
-                    let _ = apply_quick_capture_geometry(&win, Some(*scale_factor));
+                    let _ = apply_quick_capture_geometry(
+                        &win,
+                        Some(*scale_factor),
+                        state.notch_y_ratio(),
+                    );
                 } else {
-                    let _ = apply_dock_geometry(&win, state.is_open(), Some(*scale_factor));
+                    let _ = apply_dock_geometry(
+                        &win,
+                        state.is_open(),
+                        Some(*scale_factor),
+                        state.notch_y_ratio(),
+                        state.expanded_height_logical(),
+                    );
                 }
             }
         }
@@ -592,6 +728,13 @@ fn setup_tray(app: &App) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let sep2 = PredefinedMenuItem::separator(app)?;
+    let reset_notch = MenuItem::with_id(
+        app,
+        TRAY_RESET_NOTCH_ID,
+        "Reset posisi notch",
+        true,
+        None::<&str>,
+    )?;
     let sync = MenuItem::with_id(app, TRAY_SYNC_ID, "Sync Sekarang", true, None::<&str>)?;
     let relogin = MenuItem::with_id(
         app,
@@ -614,6 +757,7 @@ fn setup_tray(app: &App) -> tauri::Result<()> {
             &focus_1h,
             &focus_indef,
             &sep2,
+            &reset_notch,
             &sync,
             &relogin,
             &quit,
@@ -640,6 +784,14 @@ fn setup_tray(app: &App) -> tauri::Result<()> {
                     state.toggle_manual_focus_at(ManualFocusMode::UntilOff, Instant::now());
                 sync_tray_focus_checkmarks(next_mode);
                 let _ = app.emit(EVENT_FOCUS_MODE_CHANGED, active);
+            }
+            TRAY_RESET_NOTCH_ID => {
+                let state = app.state::<WindowCtrlState>();
+                let ratio = state.set_notch_y_ratio_mem(DEFAULT_NOTCH_Y_RATIO);
+                let _ = crate::storage::save_notch_y_ratio(ratio);
+                if !state.is_open() {
+                    redock_current(app);
+                }
             }
             TRAY_SYNC_ID => {
                 let _ = app.emit(EVENT_TRAY_SYNC_NOW, ());
@@ -744,6 +896,77 @@ pub fn close_quick_capture(app: AppHandle) -> Result<bool, String> {
     close_quick_capture_inner(&app, true)
 }
 
+#[tauri::command]
+pub fn move_notch_to_cursor(app: AppHandle, persist: bool) -> Result<f64, String> {
+    let state = app.state::<WindowCtrlState>();
+    if state.is_open() || state.is_quick_capture() {
+        return Ok(state.notch_y_ratio());
+    }
+    let window = app
+        .get_webview_window(MAIN_WINDOW_LABEL)
+        .ok_or_else(|| "main window not found".to_string())?;
+    let (work_area, scale) = primary_work_area(&window)?;
+
+    #[cfg(target_os = "windows")]
+    let ratio = match win32::get_cursor_y() {
+        Some(cursor_y) => ratio_from_cursor_y(work_area, cursor_y),
+        None => state.notch_y_ratio(),
+    };
+    #[cfg(not(target_os = "windows"))]
+    let ratio = state.notch_y_ratio();
+
+    let clamped = state.set_notch_y_ratio_mem(ratio);
+    let rect = compute_collapsed_rect(work_area, scale, clamped);
+    window
+        .set_position(Position::Physical(PhysicalPosition::new(rect.x, rect.y)))
+        .map_err(|e| e.to_string())?;
+    if persist {
+        crate::storage::save_notch_y_ratio(clamped)?;
+    }
+    Ok(clamped)
+}
+
+#[tauri::command]
+pub fn set_notch_y_ratio(app: AppHandle, ratio: f64, persist: bool) -> Result<f64, String> {
+    let state = app.state::<WindowCtrlState>();
+    let clamped = state.set_notch_y_ratio_mem(ratio);
+    if !state.is_open() && !state.is_quick_capture() {
+        if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+            let (work_area, scale) = primary_work_area(&window)?;
+            let rect = compute_collapsed_rect(work_area, scale, clamped);
+            window
+                .set_position(Position::Physical(PhysicalPosition::new(rect.x, rect.y)))
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    if persist {
+        crate::storage::save_notch_y_ratio(clamped)?;
+    }
+    Ok(clamped)
+}
+
+#[tauri::command]
+pub fn set_panel_height(app: AppHandle, logical_height: f64) -> Result<(), String> {
+    let state = app.state::<WindowCtrlState>();
+    if !state.is_open() || state.is_quick_capture() {
+        return Ok(());
+    }
+    if !logical_height.is_finite() || logical_height <= 0.0 {
+        return Ok(());
+    }
+    let window = app
+        .get_webview_window(MAIN_WINDOW_LABEL)
+        .ok_or_else(|| "main window not found".to_string())?;
+    state.set_expanded_height_logical(Some(logical_height));
+    apply_dock_geometry(
+        &window,
+        true,
+        None,
+        state.notch_y_ratio(),
+        Some(logical_height),
+    )
+}
+
 #[cfg(target_os = "windows")]
 mod win32 {
     use std::ptr;
@@ -779,6 +1002,15 @@ mod win32 {
     };
 
     static LAST_FOREIGN_HWND: AtomicIsize = AtomicIsize::new(0);
+
+    pub(super) fn get_cursor_y() -> Option<i32> {
+        let mut pt = POINT { x: 0, y: 0 };
+        if unsafe { GetCursorPos(&mut pt) } != 0 {
+            Some(pt.y)
+        } else {
+            None
+        }
+    }
 
     pub(super) fn read_clipboard_prefill() -> Option<String> {
         const CF_UNICODETEXT: u32 = 13;
@@ -1287,5 +1519,85 @@ mod tests {
         assert_eq!(dpi_125.height, 110);
         assert_eq!(dpi_125.x, 1920 - 473);
         assert_eq!(dpi_125.y, 540 - 55);
+    }
+
+    #[test]
+    fn collapsed_notch_y_clamps_to_15_percent_work_area_bounds() {
+        let work_area = WorkArea {
+            x: 0,
+            y: 40,
+            width: 1920,
+            height: 1000,
+        };
+        // 15% top center = 40 + 150 = 190 -> y = 190 - 72 = 118
+        let top = compute_collapsed_rect(work_area, 1.0, 0.0);
+        assert_eq!(top.y, 118);
+        assert_eq!(top.y + (top.height / 2) as i32, 190);
+
+        // 50% center = 40 + 500 = 540 -> y = 540 - 72 = 468
+        let mid = compute_collapsed_rect(work_area, 1.0, 0.5);
+        assert_eq!(mid.y, 468);
+        assert_eq!(mid.y + (mid.height / 2) as i32, 540);
+
+        // 85% bottom center = 40 + 850 = 890 -> y = 890 - 72 = 818
+        let bottom = compute_collapsed_rect(work_area, 1.0, 1.0);
+        assert_eq!(bottom.y, 818);
+        assert_eq!(bottom.y + (bottom.height / 2) as i32, 890);
+
+        // Out-of-range and NaN ratios clamp cleanly.
+        assert_eq!(compute_collapsed_rect(work_area, 1.0, -0.5), top);
+        assert_eq!(compute_collapsed_rect(work_area, 1.0, 2.0), bottom);
+        assert_eq!(compute_collapsed_rect(work_area, 1.0, f64::NAN), mid);
+
+        // 125% DPI: height = 180, half = 90.
+        let top_125 = compute_collapsed_rect(work_area, 1.25, 0.0);
+        assert_eq!(top_125.height, 180);
+        assert_eq!(top_125.y, 190 - 90);
+        let bottom_125 = compute_collapsed_rect(work_area, 1.25, 1.0);
+        assert_eq!(bottom_125.y, 890 - 90);
+
+        // Cursor-to-ratio inverse clamps at 15% top/bottom bounds.
+        assert!((ratio_from_cursor_y(work_area, 0) - 0.0).abs() < 1e-9);
+        assert!((ratio_from_cursor_y(work_area, 190) - 0.0).abs() < 1e-9);
+        assert!((ratio_from_cursor_y(work_area, 540) - 0.5).abs() < 1e-9);
+        assert!((ratio_from_cursor_y(work_area, 890) - 1.0).abs() < 1e-9);
+        assert!((ratio_from_cursor_y(work_area, 1200) - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn adaptive_expanded_height_clamps_between_320_and_80_percent_and_stays_centered() {
+        let work_area = WorkArea {
+            x: 20,
+            y: 40,
+            width: 1900,
+            height: 1000,
+        };
+        // Below 320px clamps to 320px and centers vertically in work_area.
+        let small = compute_expanded_rect(work_area, 1.0, Some(180.0));
+        assert_eq!(small.height, 320);
+        assert_eq!(small.y, 40 + (1000 - 320) / 2);
+
+        // In-range height is honored and vertically centered.
+        let medium = compute_expanded_rect(work_area, 1.0, Some(520.0));
+        assert_eq!(medium.height, 520);
+        assert_eq!(medium.y, 40 + (1000 - 520) / 2);
+
+        // Above 80% (800px) clamps to 800px and centers vertically.
+        let tall = compute_expanded_rect(work_area, 1.0, Some(1200.0));
+        assert_eq!(tall.height, 800);
+        assert_eq!(tall.y, 40 + (1000 - 800) / 2);
+
+        // 125% DPI: min = 400px, max 80% = 800px, requested 500 logical = 625px.
+        let dpi_small = compute_expanded_rect(work_area, 1.25, Some(200.0));
+        assert_eq!(dpi_small.height, 400);
+        assert_eq!(dpi_small.y, 40 + (1000 - 400) / 2);
+
+        let dpi_mid = compute_expanded_rect(work_area, 1.25, Some(500.0));
+        assert_eq!(dpi_mid.height, 625);
+        assert_eq!(dpi_mid.y, 40 + (1000 - 625) / 2);
+
+        let dpi_tall = compute_expanded_rect(work_area, 1.25, Some(900.0));
+        assert_eq!(dpi_tall.height, 800);
+        assert_eq!(dpi_tall.y, 40 + (1000 - 800) / 2);
     }
 }

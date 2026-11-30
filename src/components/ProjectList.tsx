@@ -24,6 +24,7 @@ interface ProjectListProps {
   activeCategory: string;
   panelOpenSeq: number;
   recentAddedTaskId?: string | null;
+  highlightedTaskIds?: Set<string>;
   failedTaskIds?: Set<string>;
   flushPendingCompletesSignal?: number;
   closeOverlaysSignal?: number;
@@ -70,7 +71,7 @@ const ALL_CATEGORY_FILL = "#d9e3ac";
 const COMPLETED_CATEGORY_FILL = "#cfd4dc";
 const COMPLETE_UNDO_DELAY_MS = 3000;
 const STAGGER_RESET_MS = 460;
-const EMPTY_FAILED_IDS = new Set<string>();
+const EMPTY_ID_SET = new Set<string>();
 
 const SNOOZE_OPTIONS: { choice: SnoozeChoice; label: string }[] = [
   { choice: "today", label: "Hari ini" },
@@ -182,7 +183,8 @@ export function ProjectList({
   activeCategory,
   panelOpenSeq,
   recentAddedTaskId = null,
-  failedTaskIds = EMPTY_FAILED_IDS,
+  highlightedTaskIds = EMPTY_ID_SET,
+  failedTaskIds = EMPTY_ID_SET,
   flushPendingCompletesSignal = 0,
   closeOverlaysSignal = 0,
   editingDraft,
@@ -960,6 +962,9 @@ export function ProjectList({
             const shouldAnimate = isStaggerActive || isNewlyAdded;
             const delayMs = isStaggerActive ? Math.min(idx, 6) * 28 : 0;
             const subtasks = subtasksByParent.get(task.id) ?? [];
+            const isHighlighted =
+              highlightedTaskIds.has(task.id) ||
+              subtasks.some((s) => highlightedTaskIds.has(s.id));
             const doneSub = subtasks.filter((s) => s.completed).length;
             const totalSub = subtasks.length;
             const dueBadge = !task.completed
@@ -1007,7 +1012,9 @@ export function ProjectList({
                   }}
                   className={`group relative col-span-2 rounded-xl px-3 py-2 text-[#1e1f22] ${
                     shouldAnimate ? "bento-item-in" : ""
-                  } ${task.completed && !isPendingComplete ? "opacity-75" : ""}`}
+                  } ${isHighlighted ? "bento-item-highlight ring-2 ring-[#ecece8]" : ""} ${
+                    task.completed && !isPendingComplete ? "opacity-75" : ""
+                  }`}
                 >
                   {undoOverlay}
                   <div className="mb-1 flex items-center justify-between gap-2">
@@ -1181,7 +1188,9 @@ export function ProjectList({
                 }}
                 className={`group relative col-span-1 flex flex-col justify-between gap-1.5 rounded-xl px-2.5 py-2 text-[#1e1f22] ${
                   shouldAnimate ? "bento-item-in" : ""
-                } ${task.completed && !isPendingComplete ? "opacity-75" : ""}`}
+                } ${isHighlighted ? "bento-item-highlight ring-2 ring-[#ecece8]" : ""} ${
+                  task.completed && !isPendingComplete ? "opacity-75" : ""
+                }`}
               >
                 {undoOverlay}
                 <div className="flex items-start justify-between gap-1.5">

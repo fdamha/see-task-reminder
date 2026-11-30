@@ -5,7 +5,9 @@ import {
   computeSnoozeDueDate,
   countActiveTasks,
   daysUntilAutoDelete,
+  detectExternalTaskChanges,
   getFailedTaskIds,
+  getNotchUrgency,
   hasActiveDraftOrTyping,
   MAX_NOTES_LENGTH,
   MAX_TITLE_LENGTH,
@@ -19,7 +21,7 @@ import {
   shouldPauseAutoClose,
   transitionMorphPhase,
 } from "../src/lib/tauriApi.ts";
-import type { FailedOp, TaskItem } from "../src/types.ts";
+import type { FailedOp, OfflineOp, TaskItem } from "../src/types.ts";
 
 function makeTask(overrides: Partial<TaskItem> = {}): TaskItem {
   return {
@@ -645,5 +647,118 @@ describe("parseTodoDateToken", () => {
     assert.equal(parseTodoDateToken("+3", monday), null);
     assert.equal(parseTodoDateToken("tgl 15", monday), null);
     assert.equal(parseTodoDateToken("   ", monday), null);
+  });
+});
+
+describe("getNotchUrgency", () => {
+  const today = "2026-11-30";
+
+  it("prioritizes overdue over today over neutral and ignores completed tasks", () => {
+    assert.equal(getNotchUrgency([], today), "neutral");
+    assert.equal(
+      getNotchUrgency(
+        [
+          makeTask({ id: "done-old", dueDate: "2026-11-20", completed: true }),
+          makeTask({ id: "done-today", dueDate: today, completed: true }),
+          makeTask({ id: "future", dueDate: "2026-12-05" }),
+          makeTask({ id: "no-due", dueDate: null }),
+        ],
+        today
+      ),
+      "neutral"
+    );
+    assert.equal(
+      getNotchUrgency(
+        [
+          makeTask({ id: "done-old", dueDate: "2026-11-20", completed: true }),
+          makeTask({ id: "today-1", dueDate: today }),
+          makeTask({ id: "future", dueDate: "2026-12-05" }),
+        ],
+        today
+      ),
+      "today"
+    );
+    assert.equal(
+      getNotchUrgency(
+        [
+          makeTask({ id: "today-1", dueDate: today }),
+          makeTask({ id: "overdue-1", dueDate: "2026-11-29" }),
+        ],
+        today
+      ),
+      "overdue"
+    );
+  });
+});
+
+describe("detectExternalTaskChanges", () => {
+  it("detects new tasks and edits to title, notes, dueDate, or completed while ignoring deletions and unchanged items", () => {
+    const prev: TaskItem[] = [
+      makeTask({ id: "same", title: "Sama", notes: "Isi", dueDate: "2026-11-30" }),
+      makeTask({ id: "edited-title", title: "Lama" }),
+      makeTask({ id: "edited-notes", notes: "Catatan lama" }),
+      makeTask({ id: "edited-due", dueDate: "2026-11-30" }),
+      makeTask({ id: "edited-done", completed: false }),
+      makeTask({ id: "deleted-externally", title: "Dihapus di HP" }),
+    ];
+    const next: TaskItem[] = [
+      makeTask({ id: "same", title: "Sama", notes: "Isi", dueDate: "2026-11-30" }),
+      makeTask({ id: "edited-title", title: "Baru" }),
+      makeTask({ id: "edited-notes", notes: "Catatan baru" }),
+      makeTask({ id: "edited-due", dueDate: "2026-12-01" }),
+      makeTask({ id: "edited-done", completed: true }),
+      makeTask({ id: "added-externally", title: "Tambah dari HP" }),
+    ];
+
+    assert.deepEqual(
+      detectExternalTaskChanges(prev, next).sort(),
+      [
+        "added-externally",
+        "edited-done",
+        "edited-due",
+        "edited-notes",
+        "edited-title",
+      ]
+    );
+  });
+
+  it("excludes tasks created by our own just-flushed offline CreateTask ops", () => {
+    const prev: TaskItem[] = [
+      makeTask({
+        id: "offline-1",
+        projectId: "p-1",
+        title: "Tugas offline",
+        notes: "Catatan lokal",
+        dueDate: "2026-11-30",
+      }),
+    ];
+    const next: TaskItem[] = [
+      makeTask({
+        id: "google-real-1",
+        projectId: "p-1",
+        title: "Tugas offline",
+        notes: "Catatan lokal",
+        dueDate: "2026-11-30",
+      }),
+      makeTask({
+        id: "google-ext-2",
+        projectId: "p-1",
+        title: "Tugas dari HP",
+      }),
+    ];
+    const flushed: OfflineOp[] = [
+      {
+        type: "createTask",
+        tempId: "offline-1",
+        projectId: "p-1",
+        title: "Tugas offline",
+        notes: "Catatan lokal",
+        dueDate: "2026-11-30",
+      },
+    ];
+
+    assert.deepEqual(detectExternalTaskChanges(prev, next, flushed), [
+      "google-ext-2",
+    ]);
   });
 });

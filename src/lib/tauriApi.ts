@@ -5,6 +5,7 @@ import type {
   AppCache,
   AuthStatus,
   FailedOp,
+  OfflineOp,
   TaskItem,
   UpdateTaskPatch,
   WriteResult,
@@ -75,6 +76,18 @@ export function getFocusMode(): Promise<boolean> {
 
 export function closeQuickCapture(): Promise<boolean> {
   return invoke<boolean>("close_quick_capture");
+}
+
+export function moveNotchToCursor(persist = false): Promise<number> {
+  return invoke<number>("move_notch_to_cursor", { persist });
+}
+
+export function setNotchYRatio(ratio: number, persist = true): Promise<number> {
+  return invoke<number>("set_notch_y_ratio", { ratio, persist });
+}
+
+export function setPanelHeight(logicalHeight: number): Promise<void> {
+  return invoke<void>("set_panel_height", { logicalHeight });
 }
 
 export function onSidebarStateChanged(
@@ -173,6 +186,95 @@ export function countActiveTasks(tasks: TaskItem[]): number {
     }
   }
   return count;
+}
+
+export type NotchUrgency = "overdue" | "today" | "neutral";
+
+export function getNotchUrgency(
+  tasks: TaskItem[],
+  todayDateStr: string
+): NotchUrgency {
+  let hasToday = false;
+  for (const task of tasks) {
+    if (task.completed || !task.dueDate) {
+      continue;
+    }
+    if (task.dueDate < todayDateStr) {
+      return "overdue";
+    }
+    if (task.dueDate === todayDateStr) {
+      hasToday = true;
+    }
+  }
+  return hasToday ? "today" : "neutral";
+}
+
+function createTaskSignature(
+  projectId: string,
+  title: string,
+  notes: string | null | undefined,
+  dueDate: string | null | undefined
+): string {
+  return `${projectId}\u0000${title.trim()}\u0000${(notes ?? "").trim()}\u0000${dueDate ?? ""}`;
+}
+
+export function detectExternalTaskChanges(
+  prevTasks: TaskItem[],
+  nextTasks: TaskItem[],
+  flushedOfflineCreates?: Iterable<OfflineOp>
+): string[] {
+  const prevById = new Map<string, TaskItem>();
+  for (const task of prevTasks) {
+    prevById.set(task.id, task);
+  }
+
+  const flushedCreateCounts = new Map<string, number>();
+  if (flushedOfflineCreates) {
+    for (const op of flushedOfflineCreates) {
+      if (op.type === "createTask") {
+        const sig = createTaskSignature(
+          op.projectId,
+          op.title,
+          op.notes,
+          op.dueDate
+        );
+        flushedCreateCounts.set(sig, (flushedCreateCounts.get(sig) ?? 0) + 1);
+      }
+    }
+  }
+
+  const changedIds: string[] = [];
+  for (const next of nextTasks) {
+    const prev = prevById.get(next.id);
+    if (!prev) {
+      const sig = createTaskSignature(
+        next.projectId,
+        next.title,
+        next.notes,
+        next.dueDate
+      );
+      const pendingCount = flushedCreateCounts.get(sig) ?? 0;
+      if (pendingCount > 0) {
+        flushedCreateCounts.set(sig, pendingCount - 1);
+        continue;
+      }
+      changedIds.push(next.id);
+      continue;
+    }
+    const prevNotes = prev.notes ?? "";
+    const nextNotes = next.notes ?? "";
+    const prevDue = prev.dueDate ?? null;
+    const nextDue = next.dueDate ?? null;
+    if (
+      prev.title !== next.title ||
+      prevNotes !== nextNotes ||
+      prevDue !== nextDue ||
+      prev.completed !== next.completed
+    ) {
+      changedIds.push(next.id);
+    }
+  }
+  return changedIds;
 }
 
 export const PROJECT_COLOR_IDS = [

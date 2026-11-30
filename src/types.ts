@@ -70,6 +70,7 @@ export interface AppCache {
   offlineQueue: OfflineOp[];
   failedOps: FailedOp[];
   authExpired: boolean;
+  notchYRatio?: number | null;
 }
 
 export interface AuthStatus {

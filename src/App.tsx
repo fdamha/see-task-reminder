@@ -11,12 +11,14 @@ import {
   countActiveTasks,
   createTask,
   deleteTask,
+  detectExternalTaskChanges,
   discardFailedOps,
   expandSidebar,
   fetchInitialData,
   getFailedTaskIds,
   getFocusMode,
   getLocalDateString,
+  getNotchUrgency,
   getPinned,
   getSidebarOpen,
   googleLogin,
@@ -26,6 +28,7 @@ import {
   isNotFoundError,
   loadCache,
   MAX_TITLE_LENGTH,
+  moveNotchToCursor,
   onFocusModeChanged,
   onPowerAutoPopup,
   onPowerSyncPause,
@@ -46,6 +49,7 @@ import {
   resolveProjectColorId,
   retryFailedOps,
   revealFileInExplorer,
+  setPanelHeight,
   setPinned,
   setProjectColor,
   shouldPauseAutoClose,
@@ -59,6 +63,7 @@ import {
   type EditingDraft,
   type MorphEvent,
   type MorphPhase,
+  type NotchUrgency,
   type SnoozeChoice,
   type SyncSource,
 } from "./lib/tauriApi";
@@ -66,6 +71,7 @@ import type { AppCache, TaskItem, UpdateTaskPatch } from "./types";
 import "./App.css";
 
 const HOVER_EXPAND_DELAY_MS = 300;
+const NOTCH_LONG_PRESS_MS = 400;
 const MOUSE_LEAVE_CLOSE_DELAY_MS = 1500;
 const MOUSE_LEAVE_TICK_MS = 150;
 const AUTO_POPUP_TICK_MS = 250;
@@ -73,7 +79,14 @@ const AUTO_REFRESH_INTERVAL_MS = 150_000;
 const CLOSE_MORPH_DURATION_MS = 240;
 const UNDO_DELETE_MS = 3000;
 const RECENT_ADD_HIGHLIGHT_MS = 350;
+const EXTERNAL_HIGHLIGHT_MS = 1800;
 const COPY_TOAST_MS = 1400;
+
+const NOTCH_URGENCY_COLOR: Record<NotchUrgency, string> = {
+  overdue: "#f87171",
+  today: "#facc15",
+  neutral: "#ecece8",
+};
 
 export { transitionMorphPhase, type MorphEvent, type MorphPhase };
 
@@ -99,6 +112,11 @@ function App() {
   const [recentAddedTaskId, setRecentAddedTaskId] = useState<string | null>(
     null
   );
+  const [externalChangedIds, setExternalChangedIds] = useState<string[]>([]);
+  const [highlightedTaskIds, setHighlightedTaskIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [isNotchDragging, setIsNotchDragging] = useState<boolean>(false);
   const [wakeSecondsLeft, setWakeSecondsLeft] = useState<number | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isQuickCaptureOpen, setIsQuickCaptureOpen] = useState<boolean>(false);
@@ -113,6 +131,16 @@ function App() {
   const isQuickCaptureOpenRef = useRef<boolean>(false);
   isQuickCaptureOpenRef.current = isQuickCaptureOpen;
   const qcInputRef = useRef<HTMLInputElement | null>(null);
+  const panelMainRef = useRef<HTMLElement | null>(null);
+  const notchButtonRef = useRef<HTMLButtonElement | null>(null);
+  const externalChangedIdsRef = useRef<string[]>([]);
+  const highlightTimerRef = useRef<number | null>(null);
+  const isNotchDraggingRef = useRef<boolean>(false);
+  const longPressTimerRef = useRef<number | null>(null);
+  const suppressNextNotchClickRef = useRef<boolean>(false);
+  const dragPointerIdRef = useRef<number | null>(null);
+  const dragMoveInFlightRef = useRef<boolean>(false);
+  const dragMoveQueuedRef = useRef<boolean>(false);
   const closeAnimTimerRef = useRef<number | null>(null);
   const cacheRef = useRef<AppCache | null>(null);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
@@ -155,15 +183,40 @@ function App() {
     }, COPY_TOAST_MS);
   }, []);
 
-  const applyMorphEvent = useCallback((event: MorphEvent) => {
-    const prev = morphPhaseRef.current;
-    const next = transitionMorphPhase(prev, event);
-    morphPhaseRef.current = next;
-    setMorphPhase(next);
-    if (prev === "closed" && next === "open") {
-      setPanelOpenSeq((seq) => seq + 1);
+  const triggerExternalHighlight = useCallback((ids: string[]) => {
+    if (ids.length === 0) {
+      return;
     }
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    setHighlightedTaskIds(new Set(ids));
+    highlightTimerRef.current = window.setTimeout(() => {
+      highlightTimerRef.current = null;
+      if (isMountedRef.current) {
+        setHighlightedTaskIds(new Set());
+      }
+    }, EXTERNAL_HIGHLIGHT_MS);
   }, []);
+
+  const applyMorphEvent = useCallback(
+    (event: MorphEvent) => {
+      const prev = morphPhaseRef.current;
+      const next = transitionMorphPhase(prev, event);
+      morphPhaseRef.current = next;
+      setMorphPhase(next);
+      if (prev === "closed" && next === "open") {
+        setPanelOpenSeq((seq) => seq + 1);
+        if (externalChangedIdsRef.current.length > 0) {
+          const pendingIds = externalChangedIdsRef.current;
+          externalChangedIdsRef.current = [];
+          setExternalChangedIds([]);
+          triggerExternalHighlight(pendingIds);
+        }
+      }
+    },
+    [triggerExternalHighlight]
+  );
 
   const clearCloseAnimTimer = useCallback(() => {
     if (closeAnimTimerRef.current !== null) {
@@ -317,9 +370,47 @@ function App() {
           }
 
           try {
+            const prevSnapshot = cacheRef.current;
             const updated = await syncNow();
             if (!isMountedRef.current) {
               return;
+            }
+            if (
+              prevSnapshot &&
+              (prevSnapshot.lastSyncedAt !== null ||
+                prevSnapshot.tasks.length > 0)
+            ) {
+              const remainingTempIds = new Set<string>();
+              for (const op of updated.offlineQueue) {
+                if (op.type === "createTask") {
+                  remainingTempIds.add(op.tempId);
+                }
+              }
+              for (const failed of updated.failedOps ?? []) {
+                if (failed.op.type === "createTask") {
+                  remainingTempIds.add(failed.op.tempId);
+                }
+              }
+              const flushedCreates = prevSnapshot.offlineQueue.filter(
+                (op) =>
+                  op.type === "createTask" && !remainingTempIds.has(op.tempId)
+              );
+              const changed = detectExternalTaskChanges(
+                prevSnapshot.tasks,
+                updated.tasks,
+                flushedCreates
+              );
+              if (changed.length > 0) {
+                if (morphPhaseRef.current === "open") {
+                  triggerExternalHighlight(changed);
+                } else {
+                  const merged = Array.from(
+                    new Set([...externalChangedIdsRef.current, ...changed])
+                  );
+                  externalChangedIdsRef.current = merged;
+                  setExternalChangedIds(merged);
+                }
+              }
             }
             applyCache(updated);
             setIsOffline(false);
@@ -380,7 +471,7 @@ function App() {
         }
       }
     },
-    [applyCache]
+    [applyCache, triggerExternalHighlight]
   );
 
   const flushPendingSync = useCallback(() => {
@@ -1180,6 +1271,14 @@ function App() {
         window.clearTimeout(recentAddedTimerRef.current);
         recentAddedTimerRef.current = null;
       }
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = null;
+      }
+      if (longPressTimerRef.current !== null) {
+        window.clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = null;
+      }
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
         toastTimerRef.current = null;
@@ -1435,8 +1534,104 @@ function App() {
     stopAutoRefresh,
   ]);
 
+  const clearLongPressTimer = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  }, []);
+
+  const pumpNotchDragMove = useCallback(() => {
+    if (dragMoveInFlightRef.current) {
+      dragMoveQueuedRef.current = true;
+      return;
+    }
+    dragMoveInFlightRef.current = true;
+    dragMoveQueuedRef.current = false;
+    moveNotchToCursor(false)
+      .catch(() => {})
+      .finally(() => {
+        dragMoveInFlightRef.current = false;
+        if (dragMoveQueuedRef.current && isNotchDraggingRef.current) {
+          pumpNotchDragMove();
+        }
+      });
+  }, []);
+
+  const finishNotchDrag = useCallback(
+    (pointerId?: number) => {
+      clearLongPressTimer();
+      const targetPointerId = pointerId ?? dragPointerIdRef.current;
+      dragPointerIdRef.current = null;
+      if (
+        targetPointerId !== null &&
+        notchButtonRef.current?.hasPointerCapture(targetPointerId)
+      ) {
+        try {
+          notchButtonRef.current.releasePointerCapture(targetPointerId);
+        } catch {
+          // Ignore if pointer capture was already released.
+        }
+      }
+      if (!isNotchDraggingRef.current) {
+        return;
+      }
+      isNotchDraggingRef.current = false;
+      dragMoveQueuedRef.current = false;
+      setIsNotchDragging(false);
+      window.setTimeout(() => {
+        suppressNextNotchClickRef.current = false;
+      }, 0);
+      moveNotchToCursor(true).catch(() => {});
+    },
+    [clearLongPressTimer]
+  );
+
+  const handleNotchPointerDown = (
+    event: React.PointerEvent<HTMLButtonElement>
+  ) => {
+    if (event.button !== 0) {
+      return;
+    }
+    clearLongPressTimer();
+    const pointerId = event.pointerId;
+    dragPointerIdRef.current = pointerId;
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      clearHoverTimer();
+      isNotchDraggingRef.current = true;
+      suppressNextNotchClickRef.current = true;
+      setIsNotchDragging(true);
+      try {
+        notchButtonRef.current?.setPointerCapture(pointerId);
+      } catch {
+        // Ignore if pointer capture is unavailable.
+      }
+      pumpNotchDragMove();
+    }, NOTCH_LONG_PRESS_MS);
+  };
+
+  const handleNotchPointerMove = () => {
+    if (!isNotchDraggingRef.current) {
+      return;
+    }
+    pumpNotchDragMove();
+  };
+
+  const handleNotchPointerUp = (
+    event: React.PointerEvent<HTMLButtonElement>
+  ) => {
+    finishNotchDrag(event.pointerId);
+  };
+
+  const handleNotchPointerCancel = (
+    event: React.PointerEvent<HTMLButtonElement>
+  ) => {
+    finishNotchDrag(event.pointerId);
+  };
+
   const handleNotchEnter = () => {
-    if (isFocusModeRef.current) {
+    if (isFocusModeRef.current || isNotchDraggingRef.current) {
       return;
     }
     clearHoverTimer();
@@ -1444,7 +1639,7 @@ function App() {
     hoverTimerRef.current = window.setTimeout(() => {
       hoverTimerRef.current = null;
       setIsNotchCharging(false);
-      if (isFocusModeRef.current) {
+      if (isFocusModeRef.current || isNotchDraggingRef.current) {
         return;
       }
       expandSidebar(false)
@@ -1464,9 +1659,16 @@ function App() {
 
   const handleNotchLeave = () => {
     clearHoverTimer();
+    if (!isNotchDraggingRef.current) {
+      clearLongPressTimer();
+    }
   };
 
   const handleNotchClick = () => {
+    if (suppressNextNotchClickRef.current) {
+      suppressNextNotchClickRef.current = false;
+      return;
+    }
     handleNotchLeave();
     expandSidebar(true).catch(() => {});
   };
@@ -1653,12 +1855,52 @@ function App() {
     selectedProjectId,
   ]);
 
+  const hasLoadedCache = cache !== null;
+
+  // Measure adaptive panel height strictly on panel open and category tab switches.
+  useEffect(() => {
+    if (morphPhase !== "open" || !hasLoadedCache) {
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      const mainEl = panelMainRef.current;
+      if (!mainEl) {
+        return;
+      }
+      const scrollEl = mainEl.querySelector<HTMLElement>(".bento-scroll");
+      if (!scrollEl) {
+        return;
+      }
+      const overhead = Math.max(0, mainEl.clientHeight - scrollEl.clientHeight);
+      let cardsHeight = 0;
+      if (scrollEl.children.length > 0) {
+        const scrollTopEdge = scrollEl.getBoundingClientRect().top;
+        let maxBottom = scrollTopEdge;
+        for (const child of Array.from(scrollEl.children)) {
+          const bottom = child.getBoundingClientRect().bottom;
+          if (bottom > maxBottom) {
+            maxBottom = bottom;
+          }
+        }
+        cardsHeight = Math.max(
+          0,
+          Math.ceil(maxBottom - scrollTopEdge + scrollEl.scrollTop)
+        );
+      }
+      const desiredHeight = Math.ceil(overhead + cardsHeight + 4);
+      setPanelHeight(desiredHeight).catch(() => {});
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [morphPhase, panelOpenSeq, activeCategory, hasLoadedCache]);
+
   const visibleTasks = pendingDelete
     ? (cache?.tasks ?? []).filter(
         (t) => t.id !== pendingDelete.id && t.parentId !== pendingDelete.id
       )
     : (cache?.tasks ?? []);
   const activeTaskCount = countActiveTasks(visibleTasks);
+  const notchUrgency = getNotchUrgency(visibleTasks, getLocalDateString(0));
+  const hasExternalChanges = externalChangedIds.length > 0;
   const failedTaskIds = useMemo(
     () => getFailedTaskIds(cache?.failedOps),
     [cache?.failedOps]
@@ -1780,30 +2022,52 @@ function App() {
   if (morphPhase === "closed") {
     const badgeLabel =
       activeTaskCount > 99 ? "99+" : String(activeTaskCount).padStart(2, "0");
-    const notchAriaLabel = isFocusMode
-      ? activeTaskCount > 0
-        ? `Mode Fokus aktif. Buka panel catatan dan tugas (${activeTaskCount} aktif)`
-        : "Mode Fokus aktif. Buka panel catatan dan tugas"
-      : activeTaskCount > 0
-        ? `Buka panel catatan dan tugas (${activeTaskCount} aktif)`
-        : "Buka panel catatan dan tugas";
+    const urgencyLabel =
+      notchUrgency === "overdue"
+        ? ", ada tugas terlewat"
+        : notchUrgency === "today"
+          ? ", ada tugas hari ini"
+          : "";
+    const externalLabel = hasExternalChanges
+      ? ", ada pembaruan dari perangkat lain"
+      : "";
+    const notchAriaLabel = `${isFocusMode ? "Mode Fokus aktif. " : ""}Buka panel catatan dan tugas${
+      activeTaskCount > 0 ? ` (${activeTaskCount} aktif${urgencyLabel})` : ""
+    }${externalLabel}`;
+    const notchDot = hasExternalChanges ? (
+      <span
+        aria-hidden="true"
+        className={`pointer-events-none absolute -top-1 -right-1 h-1.5 w-1.5 rounded-full bg-[#38bdf8] ${
+          isFocusMode ? "notch-change-dot-static" : "notch-change-dot"
+        }`}
+      />
+    ) : null;
 
     return (
       <div className="flex h-screen w-screen items-center justify-end bg-transparent">
         <button
+          ref={notchButtonRef}
           type="button"
           onMouseEnter={handleNotchEnter}
           onMouseLeave={handleNotchLeave}
+          onPointerDown={handleNotchPointerDown}
+          onPointerMove={handleNotchPointerMove}
+          onPointerUp={handleNotchPointerUp}
+          onPointerCancel={handleNotchPointerCancel}
           onClick={handleNotchClick}
           aria-label={notchAriaLabel}
           title={
-            isFocusMode
-              ? "Mode Fokus aktif (Hover & popup mati). Klik atau Alt+Shift+T untuk buka"
-              : "Buka panel catatan dan tugas (Hover, Klik, atau Alt+Shift+T)"
+            isNotchDragging
+              ? "Geser vertikal untuk mengatur posisi notch"
+              : isFocusMode
+                ? "Mode Fokus aktif (Hover & popup mati). Klik atau Alt+Shift+T untuk buka, tahan klik untuk geser"
+                : "Buka panel catatan dan tugas (Hover, Klik, Alt+Shift+T, atau tahan klik untuk geser)"
           }
           className={`group relative flex h-[116px] w-[22px] flex-col items-center justify-between rounded-l-[14px] bg-[#16171a] py-3 text-[#ecece8] transition-colors hover:bg-[#1d1f23] active:bg-[#25282e] focus-visible:outline-2 focus-visible:outline-[#ecece8] focus-visible:outline-offset-[-2px] ${
-            isNotchCharging ? "notch-charging" : ""
-          } ${isFocusMode ? "notch-focus-dimmed" : ""}`}
+            isNotchCharging && !isNotchDragging ? "notch-charging" : ""
+          } ${isFocusMode ? "notch-focus-dimmed" : ""} ${
+            isNotchDragging ? "notch-dragging" : ""
+          }`}
         >
           <svg
             className="pointer-events-none absolute -top-[13px] right-0 h-3.5 w-3.5 text-[#16171a] transition-colors group-hover:text-[#1d1f23] group-active:text-[#25282e]"
@@ -1814,7 +2078,7 @@ function App() {
             <path d="M16 0 C16 8.837 8.837 16 0 16 L16 16 Z" />
           </svg>
 
-          <span className="flex h-4 w-4 items-center justify-center text-[#ecece8]">
+          <span className="relative flex h-4 w-4 items-center justify-center text-[#ecece8]">
             <svg
               className="h-3.5 w-3.5"
               viewBox="0 0 16 16"
@@ -1823,12 +2087,28 @@ function App() {
             >
               <path d="M3 1h7l3 3v11H3V1zm6.5 1.5V5H12L9.5 2.5zM5 7v1.5h6V7H5zm0 3v1.5h4V10H5z" />
             </svg>
+            {activeTaskCount === 0 && notchDot}
           </span>
 
-          {activeTaskCount > 0 && (
-            <span className="text-[11px] font-black leading-none tracking-tight tabular-nums text-[#f4d18c]">
-              {badgeLabel}
+          {isNotchDragging ? (
+            <span
+              className="flex flex-col items-center gap-1 text-[#ecece8]/85"
+              aria-hidden="true"
+            >
+              <span className="h-0.5 w-3 rounded-full bg-current" />
+              <span className="h-0.5 w-3 rounded-full bg-current" />
+              <span className="h-0.5 w-3 rounded-full bg-current" />
             </span>
+          ) : (
+            activeTaskCount > 0 && (
+              <span
+                style={{ color: NOTCH_URGENCY_COLOR[notchUrgency] }}
+                className="relative text-[11px] font-black leading-none tracking-tight tabular-nums"
+              >
+                {badgeLabel}
+                {notchDot}
+              </span>
+            )
           )}
 
           <span
@@ -1859,6 +2139,7 @@ function App() {
       }}
     >
       <main
+        ref={panelMainRef}
         onMouseEnter={() => {
           isSidebarHoveredRef.current = true;
           cancelMouseLeaveClose();
@@ -1923,6 +2204,7 @@ function App() {
             activeCategory={activeCategory}
             panelOpenSeq={panelOpenSeq}
             recentAddedTaskId={recentAddedTaskId}
+            highlightedTaskIds={highlightedTaskIds}
             failedTaskIds={failedTaskIds}
             flushPendingCompletesSignal={flushCompletesSignal}
             closeOverlaysSignal={closeOverlaysSignal}

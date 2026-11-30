@@ -465,6 +465,37 @@ pub fn set_project_color_in_dir(
     })
 }
 
+pub fn clamp_notch_y_ratio(ratio: f64) -> f64 {
+    if ratio.is_finite() {
+        ratio.clamp(0.0, 1.0)
+    } else {
+        0.5
+    }
+}
+
+pub fn set_notch_y_ratio_in_dir(dir: &Path, ratio: f64) -> Result<AppCache, String> {
+    let clamped = clamp_notch_y_ratio(ratio);
+    update_cache_in_dir(dir, |cache| {
+        cache.notch_y_ratio = Some(clamped);
+    })
+}
+
+pub fn load_notch_y_ratio() -> f64 {
+    app_data_dir()
+        .and_then(|dir| load_cache_from_dir(&dir))
+        .ok()
+        .and_then(|cache| cache.notch_y_ratio)
+        .map(clamp_notch_y_ratio)
+        .unwrap_or(0.5)
+}
+
+pub fn save_notch_y_ratio(ratio: f64) -> Result<f64, String> {
+    let clamped = clamp_notch_y_ratio(ratio);
+    let dir = app_data_dir()?;
+    set_notch_y_ratio_in_dir(&dir, clamped)?;
+    Ok(clamped)
+}
+
 #[tauri::command]
 pub fn load_cache() -> Result<AppCache, String> {
     let dir = app_data_dir()?;
@@ -531,6 +562,7 @@ mod tests {
             offline_queue: vec![],
             failed_ops: vec![],
             auth_expired: false,
+            notch_y_ratio: None,
         };
 
         save_cache_to_dir(&dir, &initial).expect("initial save");
@@ -1338,6 +1370,45 @@ mod tests {
         assert_eq!(discarded.tasks.len(), 1);
         assert_eq!(discarded.tasks[0].id, "remote-1");
         assert_eq!(discarded.offline_queue.len(), 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_notch_y_ratio_persists_clamped_value_and_legacy_cache_loads_none() {
+        let dir = make_temp_dir("notch_y_ratio");
+        let legacy_json = r#"{
+            "projects": [{"id": "p1", "title": "Kerja"}],
+            "tasks": [],
+            "expandedProjects": {},
+            "projectColors": {},
+            "lastUsedProjectId": "p1",
+            "lastSyncedAt": null,
+            "offlineQueue": [],
+            "failedOps": [],
+            "authExpired": false
+        }"#;
+        fs::write(dir.join(CACHE_FILE_NAME), legacy_json).expect("write legacy cache");
+
+        let loaded = load_cache_from_dir(&dir).expect("load legacy cache");
+        assert_eq!(loaded.notch_y_ratio, None);
+
+        let saved = set_notch_y_ratio_in_dir(&dir, 0.25).expect("save ratio");
+        assert_eq!(saved.notch_y_ratio, Some(0.25));
+        assert_eq!(saved.projects.len(), 1);
+        assert_eq!(
+            load_cache_from_dir(&dir).expect("reload ratio").notch_y_ratio,
+            Some(0.25)
+        );
+
+        let clamped_low = set_notch_y_ratio_in_dir(&dir, -0.5).expect("clamp low");
+        assert_eq!(clamped_low.notch_y_ratio, Some(0.0));
+
+        let clamped_high = set_notch_y_ratio_in_dir(&dir, 1.8).expect("clamp high");
+        assert_eq!(clamped_high.notch_y_ratio, Some(1.0));
+
+        let clamped_nan = set_notch_y_ratio_in_dir(&dir, f64::NAN).expect("clamp nan");
+        assert_eq!(clamped_nan.notch_y_ratio, Some(0.5));
 
         let _ = fs::remove_dir_all(&dir);
     }

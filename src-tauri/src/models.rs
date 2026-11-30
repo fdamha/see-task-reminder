@@ -85,7 +85,7 @@ pub struct FailedOp {
     pub failed_at: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppCache {
     pub projects: Vec<Project>,
@@ -99,9 +99,11 @@ pub struct AppCache {
     #[serde(default)]
     pub failed_ops: Vec<FailedOp>,
     pub auth_expired: bool,
+    #[serde(default)]
+    pub notch_y_ratio: Option<f64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct WriteResult {
     pub cache: AppCache,
