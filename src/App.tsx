@@ -11,13 +11,16 @@ import {
   deleteTask,
   expandSidebar,
   fetchInitialData,
+  getFocusMode,
   getLocalDateString,
   getPinned,
   getSidebarOpen,
   googleLogin,
+  hasActiveDraftOrTyping,
   isAuthExpiredError,
   isNetworkError,
   loadCache,
+  onFocusModeChanged,
   onPowerAutoPopup,
   onPowerSyncPause,
   onPowerSyncResume,
@@ -28,13 +31,17 @@ import {
   parseTodoQuickAdd,
   prefersReducedMotion,
   reloginGoogle,
+  resolveEscapeAction,
   setPinned,
   setProjectColor,
   shouldPauseAutoClose,
   shouldRunSync,
   syncNow,
   transitionMorphPhase,
+  TYPING_GRACE_MS,
   uncompleteTask,
+  type ComposeMode,
+  type EditingDraft,
   type MorphEvent,
   type MorphPhase,
   type SyncSource,
@@ -46,7 +53,6 @@ const HOVER_EXPAND_DELAY_MS = 300;
 const MOUSE_LEAVE_CLOSE_DELAY_MS = 1500;
 const MOUSE_LEAVE_TICK_MS = 150;
 const AUTO_POPUP_TICK_MS = 250;
-const TYPING_GRACE_MS = 1500;
 const AUTO_REFRESH_INTERVAL_MS = 150_000;
 const CLOSE_MORPH_DURATION_MS = 240;
 const UNDO_DELETE_MS = 3000;
@@ -55,25 +61,17 @@ const COPY_TOAST_MS = 1400;
 
 export { transitionMorphPhase, type MorphEvent, type MorphPhase };
 
-function isEditableElementFocused(): boolean {
-  const el = document.activeElement;
-  if (!(el instanceof HTMLElement)) {
-    return false;
-  }
-  return (
-    el.tagName === "INPUT" ||
-    el.tagName === "TEXTAREA" ||
-    el.tagName === "SELECT" ||
-    el.isContentEditable
-  );
-}
-
 function App() {
   const [morphPhase, setMorphPhase] = useState<MorphPhase>("closed");
   const [panelOpenSeq, setPanelOpenSeq] = useState<number>(0);
   const [flushCompletesSignal, setFlushCompletesSignal] = useState<number>(0);
+  const [closeOverlaysSignal, setCloseOverlaysSignal] = useState<number>(0);
   const [isNotchCharging, setIsNotchCharging] = useState<boolean>(false);
   const [isPinned, setIsPinned] = useState<boolean>(false);
+  const [isFocusMode, setIsFocusMode] = useState<boolean>(false);
+  const [quickAddMode, setQuickAddMode] = useState<ComposeMode>("note");
+  const [quickAddText, setQuickAddText] = useState<string>("");
+  const [editingDraft, setEditingDraft] = useState<EditingDraft | null>(null);
   const [cache, setCache] = useState<AppCache | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
@@ -111,6 +109,11 @@ function App() {
   const autoPopupTimerRef = useRef<number | null>(null);
   const isSidebarHoveredRef = useRef<boolean>(false);
   const isPinnedRef = useRef<boolean>(false);
+  const isFocusModeRef = useRef<boolean>(false);
+  const quickAddTextRef = useRef<string>("");
+  quickAddTextRef.current = quickAddText;
+  const editingDraftRef = useRef<EditingDraft | null>(null);
+  editingDraftRef.current = editingDraft;
   const lastKeystrokeAtRef = useRef<number>(0);
 
   const showToast = useCallback((message: string) => {
@@ -180,28 +183,39 @@ function App() {
     }, CLOSE_MORPH_DURATION_MS);
   }, [applyMorphEvent, clearCloseAnimTimer]);
 
-  const applyCache = useCallback((next: AppCache) => {
-    cacheRef.current = next;
-    setCache(next);
-    setActiveCategory((prev) => {
-      if (prev === "all" || prev === "completed") {
-        return prev;
-      }
-      return next.projects.some((p) => p.id === prev) ? prev : "all";
-    });
-    setSelectedProjectId((prev) => {
-      if (prev && next.projects.some((p) => p.id === prev)) {
-        return prev;
-      }
+  const applyCache = useCallback(
+    (next: AppCache) => {
+      cacheRef.current = next;
+      setCache(next);
       if (
-        next.lastUsedProjectId &&
-        next.projects.some((p) => p.id === next.lastUsedProjectId)
+        editingDraftRef.current &&
+        !next.tasks.some((t) => t.id === editingDraftRef.current?.taskId)
       ) {
-        return next.lastUsedProjectId;
+        editingDraftRef.current = null;
+        setEditingDraft(null);
+        showToast("Item yang diedit sudah dihapus");
       }
-      return next.projects[0]?.id ?? "";
-    });
-  }, []);
+      setActiveCategory((prev) => {
+        if (prev === "all" || prev === "completed") {
+          return prev;
+        }
+        return next.projects.some((p) => p.id === prev) ? prev : "all";
+      });
+      setSelectedProjectId((prev) => {
+        if (prev && next.projects.some((p) => p.id === prev)) {
+          return prev;
+        }
+        if (
+          next.lastUsedProjectId &&
+          next.projects.some((p) => p.id === next.lastUsedProjectId)
+        ) {
+          return next.lastUsedProjectId;
+        }
+        return next.projects[0]?.id ?? "";
+      });
+    },
+    [showToast]
+  );
 
   const handleApiError = useCallback(
     (prefix: string, err: unknown) => {
@@ -909,9 +923,13 @@ function App() {
         const elapsed = Math.min(now - lastTickAt, 1000);
         lastTickAt = now;
 
-        const isTyping =
-          isEditableElementFocused() ||
-          now - lastKeystrokeAtRef.current < TYPING_GRACE_MS;
+        const isTyping = hasActiveDraftOrTyping({
+          nowMs: now,
+          lastKeystrokeAt: lastKeystrokeAtRef.current,
+          quickAddText: quickAddTextRef.current,
+          editingDraft: editingDraftRef.current,
+          graceMs: TYPING_GRACE_MS,
+        });
 
         if (
           shouldPauseAutoClose({
@@ -1032,8 +1050,15 @@ function App() {
         setIsPinned(pinned);
       })
       .catch(() => {});
+    getFocusMode()
+      .then((active) => {
+        isFocusModeRef.current = active;
+        setIsFocusMode(active);
+      })
+      .catch(() => {});
 
     let unlistenSidebar: (() => void) | undefined;
+    let unlistenFocusMode: (() => void) | undefined;
     let unlistenAutoPopup: (() => void) | undefined;
     let unlistenPowerPause: (() => void) | undefined;
     let unlistenPowerResume: (() => void) | undefined;
@@ -1067,8 +1092,25 @@ function App() {
       }
     });
 
-    onPowerAutoPopup((durationSeconds) => {
+    onFocusModeChanged((active) => {
       if (!disposed) {
+        isFocusModeRef.current = active;
+        setIsFocusMode(active);
+        if (active) {
+          clearHoverTimer();
+          cancelAutoPopup();
+        }
+      }
+    }).then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlistenFocusMode = fn;
+      }
+    });
+
+    onPowerAutoPopup((durationSeconds) => {
+      if (!disposed && !isFocusModeRef.current) {
         startAutoPopup(durationSeconds);
       }
     }).then((fn) => {
@@ -1136,6 +1178,7 @@ function App() {
     return () => {
       disposed = true;
       unlistenSidebar?.();
+      unlistenFocusMode?.();
       unlistenAutoPopup?.();
       unlistenPowerPause?.();
       unlistenPowerResume?.();
@@ -1162,11 +1205,17 @@ function App() {
   ]);
 
   const handleNotchEnter = () => {
+    if (isFocusModeRef.current) {
+      return;
+    }
     clearHoverTimer();
     setIsNotchCharging(true);
     hoverTimerRef.current = window.setTimeout(() => {
       hoverTimerRef.current = null;
       setIsNotchCharging(false);
+      if (isFocusModeRef.current) {
+        return;
+      }
       expandSidebar(false)
         .then((opened) => {
           if (
@@ -1212,12 +1261,75 @@ function App() {
       });
   };
 
-  const handleHideClick = () => {
+  const handleHideClick = useCallback(() => {
     commitPendingDelete();
     cancelMouseLeaveClose();
     cancelAutoPopup();
     requestAnimatedCollapse();
-  };
+  }, [
+    cancelAutoPopup,
+    cancelMouseLeaveClose,
+    commitPendingDelete,
+    requestAnimatedCollapse,
+  ]);
+
+  const handleHideClickRef = useRef(handleHideClick);
+  handleHideClickRef.current = handleHideClick;
+
+  // Prevent default WebView2 native context menu so outside-click rect checks stay reliable.
+  useEffect(() => {
+    const onContextMenu = (event: MouseEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("contextmenu", onContextMenu);
+    return () => window.removeEventListener("contextmenu", onContextMenu);
+  }, []);
+
+  // Single centralized capture-phase Escape handler: overlays -> Quick-Add blur -> collapse.
+  useEffect(() => {
+    const onKeyDownCapture = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") {
+        return;
+      }
+      const activeEl = document.activeElement;
+      const isQuickAddFocused =
+        activeEl instanceof HTMLElement && activeEl.id === "quick-add-input";
+      const action = resolveEscapeAction({
+        isOpen: morphPhaseRef.current === "open",
+        isComposing: event.isComposing,
+        repeat: event.repeat,
+        hasOpenOverlay:
+          hasOpenMenuRef.current || editingDraftRef.current !== null,
+        isQuickAddFocused,
+        isPinned: isPinnedRef.current,
+      });
+      if (action === "ignore") {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (action === "close-overlay") {
+        if (editingDraftRef.current !== null) {
+          editingDraftRef.current = null;
+          setEditingDraft(null);
+        }
+        setCloseOverlaysSignal((n) => n + 1);
+        return;
+      }
+      if (action === "blur-quick-add") {
+        if (activeEl instanceof HTMLElement) {
+          activeEl.blur();
+        }
+        return;
+      }
+      handleHideClickRef.current();
+    };
+    window.addEventListener("keydown", onKeyDownCapture, { capture: true });
+    return () =>
+      window.removeEventListener("keydown", onKeyDownCapture, {
+        capture: true,
+      });
+  }, []);
 
   const visibleTasks = pendingDelete
     ? (cache?.tasks ?? []).filter(
@@ -1229,8 +1341,11 @@ function App() {
   if (morphPhase === "closed") {
     const badgeLabel =
       activeTaskCount > 99 ? "99+" : String(activeTaskCount).padStart(2, "0");
-    const notchAriaLabel =
-      activeTaskCount > 0
+    const notchAriaLabel = isFocusMode
+      ? activeTaskCount > 0
+        ? `Mode Fokus aktif. Buka panel catatan dan tugas (${activeTaskCount} aktif)`
+        : "Mode Fokus aktif. Buka panel catatan dan tugas"
+      : activeTaskCount > 0
         ? `Buka panel catatan dan tugas (${activeTaskCount} aktif)`
         : "Buka panel catatan dan tugas";
 
@@ -1242,10 +1357,14 @@ function App() {
           onMouseLeave={handleNotchLeave}
           onClick={handleNotchClick}
           aria-label={notchAriaLabel}
-          title="Buka panel catatan dan tugas (Hover, Klik, atau Alt+Shift+T)"
+          title={
+            isFocusMode
+              ? "Mode Fokus aktif (Hover & popup mati). Klik atau Alt+Shift+T untuk buka"
+              : "Buka panel catatan dan tugas (Hover, Klik, atau Alt+Shift+T)"
+          }
           className={`group relative flex h-[116px] w-[22px] flex-col items-center justify-between rounded-l-[14px] bg-[#16171a] py-3 text-[#ecece8] transition-colors hover:bg-[#1d1f23] active:bg-[#25282e] focus-visible:outline-2 focus-visible:outline-[#ecece8] focus-visible:outline-offset-[-2px] ${
             isNotchCharging ? "notch-charging" : ""
-          }`}
+          } ${isFocusMode ? "notch-focus-dimmed" : ""}`}
         >
           <svg
             className="pointer-events-none absolute -top-[13px] right-0 h-3.5 w-3.5 text-[#16171a] transition-colors group-hover:text-[#1d1f23] group-active:text-[#25282e]"
@@ -1292,7 +1411,14 @@ function App() {
   }
 
   return (
-    <div className="h-screen w-screen bg-transparent pr-[10px]">
+    <div
+      className="h-screen w-screen bg-transparent pr-[10px]"
+      onClick={(event) => {
+        if (event.target === event.currentTarget && !isPinnedRef.current) {
+          handleHideClick();
+        }
+      }}
+    >
       <main
         onMouseEnter={() => {
           isSidebarHoveredRef.current = true;
@@ -1356,6 +1482,7 @@ function App() {
             panelOpenSeq={panelOpenSeq}
             recentAddedTaskId={recentAddedTaskId}
             flushPendingCompletesSignal={flushCompletesSignal}
+            closeOverlaysSignal={closeOverlaysSignal}
             onSelectCategory={handleSelectCategory}
             onSetProjectColor={handleSetProjectColor}
             onCompleteTask={handleCompleteTask}
@@ -1395,6 +1522,10 @@ function App() {
           projectColors={cache?.projectColors ?? {}}
           activeCategory={activeCategory}
           targetProjectId={selectedProjectId}
+          mode={quickAddMode}
+          text={quickAddText}
+          onModeChange={setQuickAddMode}
+          onTextChange={setQuickAddText}
           onCycleTargetProject={handleCycleTargetProject}
           onSubmitNote={handleAddNote}
           onSubmitTodo={handleAddTodo}

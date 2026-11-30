@@ -18,6 +18,7 @@ interface ProjectListProps {
   panelOpenSeq: number;
   recentAddedTaskId?: string | null;
   flushPendingCompletesSignal?: number;
+  closeOverlaysSignal?: number;
   onSelectCategory: (categoryId: string) => void;
   onSetProjectColor: (projectId: string, color: string | null) => void;
   onCompleteTask: (taskId: string) => void | Promise<void>;
@@ -149,6 +150,7 @@ export function ProjectList({
   panelOpenSeq,
   recentAddedTaskId = null,
   flushPendingCompletesSignal = 0,
+  closeOverlaysSignal = 0,
   onSelectCategory,
   onSetProjectColor,
   onCompleteTask,
@@ -242,8 +244,19 @@ export function ProjectList({
   }, [pendingCompleteIds]);
 
   useEffect(() => {
-    onMenuOpenChange?.(Boolean(contextMenu || colorPopover));
-  }, [contextMenu, colorPopover, onMenuOpenChange]);
+    if (closeOverlaysSignal > 0) {
+      setContextMenu(null);
+      setColorPopover(null);
+      setInlineSubtaskTargetId(null);
+      setInlineSubtaskText("");
+    }
+  }, [closeOverlaysSignal]);
+
+  useEffect(() => {
+    onMenuOpenChange?.(
+      Boolean(contextMenu || colorPopover || inlineSubtaskTargetId)
+    );
+  }, [contextMenu, colorPopover, inlineSubtaskTargetId, onMenuOpenChange]);
 
   // Replay staggered card entrance only when opening the panel or switching categories.
   useEffect(() => {
@@ -262,13 +275,6 @@ export function ProjectList({
     if (!contextMenu && !colorPopover) {
       return;
     }
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setContextMenu(null);
-        setColorPopover(null);
-      }
-    };
 
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target;
@@ -291,10 +297,8 @@ export function ProjectList({
       }
     };
 
-    window.addEventListener("keydown", handleKeyDown);
     document.addEventListener("pointerdown", handlePointerDown);
     return () => {
-      window.removeEventListener("keydown", handleKeyDown);
       document.removeEventListener("pointerdown", handlePointerDown);
     };
   }, [contextMenu, colorPopover]);
@@ -557,11 +561,6 @@ export function ProjectList({
               onChange={(e) => setInlineSubtaskText(e.target.value)}
               placeholder="Subtask baru (Enter simpan, Esc tutup)..."
               onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  closeInlineSubtask();
-                  return;
-                }
                 if (e.key === "Enter") {
                   e.preventDefault();
                   void submitInlineSubtask(parentTask);

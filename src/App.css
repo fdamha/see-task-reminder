@@ -59,6 +59,16 @@
   animation: notch-charge 280ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+.notch-focus-dimmed {
+  opacity: 0.48;
+  transition: opacity 180ms ease;
+}
+
+.notch-focus-dimmed:hover,
+.notch-focus-dimmed:focus-visible {
+  opacity: 1;
+}
+
 @keyframes sidebar-morph-open {
   from {
     opacity: 0;

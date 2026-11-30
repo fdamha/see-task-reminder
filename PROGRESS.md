@@ -3,8 +3,8 @@
 Update this file at the end of every execution session so the next agent (Antigravity, Claude Code, Codex) resumes without re-discovering state.
 
 ## Current Status
-- **Active Phase:** Phase 6 Complete (6.1–6.3 + Review Fixes) — Ready for Manual Live Testing & Phase 7 Build/Startup
-- **Next Action:** Run `npm run tauri dev` for live desktop verification of the Dark Bento UI, black concave notch, subtasks, and 7-day completed cleanup, then proceed to Phase 7 (`npm run tauri build` + `shell:startup`).
+- **Active Phase:** Phase 7 In Progress (`7.1` Complete; Next: `7.2`)
+- **Next Action:** Execute Phase 7.2 (Inline Edit `PATCH` + `UpdateTask`, F4 Snooze, URL Auto-Link + F6 Path Link `revealItemInDir`, and `onWheel` horizontal category scroll), then `7.3 → 7.5` + review fixes.
 
 ## Environment Check (Last Verified)
 - `git`: installed (`2.56.0`) — repo initialized with `.gitignore` and initial commit (`2bb4709`)
@@ -51,7 +51,17 @@ Update this file at the end of every execution session so the next agent (Antigr
 - [x] 6.2 Dark Bento layout (`gap-1.5`), solid circular icons, colored text-only categories + slim `Completed` tab, card color = project color, Note checklist + 3s blocky Undo overlay, subtasks, right-click menu, safe 7-day auto-delete
 - [x] 6.3 Quick-Add Note vs To-Do toggle + target project pill + `Shift+Enter` multi-line Note & To-Do subtasks + inline subtask input + unit tests
 
-### Phase 7 — Build & Startup
+### Phase 7 — CAD Focus Ergonomics, Quick Capture & Polish (`/grill-me` + Second Opinion)
+- [x] 7.1 Win32 `SetWinEventHook` + `SetForegroundWindow` CAD focus restore, 30ms outside-click poll + 10px gap close, centralized tiered `Escape`, F1 in-memory Drafts (`App.tsx`), and F9 Focus Mode (tray + fullscreen auto-detect)
+- [ ] 7.2 Inline edit (`PATCH` + `OfflineOp::UpdateTask { title?, notes?, due? }` holding `sync_lock()`), F4 Snooze, safe URL Auto-Link + F6 file path `revealItemInDir`, and `onWheel` horizontal category scroll (`> 3`)
+- [ ] 7.3 F10 `failed_ops` queue (HTTP 400/403/413/422) + StatusBar retry/discard banner + `maxLength` (1024 / 8192)
+- [ ] 7.4 F2+F3 `Alt+Shift+N` Quick Capture bar + ≤500-char clipboard prefill, and F5 To-Do end-of-line date tokens + preview pill
+- [ ] 7.5 F7 Notch urgency color + external-change pulsing dot, and F8 vertical notch drag (15% bounds, `cache.json` ratio) + adaptive panel height (`320px`–`80%`)
+
+### Manual Pre-Release Step
+- [ ] Switch Google Cloud OAuth Consent Screen to *In production* & measure release RAM / elevated CAD UIPI behavior
+
+### Phase 8 — Build & Startup
 - [ ] `npm run tauri build`
 - [ ] Add `.exe` shortcut to `shell:startup`
 
@@ -78,3 +88,6 @@ Update this file at the end of every execution session so the next agent (Antigr
 - **2026-11-29:** Completed Phase 6.2: added `completedAt`, `OfflineOp::UncompleteTask`, `uncomplete_task`, `showCompleted=true&showHidden=true` sync, safe 7-day completed auto-delete (`is_completed_older_than_days` + `prune_expired_completed_tasks_with`), and nested subtask completion/deletion in `models.rs`, `storage.rs`, `google_api.rs`, `lib.rs`, `types.ts`, and `tauriApi.ts`; migrated the UI to Dark Bento (`#16171a`, `gap-1.5`, borderless/shadowless), removed `CalendarDrawer` from `App.tsx`, replaced header with slim 2-module status + circular solid icons (`StatusBar.tsx`), built colored text-only categories (right-click 6-swatch palette) + slim checkmark-only `Completed` tab, 2-column Bento Note/To-Do cards colored by project with Note checklist + 3s full-card blocky Undo overlay, interactive subtasks with single-subtask delete, right-click context menu, and smart staggered entrance animations (`ProjectList.tsx`, `App.tsx`, `App.css`). Verified `npm run build`, `npm test` (7/7), `cargo check`, and `cargo test` (44/44) with zero warnings/errors.
 - **2026-11-29:** Completed Phase 6.3: extended `OfflineOp::CreateTask` and `create_task` with `notes` and `parent_id` (`?parent=` query param) + FIFO offline `temp_id -> real_id` parent remapping (`models.rs`, `storage.rs`, `google_api.rs`, `types.ts`, `tauriApi.ts`); added `parseNoteQuickAdd` and `parseTodoQuickAdd` + tests (`tests/frontend-helpers.test.ts`), rebuilt `QuickAdd.tsx` with circular Note/To-Do mode toggle, auto-growing `Shift+Enter` textarea, and colored target-project pill on `Semua`/`Completed`; added `"Tambah Subtask"` context-menu action + inline rapid-entry subtask input inside cards (`ProjectList.tsx`, `App.tsx`); removed dead `CalendarDrawer.tsx`. Verified `npm run build`, `npm test` (11/11), `cargo check`, and `cargo test` (47/47) with zero warnings/errors.
 - **2026-11-30:** Phase 6 review fixes (`code-review` since `a2a2e97` + `ponytail-review`): cleared `hasPendingCompleteRef`/`hasOpenMenuRef` on `ProjectList` unmount and sidebar close + flushed pending sync; added `drop_queued_child_creates` in `storage.rs` (called on `enqueue_delete`, online parent delete, and 404 flush) to prevent wedged offline queues; protected subtasks of recently completed parents (< 7d) during auto-prune and broke out immediately on `Network`/`AuthExpired` in `google_api.rs`; removed `staggerBatch` key swap in `ProjectList.tsx` so inline subtask input keeps focus; fixed offline subtask status handling and `handleClearCompleted` failure/double-click guards in `App.tsx`; removed dead Google Calendar sync/models, unused `lucide-react`, and dead Phase 5 helpers (`countOverdueAndTodayTasks`, `toggleProjectExpanded`, `set_project_expanded`); raised subtask contrast to WCAG AA, removed narrating JSX comments, synced orphan subtasks in `countActiveTasks`, and added Rust unit tests. Verified `npm run build`, `npm test` (10/10), `cargo check`, and `cargo test` (49/49) with zero warnings/errors.
+- **2026-11-30:** Locked Phase 7 specification (*CAD Focus Ergonomics & Quick-Edit Polish*: 7.1 focus/auto-close/tiered Esc + 7.2 inline edit `PATCH`/auto-link URLs/horizontal category scroll + sticky `Completed`) via `/grill-me` and shifted Build & Startup to Phase 8 in `DEVELOPMENT.md` and `PROGRESS.md`.
+- **2026-11-30:** Integrated Claude second-opinion analysis (`agent_analysis/2026-11-30_phase7-review-and-grill.md`) into `DEVELOPMENT.md` and `PROGRESS.md`: hardened 7.1/7.2 Win32 & offline-queue edge cases (`SetWinEventHook` + `SetForegroundWindow`, 30ms poll, `sync_lock()`, `UpdateTask { title?, notes?, due? }`) and expanded Phase 7 into 5 sub-phases (`7.1 → 7.5`: F1–F10) plus manual OAuth *In production* before Phase 8.
+- **2026-11-30:** Completed Phase 7.1: added `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` foreign HWND tracking + guarded `SetForegroundWindow` CAD focus restore on non-blur collapse, `Condvar`-gated 30ms Win32 outside-click poll (excluding taskbar/tray & own-process popups) + 10px gap click-to-collapse, centralized capture-phase tiered `Escape` (`resolveEscapeAction`), lifted in-memory `quickAdd`/`editingDraft` state (`hasActiveDraftOrTyping` with 1.5s typing grace) in `App.tsx`, and F9 Focus Mode (tray 1h/indefinite + `SHQueryUserNotificationState` fullscreen auto-detect suppressing hover-peek & Wake popup and dimming notch) across `window_ctrl.rs`, `power_watch.rs`, `lib.rs`, `tauriApi.ts`, `QuickAdd.tsx`, `ProjectList.tsx`, `App.tsx`, and `App.css`. Verified `npm run build`, `npm test` (14/14), `cargo check`, and `cargo test` (53/53) with zero warnings/errors.

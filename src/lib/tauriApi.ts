@@ -30,10 +30,22 @@ export function getPinned(): Promise<boolean> {
   return invoke<boolean>("get_pinned");
 }
 
+export function getFocusMode(): Promise<boolean> {
+  return invoke<boolean>("get_focus_mode");
+}
+
 export function onSidebarStateChanged(
   handler: (isOpen: boolean) => void
 ): Promise<UnlistenFn> {
   return listen<boolean>("sidebar-state-changed", (event) => {
+    handler(event.payload);
+  });
+}
+
+export function onFocusModeChanged(
+  handler: (active: boolean) => void
+): Promise<UnlistenFn> {
+  return listen<boolean>("focus-mode-changed", (event) => {
     handler(event.payload);
   });
 }
@@ -191,6 +203,59 @@ export function prefersReducedMotion(): boolean {
     typeof window.matchMedia === "function" &&
     window.matchMedia("(prefers-reduced-motion: reduce)").matches
   );
+}
+
+export type ComposeMode = "note" | "todo";
+
+export interface EditingDraft {
+  taskId: string;
+  text: string;
+}
+
+export const TYPING_GRACE_MS = 1500;
+
+export function hasActiveDraftOrTyping(state: {
+  nowMs: number;
+  lastKeystrokeAt: number;
+  quickAddText: string;
+  editingDraft: EditingDraft | null;
+  graceMs?: number;
+}): boolean {
+  const grace = state.graceMs ?? TYPING_GRACE_MS;
+  const recentlyTyped =
+    state.lastKeystrokeAt > 0 && state.nowMs - state.lastKeystrokeAt < grace;
+  const hasQuickAddDraft = state.quickAddText.trim().length > 0;
+  const hasEditingDraft = state.editingDraft !== null;
+  return recentlyTyped || hasQuickAddDraft || hasEditingDraft;
+}
+
+export type EscapeAction =
+  | "ignore"
+  | "close-overlay"
+  | "blur-quick-add"
+  | "close-panel";
+
+export function resolveEscapeAction(state: {
+  isOpen: boolean;
+  isComposing: boolean;
+  repeat: boolean;
+  hasOpenOverlay: boolean;
+  isQuickAddFocused: boolean;
+  isPinned: boolean;
+}): EscapeAction {
+  if (!state.isOpen || state.isComposing || state.repeat) {
+    return "ignore";
+  }
+  if (state.hasOpenOverlay) {
+    return "close-overlay";
+  }
+  if (state.isQuickAddFocused) {
+    return "blur-quick-add";
+  }
+  if (!state.isPinned) {
+    return "close-panel";
+  }
+  return "ignore";
 }
 
 export function shouldPauseAutoClose(state: {

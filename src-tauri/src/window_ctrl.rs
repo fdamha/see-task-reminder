@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{
-    menu::{Menu, MenuItem},
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     App, AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Position, Size,
     WebviewWindow, WindowEvent,
@@ -11,6 +11,7 @@ use tauri::{
 pub const EVENT_SIDEBAR_STATE_CHANGED: &str = "sidebar-state-changed";
 pub const EVENT_TRAY_SYNC_NOW: &str = "tray-sync-now";
 pub const EVENT_TRAY_RELOGIN_GOOGLE: &str = "tray-relogin-google";
+pub const EVENT_FOCUS_MODE_CHANGED: &str = "focus-mode-changed";
 
 const MAIN_WINDOW_LABEL: &str = "main";
 const COLLAPSED_WIDTH_LOGICAL: f64 = 22.0;
@@ -19,17 +20,50 @@ const EXPANDED_WIDTH_LOGICAL: f64 = 378.0;
 const EXPANDED_HEIGHT_RATIO: f64 = 0.80;
 const MIN_EXPANDED_HEIGHT_LOGICAL: f64 = 320.0;
 const TRAY_BLUR_DEBOUNCE: Duration = Duration::from_millis(250);
+const FOCUS_MODE_ONE_HOUR: Duration = Duration::from_secs(3600);
+#[cfg(target_os = "windows")]
+const OUTSIDE_CLICK_POLL_INTERVAL: Duration = Duration::from_millis(30);
+#[cfg(target_os = "windows")]
+const FOCUS_POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 const TRAY_TOGGLE_ID: &str = "tray_toggle_sidebar";
+const TRAY_FOCUS_1H_ID: &str = "tray_focus_1h";
+const TRAY_FOCUS_INDEF_ID: &str = "tray_focus_until_off";
 const TRAY_SYNC_ID: &str = "tray_sync_now";
 const TRAY_RELOGIN_ID: &str = "tray_relogin_google";
 const TRAY_QUIT_ID: &str = "tray_quit";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum ManualFocusMode {
+    #[default]
+    Off,
+    OneHour,
+    UntilOff,
+}
 
 #[derive(Default)]
 pub struct WindowCtrlState {
     is_open: AtomicBool,
     is_pinned: AtomicBool,
     last_blur_collapse: Mutex<Option<Instant>>,
+    poll_wakeup: (Mutex<()>, Condvar),
+    focus_mode_manual: AtomicBool,
+    focus_mode_fullscreen: AtomicBool,
+    focus_mode_kind: Mutex<(ManualFocusMode, Option<Instant>)>,
+}
+
+static TRAY_FOCUS_ITEMS: Mutex<Option<(CheckMenuItem<tauri::Wry>, CheckMenuItem<tauri::Wry>)>> =
+    Mutex::new(None);
+
+fn sync_tray_focus_checkmarks(mode: ManualFocusMode) {
+    if let Some((item_1h, item_indef)) = TRAY_FOCUS_ITEMS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+    {
+        let _ = item_1h.set_checked(mode == ManualFocusMode::OneHour);
+        let _ = item_indef.set_checked(mode == ManualFocusMode::UntilOff);
+    }
 }
 
 impl WindowCtrlState {
@@ -43,6 +77,7 @@ impl WindowCtrlState {
 
     pub fn set_pinned(&self, pinned: bool) -> bool {
         self.is_pinned.store(pinned, Ordering::SeqCst);
+        self.notify_poll_state();
         pinned
     }
 
@@ -50,8 +85,24 @@ impl WindowCtrlState {
         self.is_open() && !self.is_pinned()
     }
 
+    #[cfg(target_os = "windows")]
+    fn should_poll_outside_click(&self) -> bool {
+        self.is_open() && !self.is_pinned()
+    }
+
+    fn notify_poll_state(&self) {
+        let _guard = self
+            .poll_wakeup
+            .0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        self.poll_wakeup.1.notify_all();
+    }
+
     fn swap_open(&self, open: bool) -> bool {
-        self.is_open.swap(open, Ordering::SeqCst)
+        let prev = self.is_open.swap(open, Ordering::SeqCst);
+        self.notify_poll_state();
+        prev
     }
 
     fn record_blur_collapse(&self) {
@@ -67,6 +118,95 @@ impl WindowCtrlState {
             .unwrap_or_else(|p| p.into_inner())
             .is_some_and(|t| t.elapsed() < TRAY_BLUR_DEBOUNCE)
     }
+
+    fn expire_manual_focus_if_needed(&self, now: Instant) -> bool {
+        if !self.focus_mode_manual.load(Ordering::SeqCst) {
+            return false;
+        }
+        let mut guard = self
+            .focus_mode_kind
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if let (_, Some(deadline)) = *guard {
+            if now >= deadline {
+                *guard = (ManualFocusMode::Off, None);
+                self.focus_mode_manual.store(false, Ordering::SeqCst);
+                return true;
+            }
+        }
+        false
+    }
+
+    fn toggle_manual_focus_at(
+        &self,
+        target: ManualFocusMode,
+        now: Instant,
+    ) -> (ManualFocusMode, bool) {
+        self.expire_manual_focus_if_needed(now);
+        let mut guard = self
+            .focus_mode_kind
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let next = if guard.0 == target {
+            ManualFocusMode::Off
+        } else {
+            target
+        };
+        match next {
+            ManualFocusMode::Off => {
+                *guard = (ManualFocusMode::Off, None);
+                self.focus_mode_manual.store(false, Ordering::SeqCst);
+            }
+            ManualFocusMode::OneHour => {
+                *guard = (ManualFocusMode::OneHour, Some(now + FOCUS_MODE_ONE_HOUR));
+                self.focus_mode_manual.store(true, Ordering::SeqCst);
+            }
+            ManualFocusMode::UntilOff => {
+                *guard = (ManualFocusMode::UntilOff, None);
+                self.focus_mode_manual.store(true, Ordering::SeqCst);
+            }
+        }
+        drop(guard);
+        (next, self.is_focus_mode_active_at(now))
+    }
+
+    fn set_fullscreen_focus(&self, active: bool) {
+        self.focus_mode_fullscreen.store(active, Ordering::SeqCst);
+    }
+
+    fn is_focus_mode_active_at(&self, now: Instant) -> bool {
+        self.expire_manual_focus_if_needed(now);
+        self.focus_mode_manual.load(Ordering::SeqCst)
+            || self.focus_mode_fullscreen.load(Ordering::SeqCst)
+    }
+
+    pub fn is_focus_mode_active(&self) -> bool {
+        self.is_focus_mode_active_at(Instant::now())
+    }
+}
+
+pub(crate) fn is_ignored_foreground_class(class_name: &str) -> bool {
+    matches!(
+        class_name,
+        "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "Progman"
+            | "WorkerW"
+            | "NotifyIconOverflowWindow"
+            | "TaskListThumbnailWnd"
+    )
+}
+
+pub(crate) fn is_taskbar_or_tray_class(class_name: &str) -> bool {
+    matches!(
+        class_name,
+        "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "NotifyIconOverflowWindow"
+    )
+}
+
+pub(crate) fn is_fullscreen_notification_state(state: i32) -> bool {
+    // QUNS_BUSY (2), QUNS_RUNNING_D3D_FULL_SCREEN (3), QUNS_PRESENTATION_MODE (4).
+    matches!(state, 2 | 3 | 4)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -169,6 +309,15 @@ pub fn redock_current(app: &AppHandle) {
 }
 
 pub fn set_sidebar_open(app: &AppHandle, open: bool, focus_on_open: bool) -> Result<bool, String> {
+    set_sidebar_open_inner(app, open, focus_on_open, !open)
+}
+
+fn set_sidebar_open_inner(
+    app: &AppHandle,
+    open: bool,
+    focus_on_open: bool,
+    restore_focus_on_close: bool,
+) -> Result<bool, String> {
     let window = app
         .get_webview_window(MAIN_WINDOW_LABEL)
         .ok_or_else(|| "main window not found".to_string())?;
@@ -205,6 +354,15 @@ pub fn set_sidebar_open(app: &AppHandle, open: bool, focus_on_open: bool) -> Res
         }
     } else {
         state.set_pinned(false);
+        // Restore CAD foreground only on non-blur collapse after is_open is false.
+        #[cfg(target_os = "windows")]
+        if restore_focus_on_close {
+            if let Ok(hwnd) = window.hwnd() {
+                win32::restore_previous_foreground(hwnd.0 as isize);
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = restore_focus_on_close;
     }
 
     if prev != open {
@@ -237,7 +395,7 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
             let state = app_handle.state::<WindowCtrlState>();
             if state.should_collapse_on_blur() {
                 state.record_blur_collapse();
-                let _ = set_sidebar_open(&app_handle, false, false);
+                let _ = set_sidebar_open_inner(&app_handle, false, false, false);
             }
         }
         WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
@@ -254,11 +412,36 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(desktop)]
     setup_hotkey(app);
 
+    #[cfg(target_os = "windows")]
+    {
+        win32::start_foreground_hook();
+        win32::start_outside_click_poll(app.handle().clone());
+        win32::start_focus_mode_watcher(app.handle().clone());
+    }
+
     Ok(())
 }
 
 fn setup_tray(app: &App) -> tauri::Result<()> {
     let toggle = MenuItem::with_id(app, TRAY_TOGGLE_ID, "Buka/Tutup Sidebar", true, None::<&str>)?;
+    let sep1 = PredefinedMenuItem::separator(app)?;
+    let focus_1h = CheckMenuItem::with_id(
+        app,
+        TRAY_FOCUS_1H_ID,
+        "Mode Fokus: 1 jam",
+        true,
+        false,
+        None::<&str>,
+    )?;
+    let focus_indef = CheckMenuItem::with_id(
+        app,
+        TRAY_FOCUS_INDEF_ID,
+        "Mode Fokus: Sampai dimatikan",
+        true,
+        false,
+        None::<&str>,
+    )?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
     let sync = MenuItem::with_id(app, TRAY_SYNC_ID, "Sync Sekarang", true, None::<&str>)?;
     let relogin = MenuItem::with_id(
         app,
@@ -268,7 +451,24 @@ fn setup_tray(app: &App) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let quit = MenuItem::with_id(app, TRAY_QUIT_ID, "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&toggle, &sync, &relogin, &quit])?;
+
+    *TRAY_FOCUS_ITEMS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner()) = Some((focus_1h.clone(), focus_indef.clone()));
+
+    let menu = Menu::with_items(
+        app,
+        &[
+            &toggle,
+            &sep1,
+            &focus_1h,
+            &focus_indef,
+            &sep2,
+            &sync,
+            &relogin,
+            &quit,
+        ],
+    )?;
 
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
@@ -276,6 +476,20 @@ fn setup_tray(app: &App) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             TRAY_TOGGLE_ID => {
                 let _ = toggle_sidebar_inner(app);
+            }
+            TRAY_FOCUS_1H_ID => {
+                let state = app.state::<WindowCtrlState>();
+                let (next_mode, active) =
+                    state.toggle_manual_focus_at(ManualFocusMode::OneHour, Instant::now());
+                sync_tray_focus_checkmarks(next_mode);
+                let _ = app.emit(EVENT_FOCUS_MODE_CHANGED, active);
+            }
+            TRAY_FOCUS_INDEF_ID => {
+                let state = app.state::<WindowCtrlState>();
+                let (next_mode, active) =
+                    state.toggle_manual_focus_at(ManualFocusMode::UntilOff, Instant::now());
+                sync_tray_focus_checkmarks(next_mode);
+                let _ = app.emit(EVENT_FOCUS_MODE_CHANGED, active);
             }
             TRAY_SYNC_ID => {
                 let _ = app.emit(EVENT_TRAY_SYNC_NOW, ());
@@ -327,6 +541,9 @@ fn setup_hotkey(app: &App) {
 
 #[tauri::command]
 pub fn expand_sidebar(app: AppHandle, focus: bool) -> Result<bool, String> {
+    if !focus && app.state::<WindowCtrlState>().is_focus_mode_active() {
+        return Ok(false);
+    }
     set_sidebar_open(&app, true, focus)
 }
 
@@ -353,6 +570,251 @@ pub fn set_pinned(state: tauri::State<'_, WindowCtrlState>, pinned: bool) -> boo
 #[tauri::command]
 pub fn get_pinned(state: tauri::State<'_, WindowCtrlState>) -> bool {
     state.is_pinned()
+}
+
+#[tauri::command]
+pub fn get_focus_mode(state: tauri::State<'_, WindowCtrlState>) -> bool {
+    state.is_focus_mode_active()
+}
+
+#[cfg(target_os = "windows")]
+mod win32 {
+    use std::ptr;
+    use std::sync::atomic::{AtomicIsize, Ordering};
+    use std::time::Instant;
+
+    use tauri::{AppHandle, Emitter, Manager};
+    use windows_sys::Win32::Foundation::{HWND, POINT, RECT, S_OK};
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
+    };
+    use windows_sys::Win32::UI::Shell::{
+        SHQueryUserNotificationState, QUERY_USER_NOTIFICATION_STATE,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow,
+        GetMessageW, GetWindowRect, GetWindowThreadProcessId, IsWindow, SetForegroundWindow,
+        TranslateMessage, WindowFromPoint, EVENT_SYSTEM_FOREGROUND, GA_ROOT, MSG,
+        WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    };
+
+    use super::{
+        is_fullscreen_notification_state, is_ignored_foreground_class, is_taskbar_or_tray_class,
+        set_sidebar_open_inner, sync_tray_focus_checkmarks, ManualFocusMode, WindowCtrlState,
+        EVENT_FOCUS_MODE_CHANGED, FOCUS_POLL_INTERVAL, MAIN_WINDOW_LABEL,
+        OUTSIDE_CLICK_POLL_INTERVAL,
+    };
+
+    static LAST_FOREIGN_HWND: AtomicIsize = AtomicIsize::new(0);
+
+    unsafe fn window_class_name(hwnd: HWND) -> String {
+        let mut buf = [0u16; 128];
+        let len = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+        if len <= 0 {
+            return String::new();
+        }
+        String::from_utf16_lossy(&buf[..len as usize])
+    }
+
+    unsafe fn record_if_foreign_window(hwnd: HWND) {
+        if hwnd.is_null() {
+            return;
+        }
+        let root = unsafe {
+            let r = GetAncestor(hwnd, GA_ROOT);
+            if r.is_null() { hwnd } else { r }
+        };
+        let mut pid: u32 = 0;
+        unsafe { GetWindowThreadProcessId(root, &mut pid) };
+        if pid == 0 || pid == unsafe { GetCurrentProcessId() } {
+            return;
+        }
+        let class_name = unsafe { window_class_name(root) };
+        if !is_ignored_foreground_class(&class_name) {
+            LAST_FOREIGN_HWND.store(root as isize, Ordering::SeqCst);
+        }
+    }
+
+    unsafe extern "system" fn win_event_proc(
+        _hook: HWINEVENTHOOK,
+        _event: u32,
+        hwnd: HWND,
+        _id_object: i32,
+        _id_child: i32,
+        _event_thread: u32,
+        _event_time: u32,
+    ) {
+        unsafe { record_if_foreign_window(hwnd) };
+    }
+
+    pub(super) fn start_foreground_hook() {
+        let _ = std::thread::Builder::new()
+            .name("foreground-hook".to_string())
+            .spawn(|| unsafe {
+                record_if_foreign_window(GetForegroundWindow());
+                let hook = SetWinEventHook(
+                    EVENT_SYSTEM_FOREGROUND,
+                    EVENT_SYSTEM_FOREGROUND,
+                    ptr::null_mut(),
+                    Some(win_event_proc),
+                    0,
+                    0,
+                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+                );
+                if hook.is_null() {
+                    eprintln!("window_ctrl: SetWinEventHook failed");
+                    return;
+                }
+                let mut msg: MSG = std::mem::zeroed();
+                while GetMessageW(&mut msg, ptr::null_mut(), 0, 0) > 0 {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                UnhookWinEvent(hook);
+            });
+    }
+
+    pub(super) fn restore_previous_foreground(sidebar_hwnd: isize) {
+        unsafe {
+            let sidebar = sidebar_hwnd as HWND;
+            let fg = GetForegroundWindow();
+            if fg.is_null() {
+                return;
+            }
+            let fg_root = GetAncestor(fg, GA_ROOT);
+            if fg != sidebar && fg_root != sidebar {
+                return;
+            }
+            let prev = LAST_FOREIGN_HWND.load(Ordering::SeqCst) as HWND;
+            if !prev.is_null() && prev != sidebar && IsWindow(prev) != 0 {
+                SetForegroundWindow(prev);
+            }
+        }
+    }
+
+    fn is_any_mouse_button_down() -> bool {
+        // High bit (0x8000) indicates the button is currently pressed; never rely on LSB.
+        unsafe {
+            (GetAsyncKeyState(VK_LBUTTON as i32) as u16 & 0x8000) != 0
+                || (GetAsyncKeyState(VK_RBUTTON as i32) as u16 & 0x8000) != 0
+                || (GetAsyncKeyState(VK_MBUTTON as i32) as u16 & 0x8000) != 0
+        }
+    }
+
+    unsafe fn is_outside_collapsible_click(sidebar: HWND, current_pid: u32) -> bool {
+        let mut pt = POINT { x: 0, y: 0 };
+        if unsafe { GetCursorPos(&mut pt) } == 0 {
+            return false;
+        }
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        if unsafe { GetWindowRect(sidebar, &mut rect) } == 0 {
+            return false;
+        }
+        if pt.x >= rect.left && pt.x < rect.right && pt.y >= rect.top && pt.y < rect.bottom {
+            return false;
+        }
+
+        let under = unsafe { WindowFromPoint(pt) };
+        if !under.is_null() {
+            let mut pid: u32 = 0;
+            unsafe { GetWindowThreadProcessId(under, &mut pid) };
+            // Ignore IME or WebView2 popups owned by our own process.
+            if pid == current_pid {
+                return false;
+            }
+            let under_class = unsafe { window_class_name(under) };
+            if is_taskbar_or_tray_class(&under_class) {
+                return false;
+            }
+            let root = unsafe { GetAncestor(under, GA_ROOT) };
+            if !root.is_null() && root != under {
+                let root_class = unsafe { window_class_name(root) };
+                if is_taskbar_or_tray_class(&root_class) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    pub(super) fn start_outside_click_poll(app: AppHandle) {
+        let _ = std::thread::Builder::new()
+            .name("outside-click-poll".to_string())
+            .spawn(move || {
+                let current_pid = unsafe { GetCurrentProcessId() };
+                loop {
+                    let state = app.state::<WindowCtrlState>();
+                    let (lock, cvar) = &state.poll_wakeup;
+                    let mut guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+                    while !state.should_poll_outside_click() {
+                        guard = cvar.wait(guard).unwrap_or_else(|p| p.into_inner());
+                    }
+
+                    // Sample initial button state so the click that opened the notch does not re-trigger collapse.
+                    let mut was_down = is_any_mouse_button_down();
+                    while state.should_poll_outside_click() {
+                        let (next_guard, _) = cvar
+                            .wait_timeout(guard, OUTSIDE_CLICK_POLL_INTERVAL)
+                            .unwrap_or_else(|p| p.into_inner());
+                        guard = next_guard;
+                        if !state.should_poll_outside_click() {
+                            break;
+                        }
+
+                        let down = is_any_mouse_button_down();
+                        if down && !was_down {
+                            let should_collapse = app
+                                .get_webview_window(MAIN_WINDOW_LABEL)
+                                .and_then(|win| win.hwnd().ok())
+                                .is_some_and(|hwnd| unsafe {
+                                    is_outside_collapsible_click(hwnd.0 as HWND, current_pid)
+                                });
+                            if should_collapse {
+                                drop(guard);
+                                state.record_blur_collapse();
+                                let _ = set_sidebar_open_inner(&app, false, false, true);
+                                guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+                            }
+                        }
+                        was_down = down;
+                    }
+                }
+            });
+    }
+
+    pub(super) fn start_focus_mode_watcher(app: AppHandle) {
+        let _ = std::thread::Builder::new()
+            .name("focus-mode-watch".to_string())
+            .spawn(move || {
+                let mut last_active: Option<bool> = None;
+                loop {
+                    let state = app.state::<WindowCtrlState>();
+                    let mut quns: QUERY_USER_NOTIFICATION_STATE = 0;
+                    let fullscreen = unsafe {
+                        SHQueryUserNotificationState(&mut quns) == S_OK
+                            && is_fullscreen_notification_state(quns)
+                    };
+                    state.set_fullscreen_focus(fullscreen);
+
+                    if state.expire_manual_focus_if_needed(Instant::now()) {
+                        sync_tray_focus_checkmarks(ManualFocusMode::Off);
+                    }
+                    let active = state.is_focus_mode_active();
+                    if last_active != Some(active) {
+                        last_active = Some(active);
+                        let _ = app.emit(EVENT_FOCUS_MODE_CHANGED, active);
+                    }
+                    std::thread::sleep(FOCUS_POLL_INTERVAL);
+                }
+            });
+    }
 }
 
 #[cfg(test)]
@@ -472,5 +934,79 @@ mod tests {
         assert_eq!(clamped.height, 200);
         assert_eq!(clamped.x, 0);
         assert_eq!(clamped.y, 0);
+    }
+
+    #[test]
+    fn ignores_shell_and_taskbar_window_classes() {
+        for class in [
+            "Shell_TrayWnd",
+            "Shell_SecondaryTrayWnd",
+            "Progman",
+            "WorkerW",
+            "NotifyIconOverflowWindow",
+            "TaskListThumbnailWnd",
+        ] {
+            assert!(is_ignored_foreground_class(class));
+        }
+        assert!(!is_ignored_foreground_class("AfxFrameOrView140u"));
+        assert!(!is_ignored_foreground_class("Chrome_WidgetWin_1"));
+        assert!(!is_ignored_foreground_class(""));
+
+        assert!(is_taskbar_or_tray_class("Shell_TrayWnd"));
+        assert!(is_taskbar_or_tray_class("Shell_SecondaryTrayWnd"));
+        assert!(is_taskbar_or_tray_class("NotifyIconOverflowWindow"));
+        assert!(!is_taskbar_or_tray_class("WorkerW"));
+    }
+
+    #[test]
+    fn focus_mode_handles_manual_expiry_and_fullscreen() {
+        let state = WindowCtrlState::default();
+        let t0 = Instant::now();
+        assert!(!state.is_focus_mode_active_at(t0));
+
+        // 1-hour manual mode activates and expires after 3600s.
+        let (mode, active) = state.toggle_manual_focus_at(ManualFocusMode::OneHour, t0);
+        assert_eq!(mode, ManualFocusMode::OneHour);
+        assert!(active);
+        assert!(state.is_focus_mode_active_at(t0 + Duration::from_secs(3599)));
+        assert!(!state.is_focus_mode_active_at(t0 + Duration::from_secs(3600)));
+
+        // Until-off mode stays active until toggled off.
+        let (mode, active) = state.toggle_manual_focus_at(ManualFocusMode::UntilOff, t0);
+        assert_eq!(mode, ManualFocusMode::UntilOff);
+        assert!(active);
+        assert!(state.is_focus_mode_active_at(t0 + Duration::from_secs(86400)));
+        let (mode, active) = state.toggle_manual_focus_at(ManualFocusMode::UntilOff, t0);
+        assert_eq!(mode, ManualFocusMode::Off);
+        assert!(!active);
+
+        // Fullscreen auto-detect activates independently of manual mode.
+        state.set_fullscreen_focus(true);
+        assert!(state.is_focus_mode_active_at(t0));
+        state.set_fullscreen_focus(false);
+        assert!(!state.is_focus_mode_active_at(t0));
+    }
+
+    #[test]
+    fn classifies_fullscreen_notification_states() {
+        assert!(!is_fullscreen_notification_state(1)); // QUNS_NOT_PRESENT
+        assert!(is_fullscreen_notification_state(2)); // QUNS_BUSY
+        assert!(is_fullscreen_notification_state(3)); // QUNS_RUNNING_D3D_FULL_SCREEN
+        assert!(is_fullscreen_notification_state(4)); // QUNS_PRESENTATION_MODE
+        assert!(!is_fullscreen_notification_state(5)); // QUNS_ACCEPTS_NOTIFICATIONS
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn quns_constants_match_windows_sys() {
+        use windows_sys::Win32::UI::Shell::{
+            QUNS_ACCEPTS_NOTIFICATIONS, QUNS_BUSY, QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE,
+            QUNS_RUNNING_D3D_FULL_SCREEN,
+        };
+        assert!(!is_fullscreen_notification_state(QUNS_NOT_PRESENT));
+        assert!(is_fullscreen_notification_state(QUNS_BUSY));
+        assert!(is_fullscreen_notification_state(QUNS_RUNNING_D3D_FULL_SCREEN));
+        assert!(is_fullscreen_notification_state(QUNS_PRESENTATION_MODE));
+        assert!(!is_fullscreen_notification_state(QUNS_ACCEPTS_NOTIFICATIONS));
     }
 }

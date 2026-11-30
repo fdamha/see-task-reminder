@@ -1,14 +1,26 @@
-import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { PROJECT_COLOR_HEX, resolveProjectColorId } from "../lib/tauriApi";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
+import {
+  PROJECT_COLOR_HEX,
+  resolveProjectColorId,
+  type ComposeMode,
+} from "../lib/tauriApi";
 import type { Project } from "../types";
-
-type ComposeMode = "note" | "todo";
 
 interface QuickAddProps {
   projects: Project[];
   projectColors: Record<string, string>;
   activeCategory: string;
   targetProjectId: string;
+  mode: ComposeMode;
+  text: string;
+  onModeChange: (mode: ComposeMode) => void;
+  onTextChange: (text: string) => void;
   onCycleTargetProject: () => void;
   onSubmitNote: (projectId: string, rawText: string) => Promise<boolean>;
   onSubmitTodo: (projectId: string, rawText: string) => Promise<boolean>;
@@ -20,13 +32,15 @@ export function QuickAdd({
   projectColors,
   activeCategory,
   targetProjectId,
+  mode,
+  text,
+  onModeChange,
+  onTextChange,
   onCycleTargetProject,
   onSubmitNote,
   onSubmitTodo,
   disabled = false,
 }: QuickAddProps) {
-  const [mode, setMode] = useState<ComposeMode>("note");
-  const [text, setText] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -63,6 +77,18 @@ export function QuickAdd({
     el.style.height = `${Math.min(el.scrollHeight, 72)}px`;
   };
 
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) {
+      return;
+    }
+    if (text.length === 0) {
+      el.style.height = "28px";
+    } else {
+      resizeTextarea(el);
+    }
+  }, [text]);
+
   const submitEntry = async () => {
     const trimmed = text.trim();
     if (!trimmed || !effectiveProjectId || isSubmitting) {
@@ -76,7 +102,7 @@ export function QuickAdd({
           ? await onSubmitNote(effectiveProjectId, trimmed)
           : await onSubmitTodo(effectiveProjectId, trimmed);
       if (saved) {
-        setText("");
+        onTextChange("");
         if (textareaRef.current) {
           textareaRef.current.style.height = "28px";
         }
@@ -126,7 +152,7 @@ export function QuickAdd({
       <div className="flex items-end gap-1.5">
         <button
           type="button"
-          onClick={() => setMode((prev) => (prev === "note" ? "todo" : "note"))}
+          onClick={() => onModeChange(mode === "note" ? "todo" : "note")}
           disabled={isDisabled}
           title={
             mode === "note"
@@ -176,7 +202,7 @@ export function QuickAdd({
           rows={1}
           value={text}
           onChange={(e) => {
-            setText(e.target.value);
+            onTextChange(e.target.value);
             resizeTextarea(e.target);
           }}
           onKeyDown={handleKeyDown}

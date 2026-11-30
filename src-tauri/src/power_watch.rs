@@ -1,5 +1,5 @@
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::window_ctrl;
 
@@ -94,10 +94,12 @@ fn handle_signal(app: &AppHandle, dedup: &mut WakeDeduplicator, signal: PowerSig
             if !dedup.should_trigger_resume(now) {
                 return;
             }
-            // Open without stealing keyboard focus so Focused(false) does not immediately collapse it.
-            let _ = window_ctrl::set_sidebar_open(app, true, false);
             let _ = app.emit(EVENT_POWER_SYNC_RESUME, ());
-            let _ = app.emit(EVENT_POWER_AUTO_POPUP, AUTO_POPUP_SECONDS);
+            if !app.state::<window_ctrl::WindowCtrlState>().is_focus_mode_active() {
+                // Open without stealing keyboard focus so Focused(false) does not immediately collapse it.
+                let _ = window_ctrl::set_sidebar_open(app, true, false);
+                let _ = app.emit(EVENT_POWER_AUTO_POPUP, AUTO_POPUP_SECONDS);
+            }
         }
     }
 }

@@ -1,6 +1,6 @@
 # Spesifikasi & Peta Jalan Proyek: Windows Edge-Docked Task Sidebar
 
-> **Status Terkini:** Fase 1–4 selesai; **Fase 5 (UI/UX Overhaul & Peek Workflow) siap dikerjakan** (lihat [`PROGRESS.md`](PROGRESS.md) untuk daftar centang detail).
+> **Status Terkini:** Fase 1–6 selesai; **Fase 7 (CAD Focus Ergonomics & Quick-Edit Polish) siap dikerjakan** (lihat [`PROGRESS.md`](PROGRESS.md) untuk daftar centang detail).
 
 ## 1. Ringkasan Konsep & Arsitektur
 * **Tujuan Utama:** Aplikasi pendamping di Windows yang tersembunyi di tepi layar (*edge-docked sidebar*) untuk mengatasi kebiasaan lupa tugas harian tanpa memakan ruang layar kerja.
@@ -22,15 +22,24 @@
   * Menggunakan **resize fisik `22px ↔ 378px`** (`368px` drawer + `10px` jarak mengambang dari tepi kanan layar) agar tidak pernah mengunci klik di area kerja CAD/3D.
   * **Hybrid Snap + CSS Liquid Morph:** Saat buka, jendela transparan Win32 langsung *snap* ke ukuran penuh lalu panel UI di dalamnya mengembang halus (*cubic-bezier* GPU) dari tepi kanan; saat tutup, animasi CSS menyusut dulu (~240ms) baru jendela Win32 menciut.
 * **Notch & Trigger:**
-  * Saat tertutup: **notch pill ramping hitam (`#16171a`) berukuran badan `22×116px`** (jendela Win32 `22×144px` untuk memberi ruang **ujung *concave fillet* `14px` atas & bawah** agar menyatu mulus ke tepi kanan monitor utama tanpa terpotong), menampilkan **ikon solid** + **angka jumlah task aktif** (`04`, hilang jika 0) berteks terang `#ecece8`. Saat sidebar terbuka, **notch disembunyikan**.
-  * Saat terbuka (hover 300ms tanpa curi fokus, klik notch, atau `Alt+Shift+T`): drawer melebar ke **`368px`** dengan **gap mengambang `10px`** dari tepi kanan layar dan tinggi **~80% work-area layar** (*scroll* internal, tidak menabrak Taskbar).
-  * Otomatis hitung ulang posisi saat monitor/resolusi/*DPI scaling* berubah. Tidak perlu deteksi aplikasi *fullscreen* khusus di versi awal.
+  * Saat tertutup: **notch pill ramping hitam (`#16171a`) berukuran badan `22×116px`** (jendela Win32 `22×144px` untuk memberi ruang **ujung *concave fillet* `14px` atas & bawah** agar menyatu mulus ke tepi kanan monitor utama tanpa terpotong), menampilkan **ikon solid** + **angka jumlah task aktif** (`04`, hilang jika 0). Saat sidebar terbuka, **notch disembunyikan**.
+  * **Badge Urgensi & Titik Perubahan (F7):** warna angka mengikuti urgensi (**merah** = ada terlewat, **kuning** = ada due hari ini, **netral** `#ecece8` = lainnya). Tambah **titik kecil berdenyut** di sudut angka saat sync membawa task baru atau perubahan `title`/`notes`/`due`/`completed` dari luar (deteksi selisih snapshot sebelum/sesudah sync; perubahan dari app sendiri & penghapusan dari luar tidak memicu). Titik hilang saat panel dibuka (termasuk Peek) dan kartu yang berubah disorot singkat (`recentAddedTaskId`); titik tampil diam saat `prefers-reduced-motion` atau **Mode Fokus**.
+  * **Posisi Notch Vertikal Bebas & Tinggi Panel Adaptif (F8):** notch dapat digeser bebas vertikal dengan **tahan klik kiri ±400ms** (membatalkan hover-timer, tampilkan grip → drag; hover-peek & Mode Fokus diabaikan selama drag), dibatasi **15% dari atas & bawah work-area**, disimpan sebagai rasio `0–1` di `cache.json` saat mouse dilepas (menu tray: *Reset posisi notch*). Saat panel terbuka, posisi **tetap di tengah vertikal** (tidak ikut notch) dengan **tinggi adaptif mengikuti isi** (`min 320px`, `maks 80%` work-area, scroll internal di atasnya), dihitung ulang saat buka panel & ganti tab (frontend ukur konten → `set_panel_height` via `tauriApi.ts`, Rust menegakkan batas).
+  * Saat terbuka (hover 300ms tanpa curi fokus, klik notch, atau `Alt+Shift+T`): drawer melebar ke **`368px`** dengan **gap mengambang `10px`** dari tepi kanan layar.
+  * Otomatis hitung ulang posisi saat monitor/resolusi/*DPI scaling* berubah.
 * **Aturan Prioritas 4 Mode Buka/Tutup (Intip Tanpa Klik, Auto-Close & Pin):**
-  1. **Hover notch (Peek):** membuka sidebar **tanpa mencuri fokus** (`focus_on_open = false`) sehingga bisa langsung melirik task tanpa mengklik apa pun; otomatis menutup lagi **~1.5 detik** setelah kursor keluar dari sidebar (dijeda saat mengetik).
-  2. **Klik di dalam sidebar / Hotkey `Alt + Shift + T`:** mengambil fokus normal; menutup saat klik di luar (*blur*), mouse keluar 1.5 detik (kecuali mengetik), atau hotkey ditekan lagi.
-  3. **Auto-Popup Wake/Unlock:** otomatis muncul **15 detik** setiap kali layar menyala dari *sleep* atau Windows di-*unlock* (`WM_POWERBROADCAST` / `SessionSwitch`). Timer dijeda selama kursor berada di atas sidebar atau pengguna sedang mengetik.
-  4. **Mode Pin Aktif:** mengabaikan semua auto-close (*mouse leave*, *blur*, dan timer wake) sampai Pin dimatikan / klik Tutup / `Alt + Shift + T`.
-* **System Tray Icon:** 4 menu minimal — *Buka/Tutup Sidebar*, *Sync Sekarang*, *Login Ulang Google*, dan *Quit*.
+  1. **Hover notch (Peek):** membuka sidebar **tanpa mencuri fokus** (`focus_on_open = false`) sehingga bisa langsung melirik task tanpa mengklik apa pun; otomatis menutup lagi **~1.5 detik** setelah kursor keluar dari sidebar (dijeda saat mengetik `< 1.5s` / ada *draft*).
+  2. **Klik di dalam sidebar / Hotkey `Alt + Shift + T`:** mengambil fokus normal; menutup saat klik di luar (*blur*), mouse keluar 1.5 detik (kecuali mengetik / ada *draft*), atau hotkey ditekan lagi.
+  3. **Auto-Popup Wake/Unlock:** otomatis muncul **15 detik** setiap kali layar menyala dari *sleep* atau Windows di-*unlock* (`WM_POWERBROADCAST` / `SessionSwitch`). Timer dijeda selama kursor berada di atas sidebar atau pengguna sedang mengetik / ada *draft*.
+  4. **Mode Pin Aktif:** mengabaikan semua auto-close (*mouse leave*, *blur*, klik luar, `Esc` panel, dan timer wake) sampai Pin dimatikan / klik Tutup / `Alt + Shift + T`.
+* **Ergonomi "Kembali Fokus Kerja" (CAD/3D) & Draft Memori (F1):**
+  * **Pelacakan & Pemulihan Fokus CAD:** gunakan `SetWinEventHook(EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS)` di `window_ctrl.rs` (bukan input hook, tanpa polling; abaikan window shell/taskbar) untuk selalu mencatat HWND asing terakhir. Saat panel menutup lewat `Esc`, Tutup, `Alt+Shift+T`, klik gap, atau auto-close, panggil `SetForegroundWindow(prev)` **hanya jika** foreground masih milik sidebar dan `IsWindow(prev)`, setelah `is_open = false` (jalur *blur* tidak me-restore; tidak memakai `SW_HIDE -> SW_SHOWNOACTIVATE`).
+  * **Klik di Luar Panel Saat Unfocused + Gap 10px:** saat `is_open && !is_pinned`, `window_ctrl.rs` menjalankan polling Win32 ringan **30ms** (`GetAsyncKeyState` + `GetCursorPos` tanpa mengandalkan bit LSB; 0% CPU saat tertutup/di-Pin, tanpa `WH_MOUSE_LL`). Kecualikan area taskbar/tray (atau tunda debounce sampai tombol mouse dilepas agar klik tray tidak memantul), cegah `contextmenu` bawaan WebView2 / cek pemilik window di bawah kursor untuk popup IME. Klik di area gap transparan `10px` di `App.tsx` juga menutup panel dan me-restore fokus (catatan: klik di gap 10px tetap mengenai window sidebar; jika CAD berjalan *as Administrator*, UIPI dapat membatasi `GetAsyncKeyState` — jangan jalankan sidebar sebagai Admin).
+  * **Draft di Memori & Anti Fokus Tersangkut (F1):** angkat state teks **Quick-Add** dan **inline edit** (`taskId` + teks) ke `App.tsx` (hanya memori, bukan input subtask; jika task inline edit hilang setelah sync → buang draft + toast). Auto-close hanya ditahan jika ketikan terakhir `< 1.5s` (`TYPING_GRACE_MS`) **atau** draft non-kosong (fokus di input kosong tidak lagi menahan auto-close).
+  * **Tombol `Escape` Bertingkat:** gunakan satu handler pusat (atau fase *capture* + `stopPropagation`, abaikan `isComposing` & `repeat`): Lapis 1 tutup menu/popover/inline-subtask/inline-edit → Lapis 2 blur Quick-Add → Lapis 3 tutup panel (kecuali di-Pin).
+* **Mode Fokus (F9):** dapat diaktifkan manual dari tray (*1 jam* / *Sampai dimatikan*) dan **otomatis aktif saat fullscreen/presentasi** (`SHQueryUserNotificationState`), disimpan sebagai `AtomicBool` di `WindowCtrlState`. Saat aktif: hover-peek & popup Wake mati, notch redup, titik perubahan diam; hotkey & klik notch tetap berfungsi.
+* **Quick Capture + Clipboard (F2 + F3):** hotkey global **`Alt + Shift + N`** (gagal register tidak menghentikan startup) membuka bar 1 baris lebar **`368px`** sejajar Y notch (digeser masuk work-area bila perlu), default mode **To-Do** ke `lastUsedProjectId`. Membaca clipboard **hanya saat hotkey ditekan** dan prefill jika teks ≤ **500 karakter** (langsung terseleksi). `Enter` kirim, `Esc` batal — keduanya me-restore fokus ke aplikasi sebelumnya.
+* **System Tray Icon:** *Buka/Tutup Sidebar*, *Mode Fokus (1 jam / Sampai dimatikan)*, *Reset posisi notch*, *Sync Sekarang*, *Login Ulang Google*, dan *Quit*.
 
 ### B. Tampilan UI, Dark Bento Grid, Notes/To-Do & Completed Cleanup
 * **Header Bento Ringkas & Ikon Solid Lingkaran:**
@@ -39,19 +48,22 @@
   * **Tanpa panel Calendar** di dalam sidebar agar fokus penuh pada Catatan & To-Do.
 * **Baris Kategori Dinamis + Tab `Completed` Pipih:**
   * Menampilkan tile **`Semua`** diikuti setiap **Google Task List** secara dinamis, **teks saja tanpa ikon**; **semua kotak kategori diberi warna** *muted pastel* masing-masing (persisten di `projectColors` pada `cache.json`, dapat diubah lewat klik kanan kotak kategori).
-  * Di paling kanan terdapat **kategori `Completed Task` berukuran pipih** yang hanya menampilkan **ikon centang** (tanpa teks).
-* **Feed Bento Grid 2 Kolom (Checklist Catatan, Subtask & Right-Click Menu):**
+  * Jika jumlah Google Task Lists **> 3**, baris kategori mendukung **scroll horizontal nyaman** (`overflow-x-auto` + konversi *mouse wheel* vertikal `onWheel` ke `scrollLeft += deltaY`), sedangkan **tombol pipih `Completed Task` (ikon centang saja) tetap di luar area scroll / menempel di ujung kanan**.
+* **Feed Bento Grid 2 Kolom (Checklist Catatan, Subtask, Inline Edit, Snooze & Auto-Link):**
   * **100% Google Tasks** sebagai *single source of truth*, dengan **warna setiap kartu mengikuti warna kategori/project-nya** agar langsung terbaca di tab `Semua`:
-    * **Kartu Catatan (`Note`, `col-span-2`):** item dengan `notes`. Memiliki **tombol checklist** di kiri atas, label kategori, judul, isi catatan, **subtasks interaktif** (centang & tombol `×` hapus satuan saat hover/focus), serta tombol lingkaran solid `Copy` dan `Trash` saat hover/focus.
-    * **Kartu To-Do (`Task`, `col-span-1`):** item tanpa `notes`. Memiliki checklist + judul + **subtasks interaktif** (centang & hapus satuan) + badge tanggal ringkas (`Hari ini`/`Terlewat`) + label kategori, serta tombol `Trash` saat hover/focus.
-  * **Right-Click Context Menu & Inline Subtask:** klik kanan pada kartu mana pun membuka menu aksi cepat (*Tandai Selesai / Kembalikan*, *Tambah Subtask*, *Salin Teks*, *Hapus*). Klik *Tambah Subtask* memunculkan **input inline tipis di dalam kartu** (*auto-focus*, `Enter` langsung simpan & kosongkan input untuk tambah beruntun, `Esc` atau klik di luar untuk tutup).
+    * **Kartu Catatan (`Note`, `col-span-2`):** item dengan `notes`. Memiliki **tombol checklist** di kiri atas, label kategori, judul, isi catatan dengan **Auto-Link URL** (`https://`/`http://`, strip tanda baca ujung, buka di browser default via `tauri-plugin-opener` melalui `tauriApi.ts`) serta **Path File Link (F6)** (`X:\...` dan `\\server\...`, path berspasi hanya jika dikutip; aksi **hanya *reveal* di Explorer** lewat `revealItemInDir`, tidak pernah membuka/menjalankan file), **subtasks interaktif** (lingkaran = toggle selesai, teks judul = double-click edit, tombol `×` hapus satuan saat hover/focus), serta tombol lingkaran solid `Copy` dan `Trash` saat hover/focus.
+    * **Kartu To-Do (`Task`, `col-span-1`):** item tanpa `notes`. Memiliki checklist + judul + **subtasks interaktif** + badge tanggal ringkas (`Hari ini`/`Terlewat`) + label kategori, serta tombol `Trash` saat hover/focus.
+  * **Right-Click Context Menu, Snooze (F4), Inline Subtask & Inline Edit Cepat:**
+    * Klik kanan pada kartu membuka menu aksi cepat (*Tandai Selesai / Kembalikan*, *Edit*, **Snooze**: *Hari ini* / *Besok* / *Senin depan* / *Tanpa tanggal* khusus kartu Catatan & To-Do bukan subtask via `update_task.due`, *Tambah Subtask*, *Salin Teks*, *Hapus*).
+    * **Inline Edit Cepat:** *double-click* pada kartu Catatan, To-Do, atau judul Subtask (handler `dblclick` mengabaikan target `a, button, input, textarea`) atau klik kanan → *Edit* membuka editor inline. Catatan memakai **1 `<textarea>` menyatu** (baris 1 = judul, sisanya = `notes` — **jangan** pakai `parseNoteQuickAdd`), `Enter` simpan, `Shift+Enter` baris baru, *blur* simpan jika berubah, hanya `Esc` yang membuang. Semantik `notes`: `None` = jangan sentuh, `""` = hapus (Note → To-Do); jangan kirim `status`; tunda sync selama editor terbuka; 404 saat edit online → hapus lokal + beri tahu. Batas input `maxLength`: judul **1024**, notes **8192**.
+    * **Inline Subtask:** klik *Tambah Subtask* memunculkan input inline tipis (*auto-focus*, `Enter` simpan & kosongkan untuk tambah beruntun, `Esc`/klik luar tutup).
   * **Auto-Delete 7 Hari & Manual Delete:** item di tab `Completed Task` otomatis dihapus permanen dari Google Tasks hanya jika memiliki timestamp `completed` valid > **7 hari** dan sedang online/terautentikasi; juga bisa dihapus manual kapan saja (+ banner **Undo 3 detik** untuk penghapusan item aktif).
   * **Complete dengan Overlay Ikon Undo 3 Detik di Kartu:** saat Catatan atau To-Do dicentang selesai di daftar aktif, kartu **tidak langsung hilang** — seluruh kartu diblok overlay gelap dengan **ikon Undo besar (tanpa teks, berwarna sesuai warna kartu)** selama **3 detik** (klik di mana saja pada kartu tersebut untuk membatalkan) sebelum dipindahkan ke `Completed Task` dan dikirim ke Google Tasks.
-  * **Quick-Add Multi-Mode (`Catatan` / `To-Do`) + Multi-Baris & Indikator Target Project:**
+  * **Quick-Add Multi-Mode (`Catatan` / `To-Do`) + Multi-Baris, Token Tanggal (F5) & Target Project:**
     * Saat berada di tab kategori spesifik, otomatis masuk ke kategori tersebut; saat berada di tab `Semua`/`Completed`, tampil **pill target project berwarna** (klik untuk mengganti list tujuan, default ke list terakhir dipakai / `@default`).
-    * **Mode To-Do:** 1 baris = To-Do biasa (*due date* hari ini); jika multi-baris (`Shift + Enter`), baris 1 = judul *parent task* dan baris ke-2 dst (otomatis *strip* awalan `"- "` / `"* "`) dibuat sebagai **subtasks** di Google Tasks.
-    * **Mode Catatan:** `Enter` kirim, `Shift + Enter` buat baris baru (baris 1 = `title`, sisanya = `notes`; jika 1 baris: 4–5 kata pertama = `title` dan seluruh teks = `notes`, tanpa *due date*).
-  * **Backend Google Tasks (`google_api.rs` & Offline Queue):** dukung parameter `parent` dan `notes` pada `create_task`, `showCompleted=true` + timestamp `completed` pada sync, serta auto-delete aman untuk item selesai > 7 hari.
+    * **Mode To-Do + Token Tanggal (F5):** 1 baris = To-Do biasa (*due date* hari ini); jika multi-baris (`Shift + Enter`), baris 1 = judul *parent task* dan baris ke-2 dst (otomatis *strip* awalan `"- "` / `"* "`) dibuat sebagai **subtasks** di Google Tasks. Token tanggal dikenali di **akhir baris pertama** (`hari ini`, `besok`, `lusa`, `+N`, `senin`–`minggu`, `tgl N`) dan menampilkan **pill tanggal** sebelum dikirim (klik pill untuk membatalkan token; parser murni di `tauriApi.ts` + unit test).
+    * **Mode Catatan:** `Enter` kirim, `Shift + Enter` buat baris baru (baris 1 = `title`, sisanya = `notes`; jika 1 baris: 4–5 kata pertama = `title` dan seluruh teks = `notes`, tanpa *due date*). Batas `maxLength` judul 1024 / notes 8192.
+  * **Backend Google Tasks (`google_api.rs` & Offline Queue):** dukung `parent` & `notes` pada `create_task`, `PATCH` `update_task` dengan field opsional `{ title?, notes?, due? }` (memegang `sync_lock()`), `showCompleted=true` + timestamp `completed` pada sync, serta auto-delete aman untuk item selesai > 7 hari.
   * **Animasi Smooth:** indikator hover halus di notch saat 300ms *charging*, transisi *cross-fade/glide* notch-ke-panel, serta animasi masuk bertahap (*staggered*) pada tiap kartu Bento hanya saat buka panel/ganti tab/tambah baru (`prefers-reduced-motion`-safe).
 
 ### C. Cache Lokal, Offline Write Queue & OAuth
@@ -60,11 +72,12 @@
   * Startup langsung membaca `cache.json` (tampil instan), lalu *sync* di latar belakang.
   * Auto-refresh setiap **2–3 menit** (**dijeda saat Windows *locked/sleep***, langsung *sync* otomatis saat *wake/unlock*).
   * Tersedia tombol ikon **Refresh** untuk *sync* manual kapan saja.
-* **Offline Write Queue (FIFO):**
-  * Mendukung **3 aksi** saat offline: **tambah tugas baru** (`createTask`), **centang selesai** (`completeTask`), dan **hapus permanen** (`deleteTask`).
-  * Saat kembali online, antrean dikirim berurutan (*last-write-wins*; jika tugas yang dicentang/dihapus sudah hilang di server / 404, item antrean dilewati tanpa dialog konflik).
-  * *Edge case:* jika tugas yang baru dibuat saat offline langsung dicentang selesai **atau dihapus** sebelum sempat *sync*, item langsung dibatalkan/dihapus dari antrean lokal.
-* **Token OAuth Expired (7 Hari):** Saat token mode *Testing* kedaluwarsa, tampilkan banner kecil **"Sesi Google habis — Login ulang"** di bagian atas sidebar tanpa menghapus isi `cache.json` maupun antrean offline.
+* **Offline Write Queue (FIFO) & Antrean Gagal (`failed_ops`, F10):**
+  * Mendukung aksi saat offline: **tambah tugas baru** (`createTask`), **ubah judul/catatan/due** (`updateTask { title?, notes?, due? }`, memegang `sync_lock()`), **centang selesai / kembalikan** (`completeTask` / `uncompleteTask`), dan **hapus permanen** (`deleteTask`).
+  * Saat kembali online, antrean dikirim berurutan (*last-write-wins* + remap `temp_id -> real_id` mencakup `UpdateTask` pada `flush_offline_queue_with`, `enqueue_delete`, `remap_offline_op_ids`, dan `apply_pending_offline_ops`; jika 404, item antrean dilewati tanpa dialog konflik).
+  * **Antrean Gagal (F10):** error server permanen HTTP **`400` / `403` / `413` / `422`** (bukan auth/404/network) memindahkan op tersebut ke `failed_ops` di `cache.json` agar antrean berikutnya tetap lanjut. `StatusBar` menampilkan banner **"N perubahan gagal"** dengan aksi **Coba lagi** / **Buang** (tanpa layar detail per-op); item lokal (termasuk dari Quick Capture) tetap tampil dengan tanda *"gagal sinkron"* sampai diputuskan.
+  * *Edge case:* jika tugas yang baru dibuat saat offline langsung dicentang selesai **atau dihapus** sebelum sempat *sync*, item (beserta antrean `updateTask`/subtask turunannya bila dihapus) dibatalkan/dihapus dari antrean lokal.
+* **Token OAuth:** Mode *Testing* kedaluwarsa setiap 7 hari (tampil banner **"Sesi Google habis — Login ulang"** tanpa menghapus `cache.json`/antrean). Sebelum Fase 8, pengguna mengubah OAuth Consent Screen ke ***In production*** (pemakaian pribadi) agar token tidak lagi kedaluwarsa tiap 7 hari (layar *"unverified app"* hanya muncul sekali saat login).
 
 ---
 
@@ -74,23 +87,22 @@ Struktur kode dibagi ketat per tanggung jawab agar saat menambah fitur atau memp
 ```text
 src-tauri/src/
 ├── lib.rs           # Wiring saja (register command, plugin, tray); tanpa logika bisnis
-├── models.rs        # Kontrak tipe data internal (Project, TaskItem, CalendarEvent, OfflineOp, AppCache)
-├── window_ctrl.rs   # Semua perilaku Win32/window: notch 20px↔350px, DPI, focus-optional expand, Pin, hotkey
+├── models.rs        # Kontrak tipe data internal (Project, TaskItem, OfflineOp, FailedOp, AppCache)
+├── window_ctrl.rs   # Win32/window: notch 22×144↔378px (drag Y + tinggi adaptif), SetWinEventHook + restore fokus CAD, poll klik luar 30ms, Mode Fokus, Pin, hotkey Alt+Shift+T & Alt+Shift+N
 ├── power_watch.rs   # Deteksi sleep/wake/lock/unlock Windows -> trigger auto-popup & pause/resume sync
-├── storage.rs       # Baca/tulis atomik cache.json & tokens.json di %APPDATA%, projectColors, plus Offline Queue
-├── google_auth.rs   # Alur OAuth2 lokal (credentials.json), refresh token, deteksi sesi 7 hari expired
-└── google_api.rs    # Klien tipis Google Tasks & Calendar API (termasuk create/complete/delete)
+├── storage.rs       # Baca/tulis atomik cache.json & tokens.json di %APPDATA%, projectColors, notchYRatio, Offline Queue & failed_ops
+├── google_auth.rs   # Alur OAuth2 lokal (credentials.json), refresh token, deteksi sesi expired
+└── google_api.rs    # Klien tipis Google Tasks API (sync, create, update PATCH {title?,notes?,due?}, complete/uncomplete, delete, prune 7 hari)
 
 src/
 ├── types.ts         # Tipe TypeScript yang selaras dengan models.rs
 ├── lib/
-│   └── tauriApi.ts  # Satu-satunya gerbang invoke()/listen() ke Tauri
+│   └── tauriApi.ts  # Satu-satunya gerbang invoke()/listen()/openUrl()/revealItemInDir() ke Tauri + pure helpers (parser tanggal, URL/path)
 ├── components/
-│   ├── ProjectList.tsx     # Kotak project berwarna + preset picker, daftar tugas, centang/hapus+Undo, animasi mikro
-│   ├── QuickAdd.tsx        # Input 1 baris + pemilih project
-│   ├── CalendarDrawer.tsx  # Panel Calendar hari ini (tertutup default, buka saat diklik, icon-first)
-│   └── StatusBar.tsx       # Top-bar 1 baris icon-first (status ringkas + Refresh/Pin/Tutup) & banner OAuth/error
-└── App.tsx          # Komposisi layout, notch+badge, Hybrid Liquid Morph, dan logika timer hover/auto-close/Pin
+│   ├── ProjectList.tsx     # Kategori scroll horizontal (`>3`) + Completed, Bento Note/To-Do cards, inline edit, Snooze, auto-link & path link, subtasks, context menu
+│   ├── QuickAdd.tsx        # Input multi-mode Note/To-Do, Shift+Enter, token tanggal + pill, target project pill (draft di App.tsx)
+│   └── StatusBar.tsx       # Header Bento ringkas (tanggal + status + 3 ikon solid) & banner Wake/OAuth/failed_ops/error
+└── App.tsx          # Komposisi layout, notch (urgensi+titik perubahan+drag), Quick Capture bar, draft state, Esc pusat, & timer hover/auto-close/Pin
 ```
 
 **Keuntungan batas modul ini:**
@@ -103,14 +115,14 @@ src/
 
 | Aspek | Kelebihan (Plus) | Risiko & Kekurangan (Minus) |
 | :--- | :--- | :--- |
-| **Performa & Biaya** | Sangat ringan di RAM; **nol biaya API AI** karena memanfaatkan langganan Claude/Antigravity via MCP. | Token login Google Cloud mode *Testing* otomatis kedaluwarsa setiap **7 hari** (wajib klik login ulang via banner). |
+| **Performa & Biaya** | Ringan & **nol biaya API AI** (memanfaatkan langganan AI via MCP). OAuth *In production* menghapus batas login ulang 7 hari. | Proses WebView2 dapat melebihi target ideal 25–40 MB; wajib ukur RAM pada build release sebelum Fase 8 (opsi: `MemoryUsageTargetLevel = Low` saat collapsed). |
 | **Proses Vibecoding** | Struktur modular membatasi *blast radius* saat AI mengedit kode. | *Compiler* Rust sangat ketat; AI rentan mencampur sintaks Tauri v1 vs v2 sehingga berisiko terjebak *error loop*. |
 | **Perilaku Windows** | Resize fisik notch 20px↔350px + Hybrid CSS Liquid Morph + *opaque glass* CSS tanpa DWM Acrylic mencegah konflik klik CAD/3D dan menjaga beban GPU tetap nol. | *Update* Windows atau multi-monitor kompleks tetap berpotensi memengaruhi *event* wake/DPI. |
 | **Maintenance** | Data tetap aman di Google + `cache.json` lokal sehingga tetap bisa dipakai saat offline. | *Offline write queue* menambah satu lapisan state lokal yang wajib diuji dengan baik. |
 
 ---
 
-## 5. Peta Jalan Pengerjaan (7 Fase Bertahap)
+## 5. Peta Jalan Pengerjaan (8 Fase Bertahap)
 
 ### Fase 1: Google Cloud & MCP Server (Tanpa Coding) — *(Selesai)*
 1. Buat proyek baru di `console.cloud.google.com`.
@@ -138,20 +150,47 @@ src/
 3. Aktifkan *auto-refresh* 2–3 menit (jeda saat *locked/sleep*, *sync* otomatis saat *wake/unlock*) + tombol Refresh manual.
 4. Aktifkan *offline write queue* (FIFO untuk tambah & centang selesai, termasuk pembatalan tugas offline yang langsung dicentang).
 
-### Fase 5: UI/UX Overhaul & Peek Workflow — *(Siap Dikerjakan)*
+### Fase 5: UI/UX Overhaul & Peek Workflow — *(Selesai)*
 *Kerjakan satu sub-fitur per commit:*
 1. **5.1 Notch, Peek Tanpa Curi Fokus, Auto-Close 1.5s & Pin** (`window_ctrl.rs`, `tauriApi.ts`, `App.tsx`): ganti strip `4px × 250px` menjadi notch `~20px × ~88px` + badge angka *overdue + hari ini*; dukung `expand_sidebar(focus)` agar hover tidak mencuri fokus; tambah auto-close 1.5 detik saat mouse keluar (jeda saat mengetik) dan mode Pin yang menahan semua auto-close.
 2. **5.2 Opaque Glass, Hybrid Liquid Morph & Top-Bar Icon-First** (`package.json` `lucide-react`, `App.css`, `App.tsx`, `StatusBar.tsx`, `QuickAdd.tsx`, `CalendarDrawer.tsx`): hapus judul *"See Task"*, gabungkan header + status menjadi 1 baris tipis *icon-first* (Refresh, Pin, Tutup), terapkan *CSS Opaque/Smoked Glass*, dan animasi *Hybrid Snap + CSS Liquid Morph* dari titik tengah notch saat buka & tutup.
 3. **5.3 Kotak Project Berwarna** (`models.rs`, `storage.rs`, `lib.rs`, `types.ts`, `tauriApi.ts`, `ProjectList.tsx`): simpan `projectColors` di `cache.json` lewat command targeted `set_project_color`; ubah tiap section project menjadi kotakan/card berwarna dengan popover palet 6–8 warna preset dari titik warna di header kotak.
 4. **5.4 Task Trash + Undo 3 Detik + Animasi Mikro** (`models.rs`, `storage.rs`, `google_api.rs`, `lib.rs`, `types.ts`, `tauriApi.ts`, `ProjectList.tsx`, `App.tsx`): tambah endpoint `DELETE` Google Tasks & operasi `deleteTask` di FIFO offline queue (termasuk pembatalan task offline yang langsung dihapus); tombol ikon tong sampah saat hover baris dengan 1-klik animasi buang + banner **Undo 3 detik** sebelum commit; serta animasi mikro halus untuk *add*, *done*, dan *trash*.
 
-### Fase 6: Dark Bento Grid & Notes Overhaul — *(Siap Dikerjakan — Hasil `/grill-me`)*
+### Fase 6: Dark Bento Grid & Notes Overhaul — *(Selesai)*
 *Kerjakan satu sub-fitur per commit:*
 1. **6.1 Notch Hitam Ramping (`22×144` inkl. Concave Fillets) & Floating Gap `10px`** (`window_ctrl.rs`, `tauri.conf.json`, `tauriApi.ts`, `App.tsx`): ubah ukuran collapsed window menjadi `22×144` (`22×116` badan notch hitam `#16171a` + `14px` concave fillets atas-bawah, ikon solid + angka task aktif), sembunyikan notch saat panel terbuka, ubah expanded width menjadi `378px` (`368px` panel + `10px` gap mengambang), dan tambah animasi charging hover 300ms + glide transisi smooth.
 2. **6.2 Dark Bento Layout, Checklist Catatan, Subtask, Right-Click Menu & Tab `Completed` (Auto-Delete 7 Hari)** (`models.rs`, `google_api.rs`, `storage.rs`, `App.css`, `App.tsx`, `StatusBar.tsx`, `ProjectList.tsx`): tema Dark Bento borderless/shadowless (`#16171a`, `gap-1.5`), header ringkas (hapus judul app + hilangkan Calendar), tombol ikon solid lingkaran, kategori teks-only berwarna + tab `Completed` pipih (ikon centang saja) di paling kanan, checklist di setiap catatan, subtask interaktif, right-click context menu, staggered card animations, dan auto-delete item selesai > 7 hari + hapus manual.
 3. **6.3 Quick-Add Multi-Mode (`Note` vs `To-Do`), Inline Subtask & Multi-Line `Shift+Enter`** (`QuickAdd.tsx`, `ProjectList.tsx`, `App.tsx`, `google_api.rs`, `storage.rs`, `tauriApi.ts`): toggle mode Catatan/To-Do (tombol lingkaran solid), `Enter` kirim, `Shift+Enter` baris baru (Catatan: baris 1 = judul, sisanya = `notes` atau 4–5 kata pertama; To-Do: baris 1 = *parent task*, baris 2+ *strip* `"- "`/`"* "` = subtasks via `parent`), input inline subtask di dalam kartu (`Enter` beruntun, `Esc`/klik luar tutup), serta unit test parser & auto-delete 7 hari.
 
-### Fase 7: Build Permanen & Startup
+### Fase 7: CAD Focus Ergonomics, Quick Capture & Polish — *(Siap Dikerjakan — Hasil Second Opinion & `/grill-me`)*
+*Kerjakan satu sub-fitur per commit secara berurutan (7.1 → 7.5):*
+1. **7.1 Focus CAD, Klik Luar 30ms, Esc Pusat, F1 Draft & F9 Mode Fokus** (`window_ctrl.rs`, `Cargo.toml`, `tauriApi.ts`, `App.tsx`, `QuickAdd.tsx`, `ProjectList.tsx`):
+   - `SetWinEventHook(EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS)` mencatat HWND asing terakhir (abaikan shell/taskbar); `SetForegroundWindow(prev)` saat collapse non-blur hanya jika foreground masih sidebar & `IsWindow(prev)`, setelah `is_open = false`.
+   - Polling Win32 ringan **30ms** (`GetAsyncKeyState` + `GetCursorPos` tanpa bit LSB, aktif hanya saat `is_open && !is_pinned`, kecualikan taskbar/tray / tunggu mouse-up, cegah `contextmenu` bawaan WebView2) + handler klik gap `10px` (ikut restore fokus).
+   - **F1 Draft di Memori:** angkat draft Quick-Add & inline edit (`taskId` + teks) ke `App.tsx` (bukan subtask); auto-close hanya ditahan jika ketikan `< 1.5s` atau draft non-kosong.
+   - **Esc Bertingkat Pusat** (abaikan `isComposing` & `repeat`, `stopPropagation`).
+   - **F9 Mode Fokus:** menu tray (*1 jam* / *Sampai dimatikan*) + deteksi fullscreen/presentasi (`SHQueryUserNotificationState`), `AtomicBool` di `WindowCtrlState` (matikan hover-peek & Wake popup, redupkan notch, hotkey & klik notch tetap jalan).
+2. **7.2 Inline Edit (`UpdateTask`), F4 Snooze, Auto-Link URL, F6 Path Link & Scroll Kategori** (`models.rs`, `storage.rs`, `google_api.rs`, `lib.rs`, `types.ts`, `tauriApi.ts`, `ProjectList.tsx`, `App.tsx`):
+   - `update_task` (`PATCH` Google Tasks) + `OfflineOp::UpdateTask { title?, notes?, due? }` memegang `sync_lock()`, termasuk remap/hapus di `flush_offline_queue_with`, `enqueue_delete`, `remap_offline_op_ids`, dan `apply_pending_offline_ops`; tunda sync selama editor terbuka; 404 saat edit online → hapus lokal + beri tahu.
+   - Inline edit double-click / klik kanan → *Edit* untuk Catatan (1 `<textarea>`, baris 1 = judul, sisanya = `notes`; blur simpan jika berubah, `Esc` batal), To-Do, & Subtask (pisahkan lingkaran toggle vs judul edit; `dblclick` abaikan `a, button, input, textarea`).
+   - **F4 Snooze** di menu klik kanan (*Hari ini*, *Besok*, *Senin depan*, *Tanpa tanggal*) untuk Catatan & To-Do via `update_task.due`.
+   - **Auto-Link URL** (`https://`/`http://`) via `openUrl` & **F6 Path File Link** (`X:\...`, `\\server\...`, dikutip jika berspasi) via `revealItemInDir` (`tauri-plugin-opener` melalui `tauriApi.ts`) + unit test parser.
+   - **Scroll horizontal kategori** (`> 3`) dengan `onWheel` (`scrollLeft += deltaY`), `Completed` tetap di luar area scroll.
+3. **7.3 F10 Antrean Gagal (`failed_ops`) & `maxLength`** (`models.rs`, `storage.rs`, `google_api.rs`, `lib.rs`, `types.ts`, `tauriApi.ts`, `StatusBar.tsx`, `QuickAdd.tsx`, `ProjectList.tsx`, `App.tsx`):
+   - HTTP `400/403/413/422` memindahkan op ke `failed_ops` di `cache.json` agar antrean lanjut; banner `StatusBar` ("N perubahan gagal" → *Coba lagi* / *Buang*); item lokal (termasuk Quick Capture) tetap tampil bertanda *"gagal sinkron"* sampai diputuskan; terapkan `maxLength` (judul 1024, notes 8192) + unit test Rust.
+4. **7.4 F2+F3 Quick Capture (`Alt+Shift+N`) + Clipboard & F5 Token Tanggal** (`window_ctrl.rs`, `lib.rs`, `tauriApi.ts`, `QuickAdd.tsx`, `App.tsx`, `tests/frontend-helpers.test.ts`):
+   - Hotkey `Alt+Shift+N` membuka bar 1 baris `368px` sejajar Y notch (masuk work-area), default To-Do ke `lastUsedProjectId`, prefill clipboard (dibaca hanya saat hotkey ditekan, ≤ 500 karakter, terseleksi), `Enter` kirim / `Esc` batal + restore fokus CAD.
+   - **F5 Token Tanggal** mode To-Do di akhir baris 1 (`hari ini`, `besok`, `lusa`, `+N`, `senin`–`minggu`, `tgl N`) dengan pill pratinjau klik-untuk-batal + unit test parser murni.
+5. **7.5 F7 Badge Urgensi + Titik Perubahan & F8 Geser Notch + Tinggi Panel Adaptif** (`models.rs`, `storage.rs`, `window_ctrl.rs`, `lib.rs`, `types.ts`, `tauriApi.ts`, `App.tsx`, `App.css`):
+   - **F7:** warna angka urgensi (merah/kuning/netral) + titik berdenyut perubahan eksternal (selisih snapshot sync; hilang saat panel dibuka/Peek + sorot singkat kartu berubah; diam saat Mode Fokus / `prefers-reduced-motion`).
+   - **F8:** tahan klik kiri ±400ms → drag vertikal notch (batas 15% atas/bawah work-area, simpan rasio 0–1 di `cache.json`, tray *Reset posisi notch*) + tinggi panel adaptif (`min 320px`, `maks 80%` work-area, tetap di tengah, dihitung ulang saat buka & ganti tab via `set_panel_height`).
+
+### Langkah Manual Sebelum Fase 8
+* Ubah Google Cloud OAuth Consent Screen ke ***In production*** (pemakaian pribadi) agar token tidak lagi kedaluwarsa setiap 7 hari.
+* Uji manual pada CAD (*elevated* vs normal) dan ukur konsumsi RAM pada build release.
+
+### Fase 8: Build Permanen & Startup
 1. Jalankan `npm run tauri build` untuk mengompilasi `.exe` mandiri.
 2. Tekan `Win + R` -> ketik `shell:startup` -> letakkan *shortcut* `.exe` di folder tersebut agar otomatis berjalan saat Windows menyala.
 

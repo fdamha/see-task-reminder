@@ -3,8 +3,10 @@ import { describe, it } from "node:test";
 import {
   countActiveTasks,
   daysUntilAutoDelete,
+  hasActiveDraftOrTyping,
   parseNoteQuickAdd,
   parseTodoQuickAdd,
+  resolveEscapeAction,
   resolveProjectColorId,
   shouldPauseAutoClose,
   transitionMorphPhase,
@@ -184,6 +186,144 @@ describe("parseTodoQuickAdd", () => {
         title: "Revisi denah CAD lantai 2",
         subtasks: ["Grid AS 1-4", "Potongan B-B", "Elevasi tangga"],
       }
+    );
+  });
+});
+
+describe("hasActiveDraftOrTyping", () => {
+  it("returns false when idle with empty draft even if an input was focused", () => {
+    assert.equal(
+      hasActiveDraftOrTyping({
+        nowMs: 5000,
+        lastKeystrokeAt: 0,
+        quickAddText: "   ",
+        editingDraft: null,
+      }),
+      false
+    );
+    assert.equal(
+      hasActiveDraftOrTyping({
+        nowMs: 5000,
+        lastKeystrokeAt: 3500,
+        quickAddText: "",
+        editingDraft: null,
+      }),
+      false
+    );
+  });
+
+  it("returns true within 1.5s typing grace or when quickAdd or editing draft is non-empty", () => {
+    assert.equal(
+      hasActiveDraftOrTyping({
+        nowMs: 5000,
+        lastKeystrokeAt: 3501,
+        quickAddText: "",
+        editingDraft: null,
+      }),
+      true
+    );
+    assert.equal(
+      hasActiveDraftOrTyping({
+        nowMs: 5000,
+        lastKeystrokeAt: 0,
+        quickAddText: "Draft catatan",
+        editingDraft: null,
+      }),
+      true
+    );
+    assert.equal(
+      hasActiveDraftOrTyping({
+        nowMs: 5000,
+        lastKeystrokeAt: 0,
+        quickAddText: "",
+        editingDraft: { taskId: "t-1", text: "Edit" },
+      }),
+      true
+    );
+  });
+});
+
+describe("resolveEscapeAction", () => {
+  it("ignores Escape when closed, composing, repeating, or pinned with no inner layer", () => {
+    assert.equal(
+      resolveEscapeAction({
+        isOpen: false,
+        isComposing: false,
+        repeat: false,
+        hasOpenOverlay: true,
+        isQuickAddFocused: true,
+        isPinned: false,
+      }),
+      "ignore"
+    );
+    assert.equal(
+      resolveEscapeAction({
+        isOpen: true,
+        isComposing: true,
+        repeat: false,
+        hasOpenOverlay: true,
+        isQuickAddFocused: true,
+        isPinned: false,
+      }),
+      "ignore"
+    );
+    assert.equal(
+      resolveEscapeAction({
+        isOpen: true,
+        isComposing: false,
+        repeat: true,
+        hasOpenOverlay: true,
+        isQuickAddFocused: true,
+        isPinned: false,
+      }),
+      "ignore"
+    );
+    assert.equal(
+      resolveEscapeAction({
+        isOpen: true,
+        isComposing: false,
+        repeat: false,
+        hasOpenOverlay: false,
+        isQuickAddFocused: false,
+        isPinned: true,
+      }),
+      "ignore"
+    );
+  });
+
+  it("resolves layers in strict order: overlay -> blur quick-add -> close panel", () => {
+    assert.equal(
+      resolveEscapeAction({
+        isOpen: true,
+        isComposing: false,
+        repeat: false,
+        hasOpenOverlay: true,
+        isQuickAddFocused: true,
+        isPinned: true,
+      }),
+      "close-overlay"
+    );
+    assert.equal(
+      resolveEscapeAction({
+        isOpen: true,
+        isComposing: false,
+        repeat: false,
+        hasOpenOverlay: false,
+        isQuickAddFocused: true,
+        isPinned: true,
+      }),
+      "blur-quick-add"
+    );
+    assert.equal(
+      resolveEscapeAction({
+        isOpen: true,
+        isComposing: false,
+        repeat: false,
+        hasOpenOverlay: false,
+        isQuickAddFocused: false,
+        isPinned: false,
+      }),
+      "close-panel"
     );
   });
 });

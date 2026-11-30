@@ -39,6 +39,7 @@ pub fn run() {
             window_ctrl::get_sidebar_open,
             window_ctrl::set_pinned,
             window_ctrl::get_pinned,
+            window_ctrl::get_focus_mode,
             storage::load_cache,
             storage::save_cache,
             storage::set_project_color,
