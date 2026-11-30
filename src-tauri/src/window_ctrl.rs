@@ -647,6 +647,28 @@ fn close_quick_capture_inner(app: &AppHandle, restore_focus: bool) -> Result<boo
     Ok(false)
 }
 
+fn collapse_if_unpinned_or_qc(app: &AppHandle) {
+    let state = app.state::<WindowCtrlState>();
+    if state.is_quick_capture() {
+        let _ = close_quick_capture_inner(app, false);
+    } else if state.should_collapse_on_blur() {
+        let _ = set_sidebar_open_inner(app, false, false, false);
+    }
+}
+
+fn schedule_blur_collapse(app: &AppHandle) {
+    let state = app.state::<WindowCtrlState>();
+    if !state.should_collapse_on_blur() {
+        return;
+    }
+    // Record immediately so a tray left-click that triggered this blur won't bounce-reopen.
+    state.record_blur_collapse();
+    let app_for_main = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        collapse_if_unpinned_or_qc(&app_for_main);
+    });
+}
+
 pub fn toggle_sidebar_inner(app: &AppHandle) -> Result<bool, String> {
     let state = app.state::<WindowCtrlState>();
     let is_open = state.is_open();
@@ -670,14 +692,8 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     let app_handle = app.handle().clone();
     window.on_window_event(move |event| match event {
         WindowEvent::Focused(false) => {
-            let state = app_handle.state::<WindowCtrlState>();
-            if state.is_quick_capture() {
-                state.record_blur_collapse();
-                let _ = close_quick_capture_inner(&app_handle, false);
-            } else if state.should_collapse_on_blur() {
-                state.record_blur_collapse();
-                let _ = set_sidebar_open_inner(&app_handle, false, false, false);
-            }
+            // Defer geometry/emit off WM_KILLFOCUS so TrackPopupMenu/SetForegroundWindow never re-enters WndProc.
+            schedule_blur_collapse(&app_handle);
         }
         WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
             if let Some(win) = app_handle.get_webview_window(MAIN_WINDOW_LABEL) {
@@ -715,6 +731,46 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     Ok(())
+}
+
+fn handle_tray_menu_event(app: &AppHandle, id: &str) {
+    match id {
+        TRAY_TOGGLE_ID => {
+            let _ = toggle_sidebar_inner(app);
+        }
+        TRAY_FOCUS_1H_ID => {
+            let state = app.state::<WindowCtrlState>();
+            let (next_mode, active) =
+                state.toggle_manual_focus_at(ManualFocusMode::OneHour, Instant::now());
+            sync_tray_focus_checkmarks(next_mode);
+            let _ = app.emit(EVENT_FOCUS_MODE_CHANGED, active);
+        }
+        TRAY_FOCUS_INDEF_ID => {
+            let state = app.state::<WindowCtrlState>();
+            let (next_mode, active) =
+                state.toggle_manual_focus_at(ManualFocusMode::UntilOff, Instant::now());
+            sync_tray_focus_checkmarks(next_mode);
+            let _ = app.emit(EVENT_FOCUS_MODE_CHANGED, active);
+        }
+        TRAY_RESET_NOTCH_ID => {
+            let state = app.state::<WindowCtrlState>();
+            let ratio = state.set_notch_y_ratio_mem(DEFAULT_NOTCH_Y_RATIO);
+            let _ = crate::storage::save_notch_y_ratio(ratio);
+            if !state.is_open() {
+                redock_current(app);
+            }
+        }
+        TRAY_SYNC_ID => {
+            let _ = app.emit(EVENT_TRAY_SYNC_NOW, ());
+        }
+        TRAY_RELOGIN_ID => {
+            let _ = app.emit(EVENT_TRAY_RELOGIN_GOOGLE, ());
+        }
+        TRAY_QUIT_ID => {
+            app.exit(0);
+        }
+        _ => {}
+    }
 }
 
 fn setup_tray(app: &App) -> tauri::Result<()> {
@@ -776,42 +832,13 @@ fn setup_tray(app: &App) -> tauri::Result<()> {
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id.as_ref() {
-            TRAY_TOGGLE_ID => {
-                let _ = toggle_sidebar_inner(app);
-            }
-            TRAY_FOCUS_1H_ID => {
-                let state = app.state::<WindowCtrlState>();
-                let (next_mode, active) =
-                    state.toggle_manual_focus_at(ManualFocusMode::OneHour, Instant::now());
-                sync_tray_focus_checkmarks(next_mode);
-                let _ = app.emit(EVENT_FOCUS_MODE_CHANGED, active);
-            }
-            TRAY_FOCUS_INDEF_ID => {
-                let state = app.state::<WindowCtrlState>();
-                let (next_mode, active) =
-                    state.toggle_manual_focus_at(ManualFocusMode::UntilOff, Instant::now());
-                sync_tray_focus_checkmarks(next_mode);
-                let _ = app.emit(EVENT_FOCUS_MODE_CHANGED, active);
-            }
-            TRAY_RESET_NOTCH_ID => {
-                let state = app.state::<WindowCtrlState>();
-                let ratio = state.set_notch_y_ratio_mem(DEFAULT_NOTCH_Y_RATIO);
-                let _ = crate::storage::save_notch_y_ratio(ratio);
-                if !state.is_open() {
-                    redock_current(app);
-                }
-            }
-            TRAY_SYNC_ID => {
-                let _ = app.emit(EVENT_TRAY_SYNC_NOW, ());
-            }
-            TRAY_RELOGIN_ID => {
-                let _ = app.emit(EVENT_TRAY_RELOGIN_GOOGLE, ());
-            }
-            TRAY_QUIT_ID => {
-                app.exit(0);
-            }
-            _ => {}
+        .on_menu_event(|app, event| {
+            // Post off tray WndProc/TrackPopupMenu so window/menu/exit calls never re-enter Win32 modal loops.
+            let app_for_main = app.clone();
+            let id = event.id.clone();
+            let _ = app.run_on_main_thread(move || {
+                handle_tray_menu_event(&app_for_main, id.as_ref());
+            });
         })
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
@@ -820,7 +847,10 @@ fn setup_tray(app: &App) -> tauri::Result<()> {
                 ..
             } = event
             {
-                let _ = toggle_sidebar_inner(tray.app_handle());
+                let app_for_main = tray.app_handle().clone();
+                let _ = tray.app_handle().run_on_main_thread(move || {
+                    let _ = toggle_sidebar_inner(&app_for_main);
+                });
             }
         });
 
@@ -984,9 +1014,9 @@ mod win32 {
     };
 
     use super::{
-        close_quick_capture_inner, filter_clipboard_prefill, is_fullscreen_notification_state,
-        is_ignored_foreground_class, is_taskbar_or_tray_class, set_sidebar_open_inner,
-        WindowCtrlState, EVENT_FOCUS_MODE_CHANGED, FOCUS_POLL_INTERVAL, MAIN_WINDOW_LABEL,
+        filter_clipboard_prefill, is_fullscreen_notification_state, is_ignored_foreground_class,
+        is_taskbar_or_tray_class, schedule_blur_collapse, WindowCtrlState,
+        EVENT_FOCUS_MODE_CHANGED, FOCUS_POLL_INTERVAL, MAIN_WINDOW_LABEL,
         OUTSIDE_CLICK_POLL_INTERVAL,
     };
 
@@ -1207,12 +1237,7 @@ mod win32 {
                                 });
                             if should_collapse {
                                 drop(guard);
-                                state.record_blur_collapse();
-                                if state.is_quick_capture() {
-                                    let _ = close_quick_capture_inner(&app, false);
-                                } else {
-                                    let _ = set_sidebar_open_inner(&app, false, false, false);
-                                }
+                                schedule_blur_collapse(&app);
                                 guard = lock.lock().unwrap_or_else(|p| p.into_inner());
                             }
                         }
@@ -1336,6 +1361,24 @@ mod tests {
 
         assert!(!state.set_pinned(false));
         assert!(!state.is_pinned());
+        assert!(state.should_collapse_on_blur());
+    }
+
+    #[test]
+    fn blur_collapse_debounce_prevents_immediate_tray_reopen() {
+        let state = WindowCtrlState::default();
+        assert!(!state.collapsed_by_blur_recently());
+
+        state.swap_open(true);
+        assert!(state.should_collapse_on_blur());
+
+        state.record_blur_collapse();
+        assert!(state.collapsed_by_blur_recently());
+
+        state.swap_open(false);
+        assert!(!state.should_collapse_on_blur());
+
+        state.swap_quick_capture(true);
         assert!(state.should_collapse_on_blur());
     }
 
