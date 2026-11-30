@@ -683,14 +683,20 @@ function App() {
 
   const handleAddNote = useCallback(
     async (projectId: string, rawText: string): Promise<boolean> => {
-      const { title, notes } = parseNoteQuickAdd(rawText);
+      const { title, notes, subtasks } = parseNoteQuickAdd(rawText);
       if (!cacheRef.current || !title) {
         return false;
       }
       const prevTaskIds = new Set(cacheRef.current.tasks.map((t) => t.id));
       setErrorMessage(null);
       try {
-        const result = await createTask(projectId, title, null, notes, null);
+        const result = await createTask(
+          projectId,
+          title,
+          null,
+          notes || null,
+          null
+        );
         const addedTask = [...result.cache.tasks]
           .reverse()
           .find((t) => !prevTaskIds.has(t.id));
@@ -698,6 +704,19 @@ function App() {
           highlightRecentTask(addedTask.id);
         }
         applyWriteResult(result);
+
+        if (addedTask && subtasks.length > 0) {
+          for (const subTitle of subtasks) {
+            const subRes = await createTask(
+              projectId,
+              subTitle,
+              null,
+              null,
+              addedTask.id
+            );
+            applyWriteResult(subRes);
+          }
+        }
         return true;
       } catch (err) {
         handleApiError("Gagal menyimpan catatan baru", err);

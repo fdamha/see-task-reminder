@@ -154,27 +154,59 @@ describe("parseNoteQuickAdd", () => {
       {
         title: "Pastikan pintu airlock pakai interlock",
         notes: "Pastikan pintu airlock pakai interlock mekanis hari ini",
+        subtasks: [],
       }
     );
     assert.deepEqual(parseNoteQuickAdd("Catatan singkat"), {
       title: "Catatan singkat",
       notes: "Catatan singkat",
+      subtasks: [],
     });
   });
 
-  it("splits first line as title and remaining lines as notes for multi-line input", () => {
+  it("splits first line as title and remaining lines as notes for multi-line input without bullets", () => {
     assert.deepEqual(
       parseNoteQuickAdd("Isolasi Zona B\r\nCek ducting HEPA H14\r\nKoordinasi ME"),
       {
         title: "Isolasi Zona B",
         notes: "Cek ducting HEPA H14\nKoordinasi ME",
+        subtasks: [],
       }
     );
     assert.deepEqual(parseNoteQuickAdd("Judul saja\n   \n  "), {
       title: "Judul saja",
       notes: "Judul saja",
+      subtasks: [],
     });
-    assert.deepEqual(parseNoteQuickAdd("   "), { title: "", notes: "" });
+    assert.deepEqual(parseNoteQuickAdd("   "), {
+      title: "",
+      notes: "",
+      subtasks: [],
+    });
+  });
+
+  it("extracts - and * bullet lines as subtasks alongside body notes", () => {
+    assert.deepEqual(
+      parseNoteQuickAdd(
+        "Nyobain Subtask Nih\r\nJadi mau aku coba kek\r\n- Subtask 1\r\n  * Subtask 2  "
+      ),
+      {
+        title: "Nyobain Subtask Nih",
+        notes: "Jadi mau aku coba kek",
+        subtasks: ["Subtask 1", "Subtask 2"],
+      }
+    );
+  });
+
+  it("sets notes to empty string when lines 2+ contain only bullet subtasks", () => {
+    assert.deepEqual(
+      parseNoteQuickAdd("Belanja mingguan\n- Susu\n* Roti tawar"),
+      {
+        title: "Belanja mingguan",
+        notes: "",
+        subtasks: ["Susu", "Roti tawar"],
+      }
+    );
   });
 });
 

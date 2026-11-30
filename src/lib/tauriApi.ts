@@ -485,19 +485,34 @@ export async function reloginGoogle(current: AppCache): Promise<AppCache> {
   };
 }
 
-export function parseNoteQuickAdd(raw: string): { title: string; notes: string } {
+export function parseNoteQuickAdd(raw: string): {
+  title: string;
+  notes: string;
+  subtasks: string[];
+} {
   const trimmed = raw.trim();
   if (!trimmed) {
-    return { title: "", notes: "" };
+    return { title: "", notes: "", subtasks: [] };
   }
   const lines = trimmed.split(/\r?\n/);
   if (lines.length > 1) {
     const title = lines[0].trim();
-    const rest = lines.slice(1).join("\n").trim();
-    return { title, notes: rest.length > 0 ? rest : title };
+    const noteLines: string[] = [];
+    const subtasks: string[] = [];
+    for (const line of lines.slice(1)) {
+      const bulletMatch = line.trim().match(/^[-*]\s+(.+)/);
+      if (bulletMatch) {
+        subtasks.push(bulletMatch[1].trim());
+      } else {
+        noteLines.push(line);
+      }
+    }
+    const rest = noteLines.join("\n").trim();
+    const notes = rest.length > 0 ? rest : subtasks.length > 0 ? "" : title;
+    return { title, notes, subtasks };
   }
   const title = trimmed.split(/\s+/).slice(0, 5).join(" ");
-  return { title, notes: trimmed };
+  return { title, notes: trimmed, subtasks: [] };
 }
 
 export function parseTodoQuickAdd(raw: string): {
