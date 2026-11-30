@@ -6,18 +6,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use chrono::{DateTime, Local, NaiveDate, SecondsFormat, TimeZone, Utc};
+use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::google_auth::{self, AuthError};
-use crate::models::{AppCache, CalendarEvent, OfflineOp, Project, TaskItem, WriteResult};
+use crate::models::{AppCache, OfflineOp, Project, TaskItem, WriteResult};
 use crate::storage;
 
 const TASKS_BASE_URL: &str = "https://tasks.googleapis.com/tasks/v1";
-const CALENDAR_PRIMARY_EVENTS_URL: &str =
-    "https://www.googleapis.com/calendar/v3/calendars/primary/events";
 const UNTITLED_FALLBACK: &str = "(Tanpa judul)";
 const MAX_PAGES: usize = 50;
 const COMPLETED_AUTO_DELETE_DAYS: i64 = 7;
@@ -115,30 +113,6 @@ struct GoogleTask {
     completed: Option<String>,
     deleted: Option<bool>,
     hidden: Option<bool>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GoogleCalendarEventsResponse {
-    #[serde(default)]
-    items: Vec<GoogleCalendarEvent>,
-    next_page_token: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct GoogleCalendarEvent {
-    id: Option<String>,
-    summary: Option<String>,
-    status: Option<String>,
-    start: Option<GoogleCalendarDateTime>,
-    end: Option<GoogleCalendarDateTime>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GoogleCalendarDateTime {
-    date: Option<String>,
-    date_time: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -294,95 +268,6 @@ fn parse_tasks_page(
     Ok((tasks, non_empty_trimmed(page.next_page_token.as_deref())))
 }
 
-fn parse_calendar_events_page<Tz: TimeZone>(
-    body: &str,
-    today: NaiveDate,
-    tz: &Tz,
-) -> Result<(Vec<CalendarEvent>, Option<String>), ApiError>
-where
-    Tz::Offset: fmt::Display,
-{
-    let page: GoogleCalendarEventsResponse = serde_json::from_str(body)
-        .map_err(|_| ApiError::Other("Respons Google Calendar tidak valid.".to_string()))?;
-
-    let mut events = Vec::new();
-    for item in page.items {
-        if item.status.as_deref() == Some("cancelled") {
-            continue;
-        }
-        let Some(id) = non_empty_trimmed(item.id.as_deref()) else {
-            continue;
-        };
-        let Some(start) = item.start else {
-            continue;
-        };
-        let title = title_or_fallback(item.summary.as_deref());
-
-        if let Some(start_date_str) = non_empty_trimmed(start.date.as_deref()) {
-            // Google Calendar uses exclusive end dates for all-day events, so yesterday's event can overlap timeMin.
-            if let Ok(start_date) = NaiveDate::parse_from_str(&start_date_str, "%Y-%m-%d") {
-                if start_date > today {
-                    continue;
-                }
-            }
-            if let Some(end_date_str) = item
-                .end
-                .as_ref()
-                .and_then(|e| non_empty_trimmed(e.date.as_deref()))
-            {
-                if let Ok(end_date) = NaiveDate::parse_from_str(&end_date_str, "%Y-%m-%d") {
-                    if end_date <= today {
-                        continue;
-                    }
-                }
-            }
-            events.push(CalendarEvent {
-                id,
-                title,
-                start_time: String::new(),
-                end_time: String::new(),
-                all_day: true,
-            });
-            continue;
-        }
-
-        if let Some(start_dt_str) = non_empty_trimmed(start.date_time.as_deref()) {
-            let Ok(start_dt) = DateTime::parse_from_rfc3339(&start_dt_str) else {
-                continue;
-            };
-            let start_time = start_dt.with_timezone(tz).format("%H:%M").to_string();
-            let end_time = item
-                .end
-                .as_ref()
-                .and_then(|e| non_empty_trimmed(e.date_time.as_deref()))
-                .and_then(|s| DateTime::parse_from_rfc3339(&s).ok())
-                .map(|dt| dt.with_timezone(tz).format("%H:%M").to_string())
-                .unwrap_or_default();
-
-            events.push(CalendarEvent {
-                id,
-                title,
-                start_time,
-                end_time,
-                all_day: false,
-            });
-        }
-    }
-
-    Ok((events, non_empty_trimmed(page.next_page_token.as_deref())))
-}
-
-fn local_midnight(date: NaiveDate) -> DateTime<Local> {
-    let naive = date
-        .and_hms_opt(0, 0, 0)
-        .expect("midnight is always a valid NaiveDateTime");
-    Local
-        .from_local_datetime(&naive)
-        .earliest()
-        .or_else(|| Local.from_local_datetime(&naive).latest())
-        .unwrap_or_else(Local::now)
-}
-
 fn tasks_list_url(project_id: &str, task_id: Option<&str>) -> Result<Url, ApiError> {
     let mut url = Url::parse(&format!("{TASKS_BASE_URL}/lists"))
         .map_err(|_| ApiError::Other("URL dasar Google Tasks tidak valid.".to_string()))?;
@@ -476,53 +361,16 @@ async fn fetch_tasks_for_list_remote(
     Ok(tasks)
 }
 
-async fn fetch_today_calendar_events_remote(token: &str) -> Result<Vec<CalendarEvent>, ApiError> {
-    let today = Local::now().date_naive();
-    let tomorrow = today.succ_opt().unwrap_or(today);
-    let time_min = local_midnight(today).to_rfc3339();
-    let time_max = local_midnight(tomorrow).to_rfc3339();
-
-    let mut events = Vec::new();
-    let mut page_token: Option<String> = None;
-
-    for _ in 0..MAX_PAGES {
-        let mut url = Url::parse(CALENDAR_PRIMARY_EVENTS_URL)
-            .map_err(|_| ApiError::Other("URL Google Calendar tidak valid.".to_string()))?;
-        {
-            let mut query = url.query_pairs_mut();
-            query.append_pair("singleEvents", "true");
-            query.append_pair("orderBy", "startTime");
-            query.append_pair("timeMin", &time_min);
-            query.append_pair("timeMax", &time_max);
-            query.append_pair("maxResults", "100");
-            if let Some(ref pt) = page_token {
-                query.append_pair("pageToken", pt);
-            }
-        }
-
-        let body = send_authed_get(token, url).await?;
-        let (batch, next_token) = parse_calendar_events_page(&body, today, &Local)?;
-        events.extend(batch);
-        match next_token {
-            Some(next) => page_token = Some(next),
-            None => break,
-        }
-    }
-
-    Ok(events)
-}
-
 async fn fetch_all_google_data_remote(
     token: &str,
-) -> Result<(Vec<Project>, Vec<TaskItem>, Vec<CalendarEvent>), ApiError> {
+) -> Result<(Vec<Project>, Vec<TaskItem>), ApiError> {
     let projects = fetch_task_lists_remote(token).await?;
     let mut tasks = Vec::new();
     for project in &projects {
         let list_tasks = fetch_tasks_for_list_remote(token, &project.id).await?;
         tasks.extend(list_tasks);
     }
-    let calendar_events = fetch_today_calendar_events_remote(token).await?;
-    Ok((projects, tasks, calendar_events))
+    Ok((projects, tasks))
 }
 
 pub(crate) async fn create_task_remote(
@@ -803,8 +651,15 @@ where
             Err(ApiError::NotFound(_)) => {
                 storage::update_cache_in_dir(dir, |cache| {
                     storage::remove_offline_op(&mut cache.offline_queue, &op);
-                    if let OfflineOp::CreateTask { temp_id, .. } = &op {
-                        storage::remove_task_and_children(&mut cache.tasks, temp_id);
+                    match &op {
+                        OfflineOp::CreateTask { temp_id, .. } => {
+                            storage::drop_queued_child_creates(&mut cache.offline_queue, temp_id);
+                            storage::remove_task_and_children(&mut cache.tasks, temp_id);
+                        }
+                        OfflineOp::DeleteTask { task_id, .. } => {
+                            storage::drop_queued_child_creates(&mut cache.offline_queue, task_id);
+                        }
+                        _ => {}
                     }
                 })
                 .map_err(ApiError::Other)?;
@@ -827,9 +682,11 @@ async fn prune_expired_completed_tasks_with<F, Fut>(
     F: FnMut(String, String) -> Fut,
     Fut: Future<Output = Result<(), ApiError>>,
 {
-    let active_parent_ids: std::collections::HashSet<String> = tasks
+    let protected_parent_ids: std::collections::HashSet<String> = tasks
         .iter()
-        .filter(|t| !t.completed)
+        .filter(|t| {
+            !t.completed || !is_completed_older_than_days(t.completed_at.as_deref(), now, days)
+        })
         .map(|t| t.id.clone())
         .collect();
 
@@ -839,9 +696,9 @@ async fn prune_expired_completed_tasks_with<F, Fut>(
             if !t.completed || !is_completed_older_than_days(t.completed_at.as_deref(), now, days) {
                 return false;
             }
-            // Keep completed subtasks whose parent task is still active.
+            // Keep completed subtasks while their parent is still active or within the retention window.
             match t.parent_id.as_deref() {
-                Some(parent_id) => !active_parent_ids.contains(parent_id),
+                Some(parent_id) => !protected_parent_ids.contains(parent_id),
                 None => true,
             }
         })
@@ -849,8 +706,13 @@ async fn prune_expired_completed_tasks_with<F, Fut>(
         .collect();
 
     for (project_id, task_id) in expired {
-        if delete_remote(project_id, task_id.clone()).await.is_ok() {
-            storage::remove_task_and_children(tasks, &task_id);
+        if !tasks.iter().any(|t| t.id == task_id) {
+            continue;
+        }
+        match delete_remote(project_id, task_id.clone()).await {
+            Ok(()) => storage::remove_task_and_children(tasks, &task_id),
+            Err(ApiError::Network(_) | ApiError::AuthExpired(_)) => break,
+            Err(_) => {}
         }
     }
 }
@@ -971,6 +833,7 @@ where
     match delete_remote(project_id.clone(), task_id.clone()).await {
         Ok(()) => {
             let cache = storage::update_cache_in_dir(dir, |cache| {
+                storage::drop_queued_child_creates(&mut cache.offline_queue, &task_id);
                 storage::remove_task_and_children(&mut cache.tasks, &task_id);
                 cache.auth_expired = false;
             })?;
@@ -1050,7 +913,7 @@ pub async fn sync_google_data() -> Result<AppCache, String> {
     .await
     .map_err(|e| e.to_string())?;
 
-    let (projects, mut tasks, calendar_events) =
+    let (projects, mut tasks) =
         with_auth_retry(|token| async move { fetch_all_google_data_remote(&token).await })
             .await
             .map_err(|e| e.to_string())?;
@@ -1077,7 +940,6 @@ pub async fn sync_google_data() -> Result<AppCache, String> {
         storage::apply_pending_offline_ops(&mut tasks, &cache.offline_queue);
         cache.projects = projects;
         cache.tasks = tasks;
-        cache.calendar_events = calendar_events;
         cache.last_synced_at = Some(synced_at);
         cache.auth_expired = false;
     })
@@ -1294,7 +1156,6 @@ pub async fn delete_task(project_id: String, task_id: String) -> Result<WriteRes
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::FixedOffset;
 
     #[test]
     fn parse_task_lists_maps_projects_and_fallback_title() {
@@ -1438,68 +1299,6 @@ mod tests {
         assert!(!is_completed_older_than_days(Some(""), now, 7));
         assert!(!is_completed_older_than_days(Some("   "), now, 7));
         assert!(!is_completed_older_than_days(Some("not-a-date"), now, 7));
-    }
-
-    #[test]
-    fn parse_calendar_events_converts_timezones_and_filters_all_day_and_cancelled() {
-        let wib = FixedOffset::east_opt(7 * 3600).expect("UTC+7");
-        let today = NaiveDate::from_ymd_opt(2026, 11, 28).expect("valid date");
-
-        let json = r#"{
-            "items": [
-                {
-                    "id": "evt-timed",
-                    "summary": "Review 3D",
-                    "status": "confirmed",
-                    "start": { "dateTime": "2026-11-28T03:00:00Z" },
-                    "end": { "dateTime": "2026-11-28T04:30:00Z" }
-                },
-                {
-                    "id": "evt-allday-today",
-                    "summary": "",
-                    "status": "confirmed",
-                    "start": { "date": "2026-11-28" },
-                    "end": { "date": "2026-11-29" }
-                },
-                {
-                    "id": "evt-allday-yesterday",
-                    "summary": "Acara kemarin",
-                    "status": "confirmed",
-                    "start": { "date": "2026-11-27" },
-                    "end": { "date": "2026-11-28" }
-                },
-                {
-                    "id": "evt-cancelled",
-                    "summary": "Dibatalkan",
-                    "status": "cancelled",
-                    "start": { "dateTime": "2026-11-28T05:00:00Z" },
-                    "end": { "dateTime": "2026-11-28T06:00:00Z" }
-                }
-            ]
-        }"#;
-
-        let (events, next_token) =
-            parse_calendar_events_page(json, today, &wib).expect("parse calendar");
-        assert_eq!(next_token, None);
-        assert_eq!(
-            events,
-            vec![
-                CalendarEvent {
-                    id: "evt-timed".to_string(),
-                    title: "Review 3D".to_string(),
-                    start_time: "10:00".to_string(),
-                    end_time: "11:30".to_string(),
-                    all_day: false,
-                },
-                CalendarEvent {
-                    id: "evt-allday-today".to_string(),
-                    title: UNTITLED_FALLBACK.to_string(),
-                    start_time: String::new(),
-                    end_time: String::new(),
-                    all_day: true,
-                },
-            ]
-        );
     }
 
     #[test]
@@ -2246,6 +2045,226 @@ mod tests {
             .find(|t| t.id == "google-child-888")
             .expect("remapped child in cache");
         assert_eq!(child.parent_id.as_deref(), Some("google-parent-777"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn delete_parent_online_and_flush_404_drop_queued_offline_child_creates() {
+        let dir = make_temp_dir("delete_parent_drops_child_queue");
+        let mut cache = AppCache::default();
+        cache.tasks.push(TaskItem {
+            id: "remote-parent-1".to_string(),
+            project_id: "list-1".to_string(),
+            title: "Parent remote".to_string(),
+            notes: None,
+            due_date: None,
+            parent_id: None,
+            completed: false,
+            completed_at: None,
+        });
+        cache.tasks.push(TaskItem {
+            id: "offline-child-1".to_string(),
+            project_id: "list-1".to_string(),
+            title: "Child offline".to_string(),
+            notes: None,
+            due_date: None,
+            parent_id: Some("remote-parent-1".to_string()),
+            completed: false,
+            completed_at: None,
+        });
+        storage::enqueue_create(
+            &mut cache.offline_queue,
+            "offline-child-1".to_string(),
+            "list-1".to_string(),
+            "Child offline".to_string(),
+            None,
+            None,
+            Some("remote-parent-1".to_string()),
+        );
+        storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
+
+        let res = tauri::async_runtime::block_on(delete_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            "remote-parent-1".to_string(),
+            |_, _| async { Ok(()) },
+        ))
+        .expect("online parent delete");
+
+        assert!(!res.queued_offline);
+        assert!(res.cache.tasks.is_empty());
+        assert!(res.cache.offline_queue.is_empty());
+
+        // Also verify 404 on CreateTask during flush drops queued children of that failed parent.
+        let mut flush_cache = AppCache::default();
+        storage::enqueue_create(
+            &mut flush_cache.offline_queue,
+            "offline-parent-404".to_string(),
+            "missing-list".to_string(),
+            "Parent 404".to_string(),
+            None,
+            None,
+            None,
+        );
+        storage::enqueue_create(
+            &mut flush_cache.offline_queue,
+            "offline-child-404".to_string(),
+            "missing-list".to_string(),
+            "Child 404".to_string(),
+            None,
+            None,
+            Some("offline-parent-404".to_string()),
+        );
+        storage::save_cache_to_dir(&dir, &flush_cache).expect("save flush seed");
+
+        let mut calls = 0usize;
+        let flush_res = tauri::async_runtime::block_on(flush_offline_queue_with(&dir, |_op| {
+            calls += 1;
+            async { Err(ApiError::NotFound("Not Found".to_string())) }
+        }));
+        assert!(flush_res.is_ok());
+        assert_eq!(calls, 1);
+        let after_flush = storage::load_cache_from_dir(&dir).expect("reload after flush");
+        assert!(after_flush.offline_queue.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prune_preserves_old_subtask_of_recently_completed_parent_and_breaks_on_network_error() {
+        let now = DateTime::parse_from_rfc3339("2026-11-29T12:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let mut tasks = vec![
+            TaskItem {
+                id: "recent-parent".to_string(),
+                project_id: "list-1".to_string(),
+                title: "Parent selesai 2h lalu".to_string(),
+                notes: None,
+                due_date: None,
+                parent_id: None,
+                completed: true,
+                completed_at: Some("2026-11-27T12:00:00Z".to_string()),
+            },
+            TaskItem {
+                id: "old-sub-of-recent-parent".to_string(),
+                project_id: "list-1".to_string(),
+                title: "Subtask selesai 10h lalu".to_string(),
+                notes: None,
+                due_date: None,
+                parent_id: Some("recent-parent".to_string()),
+                completed: true,
+                completed_at: Some("2026-11-19T00:00:00Z".to_string()),
+            },
+            TaskItem {
+                id: "expired-1".to_string(),
+                project_id: "list-1".to_string(),
+                title: "Expired 1".to_string(),
+                notes: None,
+                due_date: None,
+                parent_id: None,
+                completed: true,
+                completed_at: Some("2026-11-18T00:00:00Z".to_string()),
+            },
+            TaskItem {
+                id: "expired-2".to_string(),
+                project_id: "list-1".to_string(),
+                title: "Expired 2".to_string(),
+                notes: None,
+                due_date: None,
+                parent_id: None,
+                completed: true,
+                completed_at: Some("2026-11-17T00:00:00Z".to_string()),
+            },
+        ];
+
+        let mut attempted = Vec::new();
+        tauri::async_runtime::block_on(prune_expired_completed_tasks_with(
+            &mut tasks,
+            now,
+            7,
+            |_pid, tid| {
+                attempted.push(tid);
+                async { Err(ApiError::Network("offline".to_string())) }
+            },
+        ));
+
+        // Stops on first Network error and never targets the protected subtask.
+        assert_eq!(attempted, vec!["expired-1"]);
+        assert!(tasks.iter().any(|t| t.id == "recent-parent"));
+        assert!(tasks.iter().any(|t| t.id == "old-sub-of-recent-parent"));
+        assert!(tasks.iter().any(|t| t.id == "expired-1"));
+        assert!(tasks.iter().any(|t| t.id == "expired-2"));
+
+        // When online, expired items are pruned while the old subtask of recent-parent stays.
+        let mut deleted = Vec::new();
+        tauri::async_runtime::block_on(prune_expired_completed_tasks_with(
+            &mut tasks,
+            now,
+            7,
+            |_pid, tid| {
+                deleted.push(tid);
+                async { Ok(()) }
+            },
+        ));
+        assert_eq!(deleted, vec!["expired-1", "expired-2"]);
+        let remaining: Vec<&str> = tasks.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(remaining, vec!["recent-parent", "old-sub-of-recent-parent"]);
+    }
+
+    #[test]
+    fn create_subtask_under_offline_parent_queues_locally_without_remote_call() {
+        let dir = make_temp_dir("subtask_under_offline_parent");
+        let mut cache = AppCache::default();
+        storage::enqueue_create(
+            &mut cache.offline_queue,
+            "offline-parent-1".to_string(),
+            "list-1".to_string(),
+            "Parent offline".to_string(),
+            Some("2026-11-29".to_string()),
+            None,
+            None,
+        );
+        cache.tasks.push(TaskItem {
+            id: "offline-parent-1".to_string(),
+            project_id: "list-1".to_string(),
+            title: "Parent offline".to_string(),
+            notes: None,
+            due_date: Some("2026-11-29".to_string()),
+            parent_id: None,
+            completed: false,
+            completed_at: None,
+        });
+        storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
+
+        let mut remote_called = false;
+        let res = tauri::async_runtime::block_on(create_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            "Subtask cepat".to_string(),
+            None,
+            None,
+            Some("offline-parent-1".to_string()),
+            |_, _, _, _, _| {
+                remote_called = true;
+                async { Err(ApiError::Other("should not be called".to_string())) }
+            },
+        ))
+        .expect("queue subtask under offline parent");
+
+        assert!(!remote_called);
+        assert!(res.queued_offline);
+        assert_eq!(res.cache.offline_queue.len(), 2);
+        assert_eq!(res.cache.tasks.len(), 2);
+        assert!(matches!(
+            &res.cache.offline_queue[1],
+            OfflineOp::CreateTask {
+                title,
+                parent_id: Some(pid),
+                ..
+            } if title == "Subtask cepat" && pid == "offline-parent-1"
+        ));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

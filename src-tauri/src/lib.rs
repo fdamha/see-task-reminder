@@ -41,7 +41,6 @@ pub fn run() {
             window_ctrl::get_pinned,
             storage::load_cache,
             storage::save_cache,
-            storage::set_project_expanded,
             storage::set_project_color,
             google_auth::google_login,
             google_auth::get_auth_status,

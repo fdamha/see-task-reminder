@@ -96,9 +96,10 @@ export function getLocalDateString(offsetDays = 0): string {
 }
 
 export function countActiveTasks(tasks: TaskItem[]): number {
+  const allIds = new Set(tasks.map((t) => t.id));
   let count = 0;
   for (const task of tasks) {
-    if (!task.completed && !task.parentId) {
+    if (!task.completed && (!task.parentId || !allIds.has(task.parentId))) {
       count += 1;
     }
   }
@@ -157,23 +158,6 @@ export function daysUntilAutoDelete(
   }
   const elapsedDays = Math.max(0, Math.floor((nowMs - completedMs) / 86_400_000));
   return Math.max(1, retentionDays - elapsedDays);
-}
-
-export function countOverdueAndTodayTasks(
-  tasks: TaskItem[],
-  today = getLocalDateString(0)
-): number {
-  let count = 0;
-  for (const task of tasks) {
-    if (task.completed || !task.dueDate) {
-      continue;
-    }
-    const dueDay = task.dueDate.slice(0, 10);
-    if (dueDay.length === 10 && dueDay <= today) {
-      count += 1;
-    }
-  }
-  return count;
 }
 
 export type MorphPhase = "closed" | "open" | "closing";
@@ -347,17 +331,6 @@ export function deleteTask(
   taskId: string
 ): Promise<WriteResult> {
   return invoke<WriteResult>("delete_task", { projectId, taskId });
-}
-
-export function toggleProjectExpanded(
-  current: AppCache,
-  projectId: string
-): Promise<AppCache> {
-  const currentlyOpen = current.expandedProjects[projectId] ?? true;
-  return invoke<AppCache>("set_project_expanded", {
-    projectId,
-    expanded: !currentlyOpen,
-  });
 }
 
 export function setProjectColor(

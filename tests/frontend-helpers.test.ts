@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   countActiveTasks,
-  countOverdueAndTodayTasks,
   daysUntilAutoDelete,
   parseNoteQuickAdd,
   parseTodoQuickAdd,
@@ -27,35 +26,20 @@ function makeTask(overrides: Partial<TaskItem> = {}): TaskItem {
 }
 
 describe("countActiveTasks", () => {
-  it("counts all incomplete top-level tasks regardless of due date or notes", () => {
+  it("counts all incomplete top-level tasks and orphan active subtasks", () => {
     const tasks: TaskItem[] = [
       makeTask({ id: "todo-due", dueDate: "2026-11-28" }),
       makeTask({ id: "note-no-due", notes: "Catatan penting", dueDate: null }),
       makeTask({ id: "future", dueDate: "2026-12-05" }),
       makeTask({ id: "subtask-1", parentId: "todo-due" }),
+      makeTask({ id: "orphan-subtask", parentId: "missing-parent" }),
+      makeTask({ id: "done-orphan", parentId: "missing-parent", completed: true }),
       makeTask({ id: "done-1", completed: true }),
       makeTask({ id: "done-2", notes: "Selesai", completed: true }),
     ];
 
-    assert.equal(countActiveTasks(tasks), 3);
+    assert.equal(countActiveTasks(tasks), 4);
     assert.equal(countActiveTasks([]), 0);
-  });
-});
-
-describe("countOverdueAndTodayTasks", () => {
-  it("counts active overdue and today tasks only", () => {
-    const today = "2026-11-28";
-    const tasks: TaskItem[] = [
-      makeTask({ id: "overdue", dueDate: "2026-11-27" }),
-      makeTask({ id: "today", dueDate: "2026-11-28" }),
-      makeTask({ id: "today-iso", dueDate: "2026-11-28T00:00:00.000Z" }),
-      makeTask({ id: "future", dueDate: "2026-11-29" }),
-      makeTask({ id: "no-date", dueDate: null }),
-      makeTask({ id: "completed-overdue", dueDate: "2026-11-20", completed: true }),
-      makeTask({ id: "invalid-date", dueDate: "2026-11" }),
-    ];
-
-    assert.equal(countOverdueAndTodayTasks(tasks, today), 3);
   });
 });
 

@@ -100,18 +100,22 @@ pub fn has_pending_offline_create(queue: &[OfflineOp], task_id: &str) -> bool {
         .any(|op| matches!(op, OfflineOp::CreateTask { temp_id, .. } if temp_id == task_id))
 }
 
+pub fn drop_queued_child_creates(queue: &mut Vec<OfflineOp>, parent_id: &str) {
+    queue.retain(|op| {
+        !matches!(
+            op,
+            OfflineOp::CreateTask { parent_id: Some(pid), .. } if pid == parent_id
+        )
+    });
+}
+
 fn remove_pending_offline_create(queue: &mut Vec<OfflineOp>, task_id: &str) -> bool {
     if let Some(pos) = queue.iter().position(|op| {
         matches!(op, OfflineOp::CreateTask { temp_id, .. } if temp_id == task_id)
     }) {
         queue.remove(pos);
         // Drop offline subtasks queued under this cancelled parent.
-        queue.retain(|op| {
-            !matches!(
-                op,
-                OfflineOp::CreateTask { parent_id: Some(pid), .. } if pid == task_id
-            )
-        });
+        drop_queued_child_creates(queue, task_id);
         true
     } else {
         false
@@ -184,6 +188,7 @@ pub fn enqueue_delete(queue: &mut Vec<OfflineOp>, project_id: String, task_id: S
         return;
     }
 
+    drop_queued_child_creates(queue, &task_id);
     queue.retain(|op| {
         !matches!(
             op,
@@ -266,16 +271,6 @@ pub fn apply_pending_offline_ops(tasks: &mut Vec<TaskItem>, queue: &[OfflineOp])
     }
 }
 
-pub fn set_project_expanded_in_dir(
-    dir: &Path,
-    project_id: String,
-    expanded: bool,
-) -> Result<AppCache, String> {
-    update_cache_in_dir(dir, |cache| {
-        cache.expanded_projects.insert(project_id, expanded);
-    })
-}
-
 const VALID_PROJECT_COLORS: &[&str] = &["blue", "sage", "amber", "coral", "plum", "teal"];
 
 fn is_valid_project_color(value: &str) -> bool {
@@ -320,12 +315,6 @@ pub fn save_cache(cache: AppCache) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn set_project_expanded(project_id: String, expanded: bool) -> Result<AppCache, String> {
-    let dir = app_data_dir()?;
-    set_project_expanded_in_dir(&dir, project_id, expanded)
-}
-
-#[tauri::command]
 pub fn set_project_color(project_id: String, color: Option<String>) -> Result<AppCache, String> {
     let dir = app_data_dir()?;
     set_project_color_in_dir(&dir, project_id, color)
@@ -334,7 +323,7 @@ pub fn set_project_color(project_id: String, color: Option<String>) -> Result<Ap
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{CalendarEvent, Project, TaskItem};
+    use crate::models::{Project, TaskItem};
     use std::collections::HashMap;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -371,13 +360,6 @@ mod tests {
                 parent_id: None,
                 completed: false,
                 completed_at: None,
-            }],
-            calendar_events: vec![CalendarEvent {
-                id: "e1".to_string(),
-                title: "Review desain".to_string(),
-                start_time: "10:00".to_string(),
-                end_time: "11:00".to_string(),
-                all_day: false,
             }],
             expanded_projects: expanded,
             project_colors: HashMap::new(),
@@ -729,34 +711,46 @@ mod tests {
     }
 
     #[test]
-    fn set_project_expanded_preserves_tasks_and_offline_queue() {
-        let dir = make_temp_dir("set_project_expanded");
-        let seed = AppCache {
-            tasks: vec![TaskItem {
-                id: "remote-1".to_string(),
-                project_id: "p1".to_string(),
-                title: "Keep me".to_string(),
-                notes: None,
-                due_date: None,
-                parent_id: None,
-                completed: false,
-                completed_at: None,
-            }],
-            offline_queue: vec![OfflineOp::CompleteTask {
-                project_id: "p1".to_string(),
-                task_id: "remote-9".to_string(),
-            }],
-            ..AppCache::default()
-        };
-        save_cache_to_dir(&dir, &seed).expect("save seed cache");
+    fn deleting_remote_parent_drops_queued_offline_child_creates() {
+        let mut queue = Vec::new();
+        enqueue_create(
+            &mut queue,
+            "offline-sub-1".to_string(),
+            "p1".to_string(),
+            "Subtask offline".to_string(),
+            None,
+            None,
+            Some("remote-parent-1".to_string()),
+        );
+        enqueue_create(
+            &mut queue,
+            "offline-other".to_string(),
+            "p1".to_string(),
+            "Tugas lain".to_string(),
+            None,
+            None,
+            None,
+        );
 
-        let updated =
-            set_project_expanded_in_dir(&dir, "p1".to_string(), false).expect("toggle expanded");
-        assert_eq!(updated.expanded_projects.get("p1"), Some(&false));
-        assert_eq!(updated.tasks, seed.tasks);
-        assert_eq!(updated.offline_queue, seed.offline_queue);
+        enqueue_delete(&mut queue, "p1".to_string(), "remote-parent-1".to_string());
 
-        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(
+            queue,
+            vec![
+                OfflineOp::CreateTask {
+                    temp_id: "offline-other".to_string(),
+                    project_id: "p1".to_string(),
+                    title: "Tugas lain".to_string(),
+                    due_date: None,
+                    notes: None,
+                    parent_id: None,
+                },
+                OfflineOp::DeleteTask {
+                    project_id: "p1".to_string(),
+                    task_id: "remote-parent-1".to_string(),
+                },
+            ]
+        );
     }
 
     #[test]

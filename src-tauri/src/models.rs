@@ -24,16 +24,6 @@ pub struct TaskItem {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct CalendarEvent {
-    pub id: String,
-    pub title: String,
-    pub start_time: String,
-    pub end_time: String,
-    pub all_day: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum OfflineOp {
     #[serde(rename_all = "camelCase")]
@@ -69,7 +59,6 @@ pub enum OfflineOp {
 pub struct AppCache {
     pub projects: Vec<Project>,
     pub tasks: Vec<TaskItem>,
-    pub calendar_events: Vec<CalendarEvent>,
     pub expanded_projects: HashMap<String, bool>,
     #[serde(default)]
     pub project_colors: HashMap<String, String>,

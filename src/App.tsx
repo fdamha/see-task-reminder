@@ -105,6 +105,7 @@ function App() {
   const powerPausedRef = useRef<boolean>(false);
   const autoRefreshTimerRef = useRef<number | null>(null);
   const reloginInFlightRef = useRef<boolean>(false);
+  const clearCompletedInFlightRef = useRef<boolean>(false);
   const hoverTimerRef = useRef<number | null>(null);
   const mouseLeaveTimerRef = useRef<number | null>(null);
   const autoPopupTimerRef = useRef<number | null>(null);
@@ -452,12 +453,15 @@ function App() {
   }, []);
 
   const applyWriteResult = useCallback(
-    (result: { cache: AppCache; queuedOffline: boolean }) => {
+    (
+      result: { cache: AppCache; queuedOffline: boolean },
+      options?: { skipOnlineReset?: boolean }
+    ) => {
       applyCache(result.cache);
       if (result.queuedOffline) {
         setIsOffline(true);
         setErrorMessage(null);
-      } else if (!result.cache.authExpired) {
+      } else if (!result.cache.authExpired && !options?.skipOnlineReset) {
         setIsOffline(false);
       }
     },
@@ -590,20 +594,14 @@ function App() {
       setErrorMessage(null);
       try {
         const result = await completeTask(task.projectId, taskId);
-        applyCache(result.cache);
-        if (result.queuedOffline) {
-          setIsOffline(true);
-          setErrorMessage(null);
-        } else if (!result.cache.authExpired && !wasPendingOfflineCreate) {
-          setIsOffline(false);
-        }
+        applyWriteResult(result, { skipOnlineReset: wasPendingOfflineCreate });
       } catch (err) {
         handleApiError("Gagal menandai tugas selesai", err);
       } finally {
         flushPendingSync();
       }
     },
-    [applyCache, flushPendingSync, handleApiError]
+    [applyWriteResult, flushPendingSync, handleApiError]
   );
 
   const handleUncompleteTask = useCallback(
@@ -616,61 +614,56 @@ function App() {
       setErrorMessage(null);
       try {
         const result = await uncompleteTask(task.projectId, taskId);
-        applyCache(result.cache);
-        if (result.queuedOffline) {
-          setIsOffline(true);
-          setErrorMessage(null);
-        } else if (!result.cache.authExpired) {
-          setIsOffline(false);
-        }
+        applyWriteResult(result);
       } catch (err) {
         handleApiError("Gagal mengembalikan tugas", err);
       }
     },
-    [applyCache, handleApiError]
+    [applyWriteResult, handleApiError]
   );
 
   const handleToggleSubtask = useCallback(
     async (subtask: TaskItem) => {
+      const wasPendingOfflineCreate =
+        !subtask.completed &&
+        (cacheRef.current?.offlineQueue.some(
+          (op) => op.type === "createTask" && op.tempId === subtask.id
+        ) ??
+          false);
       setErrorMessage(null);
       try {
         const result = subtask.completed
           ? await uncompleteTask(subtask.projectId, subtask.id)
           : await completeTask(subtask.projectId, subtask.id);
-        applyCache(result.cache);
-        if (result.queuedOffline) {
-          setIsOffline(true);
-          setErrorMessage(null);
-        } else if (!result.cache.authExpired) {
-          setIsOffline(false);
-        }
+        applyWriteResult(result, { skipOnlineReset: wasPendingOfflineCreate });
       } catch (err) {
         handleApiError("Gagal memperbarui subtask", err);
       }
     },
-    [applyCache, handleApiError]
+    [applyWriteResult, handleApiError]
   );
 
   const handleDeleteSubtask = useCallback(
     async (subtask: TaskItem) => {
+      const wasPendingOfflineCreate =
+        cacheRef.current?.offlineQueue.some(
+          (op) => op.type === "createTask" && op.tempId === subtask.id
+        ) ?? false;
       setErrorMessage(null);
       try {
         const result = await deleteTask(subtask.projectId, subtask.id);
-        applyCache(result.cache);
-        if (result.queuedOffline) {
-          setIsOffline(true);
-          setErrorMessage(null);
-        } else if (!result.cache.authExpired) {
-          setIsOffline(false);
-        }
+        applyWriteResult(result, { skipOnlineReset: wasPendingOfflineCreate });
       } catch (err) {
         handleApiError("Gagal menghapus subtask", err);
       }
     },
-    [applyCache, handleApiError]
+    [applyWriteResult, handleApiError]
   );
 
   const handleClearCompleted = useCallback(async () => {
+    if (clearCompletedInFlightRef.current) {
+      return;
+    }
     const current = cacheRef.current;
     if (!current) {
       return;
@@ -682,22 +675,46 @@ function App() {
     if (completedTopLevel.length === 0) {
       return;
     }
+    clearCompletedInFlightRef.current = true;
     setErrorMessage(null);
-    let lastCache: AppCache | null = null;
-    for (const item of completedTopLevel) {
-      try {
-        const result = await deleteTask(item.projectId, item.id);
-        lastCache = result.cache;
-      } catch (err) {
-        handleApiError("Gagal membersihkan item selesai", err);
-        break;
+    let failed = false;
+    let lastResult: { cache: AppCache; queuedOffline: boolean } | null = null;
+    let anyQueuedOffline = false;
+    let allPendingOfflineCreate = true;
+    try {
+      for (const item of completedTopLevel) {
+        const wasPendingOfflineCreate =
+          cacheRef.current?.offlineQueue.some(
+            (op) => op.type === "createTask" && op.tempId === item.id
+          ) ?? false;
+        if (!wasPendingOfflineCreate) {
+          allPendingOfflineCreate = false;
+        }
+        try {
+          const result = await deleteTask(item.projectId, item.id);
+          lastResult = result;
+          if (result.queuedOffline) {
+            anyQueuedOffline = true;
+          }
+        } catch (err) {
+          failed = true;
+          handleApiError("Gagal membersihkan item selesai", err);
+          break;
+        }
       }
+      if (lastResult && isMountedRef.current) {
+        applyWriteResult(
+          { cache: lastResult.cache, queuedOffline: anyQueuedOffline },
+          { skipOnlineReset: allPendingOfflineCreate }
+        );
+        if (!failed) {
+          showToast("Semua item selesai dihapus");
+        }
+      }
+    } finally {
+      clearCompletedInFlightRef.current = false;
     }
-    if (lastCache && isMountedRef.current) {
-      applyCache(lastCache);
-      showToast("Semua item selesai dihapus");
-    }
-  }, [applyCache, handleApiError, showToast]);
+  }, [applyWriteResult, handleApiError, showToast]);
 
   const commitPendingDelete = useCallback(() => {
     if (undoTimerRef.current !== null) {
@@ -1032,11 +1049,14 @@ function App() {
         if (!open) {
           setFlushCompletesSignal((n) => n + 1);
           commitPendingDeleteRef.current();
+          hasPendingCompleteRef.current = false;
+          hasOpenMenuRef.current = false;
           isSidebarHoveredRef.current = false;
           isPinnedRef.current = false;
           setIsPinned(false);
           cancelMouseLeaveClose();
           cancelAutoPopup();
+          flushPendingSync();
         }
       }
     }).then((fn) => {
@@ -1132,6 +1152,7 @@ function App() {
     cancelMouseLeaveClose,
     clearCloseAnimTimer,
     clearHoverTimer,
+    flushPendingSync,
     handleRefresh,
     handleRelogin,
     runSync,

@@ -14,14 +14,6 @@ export interface TaskItem {
   completedAt: string | null;
 }
 
-export interface CalendarEvent {
-  id: string;
-  title: string;
-  startTime: string;
-  endTime: string;
-  allDay: boolean;
-}
-
 export type OfflineOp =
   | {
       type: "createTask";
@@ -51,7 +43,6 @@ export type OfflineOp =
 export interface AppCache {
   projects: Project[];
   tasks: TaskItem[];
-  calendarEvents: CalendarEvent[];
   expandedProjects: Record<string, boolean>;
   projectColors: Record<string, string>;
   lastUsedProjectId: string | null;

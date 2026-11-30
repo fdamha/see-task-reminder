@@ -165,7 +165,6 @@ export function ProjectList({
   const [pendingCompleteIds, setPendingCompleteIds] = useState<
     Record<string, boolean>
   >({});
-  const [staggerBatch, setStaggerBatch] = useState<number>(0);
   const [isStaggerActive, setIsStaggerActive] = useState<boolean>(false);
   const [contextMenu, setContextMenu] = useState<{
     taskId: string;
@@ -188,6 +187,8 @@ export function ProjectList({
   onCompleteRef.current = onCompleteTask;
   const onPendingChangeRef = useRef(onPendingCompleteChange);
   onPendingChangeRef.current = onPendingCompleteChange;
+  const onMenuOpenChangeRef = useRef(onMenuOpenChange);
+  onMenuOpenChangeRef.current = onMenuOpenChange;
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const colorPopoverRef = useRef<HTMLDivElement | null>(null);
   const inlineSubtaskInputRef = useRef<HTMLInputElement | null>(null);
@@ -218,12 +219,11 @@ export function ProjectList({
   useEffect(() => {
     return () => {
       const timers = pendingTimersRef.current;
-      if (timers.size === 0) {
-        return;
-      }
       const ids = Array.from(timers.keys());
       timers.forEach((timerId) => window.clearTimeout(timerId));
       timers.clear();
+      onPendingChangeRef.current?.(false);
+      onMenuOpenChangeRef.current?.(false);
       for (const id of ids) {
         void onCompleteRef.current(id);
       }
@@ -251,7 +251,6 @@ export function ProjectList({
       setIsStaggerActive(false);
       return;
     }
-    setStaggerBatch((prev) => prev + 1);
     setIsStaggerActive(true);
     const timer = window.setTimeout(() => {
       setIsStaggerActive(false);
@@ -512,7 +511,7 @@ export function ProjectList({
               </span>
               <span
                 className={`truncate ${
-                  sub.completed ? "line-through opacity-60" : ""
+                  sub.completed ? "line-through opacity-75" : ""
                 }`}
               >
                 {sub.title}
@@ -573,7 +572,7 @@ export function ProjectList({
                   closeInlineSubtask();
                 }
               }}
-              className="w-full select-text rounded-lg bg-[#1e1f22]/12 px-2 py-1 text-[10.5px] text-[#1e1f22] placeholder:text-[#1e1f22]/65 outline-none focus-visible:ring-1 focus-visible:ring-[#1e1f22] disabled:opacity-50"
+              className="w-full select-text rounded-lg bg-[#1e1f22]/12 px-2 py-1 text-[10.5px] text-[#1e1f22] placeholder:text-[#1e1f22]/75 outline-none focus-visible:ring-1 focus-visible:ring-[#1e1f22] disabled:opacity-50"
             />
           </div>
         )}
@@ -591,7 +590,6 @@ export function ProjectList({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-1.5">
-      {/* Colored category tabs (text only) + slim Completed tab */}
       <nav
         aria-label="Kategori proyek"
         className="flex shrink-0 items-stretch gap-1.5"
@@ -695,7 +693,6 @@ export function ProjectList({
         </button>
       </nav>
 
-      {/* Completed retention strip */}
       {activeCategory === "completed" && (
         <div className="flex shrink-0 items-center justify-between gap-2 rounded-xl bg-[#202226] px-2.5 py-1.5 text-[10.5px] text-[#b4b8c2]">
           <span className="truncate">Auto-hapus 7 hari setelah selesai</span>
@@ -711,7 +708,6 @@ export function ProjectList({
         </div>
       )}
 
-      {/* 2-column Dark Bento feed */}
       <div className="bento-scroll min-h-0 flex-1 overflow-y-auto grid grid-cols-2 auto-rows-min content-start gap-1.5">
         {projects.length === 0 ? (
           <div className="col-span-2 rounded-xl bg-[#202226] px-3 py-8 text-center text-xs font-medium text-[#b4b8c2]">
@@ -733,9 +729,6 @@ export function ProjectList({
             const isNewlyAdded = recentAddedTaskId === task.id;
             const shouldAnimate = isStaggerActive || isNewlyAdded;
             const delayMs = isStaggerActive ? Math.min(idx, 6) * 28 : 0;
-            const animKey = isStaggerActive
-              ? `${task.id}-b${staggerBatch}`
-              : task.id;
             const subtasks = subtasksByParent.get(task.id) ?? [];
             const doneSub = subtasks.filter((s) => s.completed).length;
             const totalSub = subtasks.length;
@@ -770,7 +763,7 @@ export function ProjectList({
             if (hasNotes) {
               return (
                 <article
-                  key={animKey}
+                  key={task.id}
                   onContextMenu={(e) => openCardContextMenu(e, task.id)}
                   style={{
                     backgroundColor: bgColor,
@@ -882,7 +875,7 @@ export function ProjectList({
 
             return (
               <div
-                key={animKey}
+                key={task.id}
                 onContextMenu={(e) => openCardContextMenu(e, task.id)}
                 style={{
                   backgroundColor: bgColor,
@@ -990,7 +983,6 @@ export function ProjectList({
         )}
       </div>
 
-      {/* Right-click context menu for cards */}
       {contextMenu && contextTask && (
         <div
           ref={contextMenuRef}
@@ -1095,7 +1087,6 @@ export function ProjectList({
         </div>
       )}
 
-      {/* Right-click 6-swatch color palette popover for project tabs */}
       {colorPopover && colorTargetMeta && (
         <div
           ref={colorPopoverRef}
