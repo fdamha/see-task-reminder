@@ -4,7 +4,7 @@ import {
   type PaletteActionItem,
 } from "./components/CommandPalette";
 import { ProjectList } from "./components/ProjectList";
-import { QuickAdd } from "./components/QuickAdd";
+import { QuickAdd, type QuickAddSubmitOptions } from "./components/QuickAdd";
 import { StatusBar } from "./components/StatusBar";
 import {
   checkForUpdate,
@@ -39,6 +39,7 @@ import {
   isNetworkError,
   isNotFoundError,
   loadCache,
+  MAX_STARRED_TASKS,
   MAX_TITLE_LENGTH,
   moveNotchToCursor,
   onFocusModeChanged,
@@ -70,9 +71,11 @@ import {
   setPanelHeight,
   setPinned,
   setProjectColor,
+  setStarredTaskIds,
   shouldPauseAutoClose,
   shouldRunSync,
   syncNow,
+  toggleStarTaskIds,
   transitionMorphPhase,
   TYPING_GRACE_MS,
   uncompleteTask,
@@ -103,7 +106,7 @@ const RECENT_ADD_HIGHLIGHT_MS = 350;
 const EXTERNAL_HIGHLIGHT_MS = 1800;
 const COPY_TOAST_MS = 1400;
 
-type UndoToastKind = "complete" | "delete" | "snooze" | "edit" | "move";
+type UndoToastKind = "complete" | "delete" | "snooze" | "edit" | "move" | "star";
 
 interface ActiveUndoToast {
   id: number;
@@ -194,6 +197,8 @@ function App() {
   const undoToastSeqRef = useRef<number>(0);
   const allDoneCheckTimerRef = useRef<number | null>(null);
   const hasOpenMenuRef = useRef<boolean>(false);
+  const hasOpenQuickAddMenuRef = useRef<boolean>(false);
+  const handleToggleStarTaskRef = useRef<(taskId: string) => void>(() => {});
   const undoTimerRef = useRef<number | null>(null);
   const recentAddedTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -727,7 +732,11 @@ function App() {
   );
 
   const handleAddNote = useCallback(
-    async (projectId: string, rawText: string): Promise<boolean> => {
+    async (
+      projectId: string,
+      rawText: string,
+      options?: QuickAddSubmitOptions
+    ): Promise<boolean> => {
       const { title, notes, subtasks } = parseNoteQuickAdd(rawText);
       if (!cacheRef.current || !title) {
         return false;
@@ -762,6 +771,9 @@ function App() {
             applyWriteResult(subRes);
           }
         }
+        if (addedTask && options?.starred) {
+          handleToggleStarTaskRef.current(addedTask.id);
+        }
         return true;
       } catch (err) {
         handleApiError("Gagal menyimpan catatan baru", err);
@@ -775,7 +787,8 @@ function App() {
     async (
       projectId: string,
       rawText: string,
-      dueDate?: string
+      dueDate?: string,
+      options?: QuickAddSubmitOptions
     ): Promise<boolean> => {
       const { title, subtasks } = parseTodoQuickAdd(rawText);
       if (!cacheRef.current || !title) {
@@ -810,6 +823,9 @@ function App() {
             );
             applyWriteResult(subRes);
           }
+        }
+        if (createdParent && options?.starred) {
+          handleToggleStarTaskRef.current(createdParent.id);
         }
         return true;
       } catch (err) {
@@ -1408,6 +1424,64 @@ function App() {
     hasOpenMenuRef.current = isOpen;
   }, []);
 
+  const handleQuickAddAutocompleteOpenChange = useCallback((isOpen: boolean) => {
+    hasOpenQuickAddMenuRef.current = isOpen;
+  }, []);
+
+  const persistStarredTaskIds = useCallback(
+    (nextIds: string[]) => {
+      const prev = cacheRef.current;
+      if (!prev) {
+        return;
+      }
+      applyCache({ ...prev, starredTaskIds: nextIds });
+      const run = saveQueueRef.current
+        .catch(() => {})
+        .then(async () => {
+          const updated = await setStarredTaskIds(nextIds);
+          if (isMountedRef.current) {
+            applyCache(updated);
+          }
+        });
+      saveQueueRef.current = run.catch(() => {});
+      run.catch((err) => {
+        if (isMountedRef.current) {
+          setErrorMessage(`Gagal menyimpan bintang: ${String(err)}`);
+          loadCache().then(applyCache).catch(() => {});
+        }
+      });
+    },
+    [applyCache]
+  );
+
+  const handleToggleStarTask = useCallback(
+    (taskId: string) => {
+      const current = cacheRef.current;
+      if (!current) {
+        return;
+      }
+      const prevIds = current.starredTaskIds ?? [];
+      const { nextIds, evictedId } = toggleStarTaskIds(
+        prevIds,
+        taskId,
+        MAX_STARRED_TASKS
+      );
+      persistStarredTaskIds(nextIds);
+      if (evictedId !== null) {
+        pushUndoToast({
+          kind: "star",
+          label: "Bintang terlama dilepas",
+          onUndo: () => {
+            persistStarredTaskIds(prevIds);
+          },
+        });
+      }
+    },
+    [persistStarredTaskIds, pushUndoToast]
+  );
+
+  handleToggleStarTaskRef.current = handleToggleStarTask;
+
   const clearIntervalRef = useCallback((ref: { current: number | null }) => {
     if (ref.current !== null) {
       window.clearInterval(ref.current);
@@ -1468,7 +1542,9 @@ function App() {
             isTyping,
             hasPendingUndo: activeUndoToastRef.current !== null,
             hasOpenMenu:
-              hasOpenMenuRef.current || isCommandPaletteOpenRef.current,
+              hasOpenMenuRef.current ||
+              hasOpenQuickAddMenuRef.current ||
+              isCommandPaletteOpenRef.current,
           })
         ) {
           return;
@@ -1682,6 +1758,7 @@ function App() {
         if (!open) {
           commitActiveUndoToastRef.current();
           hasOpenMenuRef.current = false;
+          hasOpenQuickAddMenuRef.current = false;
           isCommandPaletteOpenRef.current = false;
           setIsCommandPaletteOpen(false);
           isSidebarHoveredRef.current = false;
@@ -2160,7 +2237,9 @@ function App() {
         isComposing: event.isComposing,
         repeat: event.repeat,
         hasOpenOverlay:
-          hasOpenMenuRef.current || editingDraftRef.current !== null,
+          hasOpenMenuRef.current ||
+          hasOpenQuickAddMenuRef.current ||
+          editingDraftRef.current !== null,
         hasCommandPalette: isCommandPaletteOpenRef.current,
         isQuickAddFocused,
         isPinned: isPinnedRef.current,
@@ -2346,6 +2425,17 @@ function App() {
     () => getFailedTaskIds(cache?.failedOps),
     [cache?.failedOps]
   );
+
+  const visibleStarredTaskIds = useMemo(() => {
+    const raw = cache?.starredTaskIds ?? [];
+    if (raw.length === 0) {
+      return [];
+    }
+    const activeIds = new Set(
+      visibleTasks.filter((t) => !t.completed).map((t) => t.id)
+    );
+    return raw.filter((id) => activeIds.has(id)).slice(0, MAX_STARRED_TASKS);
+  }, [cache?.starredTaskIds, visibleTasks]);
 
   const visibleTasksRef = useRef<TaskItem[]>(visibleTasks);
   visibleTasksRef.current = visibleTasks;
@@ -2856,8 +2946,11 @@ function App() {
               isFocusMode={isFocusMode}
               completedTodayCount={completedStats.today}
               showAllDoneCheck={showAllDoneCheck}
+              starredTaskIds={visibleStarredTaskIds}
               onCompleteTask={handleCompleteTask}
               onUncompleteTask={handleUncompleteTask}
+              onToggleStarTask={handleToggleStarTask}
+              onFocusStarredTask={handlePaletteSelectTask}
               onCreateSubtask={handleCreateSubtask}
               onToggleSubtask={handleToggleSubtask}
               onDeleteSubtask={handleDeleteSubtask}
@@ -2918,11 +3011,13 @@ function App() {
             targetProjectId={selectedProjectId}
             mode={quickAddMode}
             text={quickAddText}
+            closeOverlaysSignal={closeOverlaysSignal}
             onModeChange={setQuickAddMode}
             onTextChange={setQuickAddText}
             onCycleTargetProject={handleCycleTargetProject}
             onSubmitNote={handleAddNote}
             onSubmitTodo={handleAddTodo}
+            onAutocompleteOpenChange={handleQuickAddAutocompleteOpenChange}
             inputRef={quickAddInputRef}
             disabled={isLoading || !cache}
           />

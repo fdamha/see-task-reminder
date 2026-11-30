@@ -6,6 +6,7 @@ import type {
   AuthStatus,
   FailedOp,
   OfflineOp,
+  Project,
   TaskItem,
   UpdateTaskPatch,
   WriteResult,
@@ -827,6 +828,41 @@ export function setProjectColor(
   return invoke<AppCache>("set_project_color", { projectId, color });
 }
 
+export const MAX_STARRED_TASKS = 3;
+
+export function setStarredTaskIds(taskIds: string[]): Promise<AppCache> {
+  return invoke<AppCache>("set_starred_task_ids", { taskIds });
+}
+
+export function toggleStarTaskIds(
+  currentIds: string[],
+  taskId: string,
+  max = MAX_STARRED_TASKS
+): { nextIds: string[]; evictedId: string | null; isStarred: boolean } {
+  const unique: string[] = [];
+  for (const id of currentIds) {
+    if (id && !unique.includes(id)) {
+      unique.push(id);
+    }
+  }
+  const existingIdx = unique.indexOf(taskId);
+  if (existingIdx >= 0) {
+    unique.splice(existingIdx, 1);
+    return { nextIds: unique, evictedId: null, isStarred: false };
+  }
+  const safeMax = Math.max(1, max);
+  unique.push(taskId);
+  if (unique.length > safeMax) {
+    const evictedId = unique[0] ?? null;
+    return {
+      nextIds: unique.slice(unique.length - safeMax),
+      evictedId,
+      isStarred: true,
+    };
+  }
+  return { nextIds: unique, evictedId: null, isStarred: true };
+}
+
 export function deleteProject(projectId: string): Promise<AppCache> {
   return invoke<AppCache>("delete_project", { projectId });
 }
@@ -1040,6 +1076,222 @@ export function parseTodoDateToken(
     label,
     rawToken,
   };
+}
+
+export interface ParsedQuickAddFirstLine {
+  cleanTitle: string;
+  category: { project: Project; rawToken: string } | null;
+  date: ParsedTodoDateToken | null;
+  starred: boolean;
+}
+
+export interface HashAutocompleteState {
+  query: string;
+  start: number;
+  end: number;
+  matches: Project[];
+}
+
+function matchProjectByTag(rawTag: string, projects: Project[]): Project | null {
+  const query = rawTag.trim().toLowerCase();
+  if (!query || projects.length === 0) {
+    return null;
+  }
+
+  for (const project of projects) {
+    const lower = project.title.trim().toLowerCase();
+    const compact = lower.replace(/\s+/g, "");
+    if (lower === query || compact === query) {
+      return project;
+    }
+  }
+
+  const prefixMatches = projects.filter((project) => {
+    const lower = project.title.trim().toLowerCase();
+    const compact = lower.replace(/\s+/g, "");
+    return lower.startsWith(query) || compact.startsWith(query);
+  });
+  if (prefixMatches.length === 1) {
+    return prefixMatches[0];
+  }
+
+  const wordMatches = projects.filter((project) =>
+    project.title
+      .trim()
+      .toLowerCase()
+      .split(/\s+/)
+      .some((word) => word.startsWith(query))
+  );
+  if (wordMatches.length === 1) {
+    return wordMatches[0];
+  }
+
+  return null;
+}
+
+export function parseQuickAddFirstLine(
+  firstLine: string,
+  projects: Project[],
+  options?: {
+    parseDate?: boolean;
+    now?: Date;
+    dismissCategory?: boolean;
+    dismissDate?: boolean;
+    dismissStar?: boolean;
+  }
+): ParsedQuickAddFirstLine {
+  const trimmed = firstLine.trim();
+  if (!trimmed) {
+    return { cleanTitle: "", category: null, date: null, starred: false };
+  }
+
+  const parseDate = options?.parseDate ?? false;
+  const now = options?.now ?? new Date();
+  let working = trimmed;
+  let category: { project: Project; rawToken: string } | null = null;
+  let date: ParsedTodoDateToken | null = null;
+  let starred = false;
+  const spans: Array<{
+    kind: "category" | "date" | "star";
+    start: number;
+    end: number;
+  }> = [];
+
+  for (let i = 0; i < 3; i += 1) {
+    let matched = false;
+
+    if (!starred) {
+      const starMatch = /\s+(!)$/.exec(working);
+      if (starMatch && working.slice(0, starMatch.index).trim().length > 0) {
+        starred = true;
+        spans.push({
+          kind: "star",
+          start: working.length - 1,
+          end: working.length,
+        });
+        working = working.slice(0, starMatch.index);
+        matched = true;
+        continue;
+      }
+    }
+
+    if (!category) {
+      const tagMatch = /\s+(#[^\s#]+)$/.exec(working);
+      if (tagMatch) {
+        const rawToken = tagMatch[1];
+        const project = matchProjectByTag(rawToken.slice(1), projects);
+        if (project && working.slice(0, tagMatch.index).trim().length > 0) {
+          category = { project, rawToken };
+          spans.push({
+            kind: "category",
+            start: working.length - rawToken.length,
+            end: working.length,
+          });
+          working = working.slice(0, tagMatch.index);
+          matched = true;
+          continue;
+        }
+      }
+    }
+
+    if (parseDate && !date) {
+      const parsedDate = parseTodoDateToken(working, now);
+      if (parsedDate) {
+        date = parsedDate;
+        spans.push({
+          kind: "date",
+          start: working.length - parsedDate.rawToken.length,
+          end: working.length,
+        });
+        working = parsedDate.cleanTitle;
+        matched = true;
+        continue;
+      }
+    }
+
+    if (!matched) {
+      break;
+    }
+  }
+
+  if (!category && projects.length > 0) {
+    const inlineRegex = /(?:^|\s)(#[^\s#]+)(?=\s|$)/g;
+    let inlineMatch: RegExpExecArray | null;
+    while ((inlineMatch = inlineRegex.exec(working)) !== null) {
+      const rawToken = inlineMatch[1];
+      const project = matchProjectByTag(rawToken.slice(1), projects);
+      if (!project) {
+        continue;
+      }
+      const tokStart = inlineMatch.index + inlineMatch[0].indexOf(rawToken);
+      const tokEnd = tokStart + rawToken.length;
+      const remainder = (
+        working.slice(0, tokStart) + working.slice(tokEnd)
+      ).trim();
+      if (remainder.length > 0) {
+        category = { project, rawToken };
+        spans.push({ kind: "category", start: tokStart, end: tokEnd });
+        break;
+      }
+    }
+  }
+
+  const activeSpans = spans
+    .filter((span) => {
+      if (span.kind === "category" && options?.dismissCategory) {
+        return false;
+      }
+      if (span.kind === "date" && options?.dismissDate) {
+        return false;
+      }
+      if (span.kind === "star" && options?.dismissStar) {
+        return false;
+      }
+      return true;
+    })
+    .sort((a, b) => b.start - a.start);
+
+  let clean = trimmed;
+  for (const span of activeSpans) {
+    clean = clean.slice(0, span.start) + clean.slice(span.end);
+  }
+  const cleanTitle = clean.replace(/\s{2,}/g, " ").trim() || trimmed;
+
+  return { cleanTitle, category, date, starred };
+}
+
+export function getActiveHashAutocomplete(
+  text: string,
+  cursorPos: number,
+  projects: Project[]
+): HashAutocompleteState | null {
+  if (projects.length === 0 || cursorPos < 1) {
+    return null;
+  }
+  const before = text.slice(0, cursorPos);
+  if (before.includes("\n") || before.includes("\r")) {
+    return null;
+  }
+  const match = /(?:^|\s)(#([^\s#]*))$/.exec(before);
+  if (!match) {
+    return null;
+  }
+  const fullToken = match[1];
+  const query = match[2].toLowerCase();
+  const start = cursorPos - fullToken.length;
+  let end = cursorPos;
+  while (end < text.length && !/\s/.test(text[end])) {
+    end += 1;
+  }
+  const matches = projects.filter((project) => {
+    if (!query) {
+      return true;
+    }
+    const lower = project.title.toLowerCase();
+    const compact = lower.replace(/\s+/g, "");
+    return lower.includes(query) || compact.includes(query);
+  });
+  return { query, start, end, matches };
 }
 
 export function computeSnoozeDueDate(

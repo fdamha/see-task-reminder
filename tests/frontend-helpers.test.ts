@@ -14,6 +14,7 @@ import {
   filterTasksForPalette,
   formatMonthYearId,
   formatPickedDateToastLabel,
+  getActiveHashAutocomplete,
   getFailedTaskIds,
   getNotchUrgency,
   getTaskCardColorHex,
@@ -23,6 +24,7 @@ import {
   parseCommandPaletteQuery,
   parseNoteInlineEdit,
   parseNoteQuickAdd,
+  parseQuickAddFirstLine,
   parseTextLinks,
   parseTodoDateToken,
   parseTodoQuickAdd,
@@ -34,9 +36,10 @@ import {
   resolveRestartAction,
   shiftCalendarMonth,
   shouldPauseAutoClose,
+  toggleStarTaskIds,
   transitionMorphPhase,
 } from "../src/lib/tauriApi.ts";
-import type { FailedOp, OfflineOp, TaskItem } from "../src/types.ts";
+import type { FailedOp, OfflineOp, Project, TaskItem } from "../src/types.ts";
 
 function makeTask(overrides: Partial<TaskItem> = {}): TaskItem {
   return {
@@ -1243,5 +1246,176 @@ describe("resolvePanelShortcut & tiered Escape with palette/date-picker", () => 
       resolvePanelShortcut({ ...base, key: " ", isCardFocused: false }),
       { type: "none" }
     );
+  });
+});
+
+describe("toggleStarTaskIds", () => {
+  it("stars up to max 3 without eviction and unstarring removes the id", () => {
+    assert.deepEqual(toggleStarTaskIds([], "t1"), {
+      nextIds: ["t1"],
+      evictedId: null,
+      isStarred: true,
+    });
+    assert.deepEqual(toggleStarTaskIds(["t1", "t2"], "t3"), {
+      nextIds: ["t1", "t2", "t3"],
+      evictedId: null,
+      isStarred: true,
+    });
+    assert.deepEqual(toggleStarTaskIds(["t1", "t2", "t3"], "t2"), {
+      nextIds: ["t1", "t3"],
+      evictedId: null,
+      isStarred: false,
+    });
+  });
+
+  it("evicts the oldest star when starring a 4th task", () => {
+    assert.deepEqual(toggleStarTaskIds(["t1", "t2", "t3"], "t4"), {
+      nextIds: ["t2", "t3", "t4"],
+      evictedId: "t1",
+      isStarred: true,
+    });
+  });
+
+  it("deduplicates existing ids before toggling", () => {
+    assert.deepEqual(toggleStarTaskIds(["t1", "t1", "t2"], "t3"), {
+      nextIds: ["t1", "t2", "t3"],
+      evictedId: null,
+      isStarred: true,
+    });
+  });
+});
+
+describe("parseQuickAddFirstLine", () => {
+  // 2026-11-30 is Monday
+  const monday = new Date(2026, 10, 30, 10, 0, 0);
+  const projects: Project[] = [
+    { id: "p-belanja", title: "Belanja" },
+    { id: "p-kerja", title: "Kerja Harian" },
+    { id: "p-kantor", title: "Kantor Utama" },
+  ];
+
+  it("parses #kategori, F5 date token, and ! star in any trailing order", () => {
+    const r1 = parseQuickAddFirstLine(
+      "Beli susu #belanja besok !",
+      projects,
+      { parseDate: true, now: monday }
+    );
+    assert.equal(r1.cleanTitle, "Beli susu");
+    assert.equal(r1.category?.project.id, "p-belanja");
+    assert.equal(r1.date?.dueDate, "2026-12-01");
+    assert.equal(r1.starred, true);
+
+    const r2 = parseQuickAddFirstLine(
+      "Beli susu besok ! #BELANJA",
+      projects,
+      { parseDate: true, now: monday }
+    );
+    assert.equal(r2.cleanTitle, "Beli susu");
+    assert.equal(r2.category?.project.id, "p-belanja");
+    assert.equal(r2.date?.dueDate, "2026-12-01");
+    assert.equal(r2.starred, true);
+
+    const r3 = parseQuickAddFirstLine(
+      "Revisi denah ! #kerjaharian +3",
+      projects,
+      { parseDate: true, now: monday }
+    );
+    assert.equal(r3.cleanTitle, "Revisi denah");
+    assert.equal(r3.category?.project.id, "p-kerja");
+    assert.equal(r3.date?.dueDate, "2026-12-03");
+    assert.equal(r3.starred, true);
+  });
+
+  it("matches unambiguous prefix or word, and keeps unknown or ambiguous #tags in title", () => {
+    const prefix = parseQuickAddFirstLine("Cek invoice #bel", projects);
+    assert.equal(prefix.cleanTitle, "Cek invoice");
+    assert.equal(prefix.category?.project.id, "p-belanja");
+
+    const word = parseQuickAddFirstLine("Cek laporan #harian", projects);
+    assert.equal(word.cleanTitle, "Cek laporan");
+    assert.equal(word.category?.project.id, "p-kerja");
+
+    // #k matches both Kerja Harian and Kantor Utama -> ambiguous, stays in title
+    const ambiguous = parseQuickAddFirstLine("Cek #k segera", projects);
+    assert.equal(ambiguous.cleanTitle, "Cek #k segera");
+    assert.equal(ambiguous.category, null);
+
+    const unknown = parseQuickAddFirstLine("Beli #foo besok", projects, {
+      parseDate: true,
+      now: monday,
+    });
+    assert.equal(unknown.cleanTitle, "Beli #foo");
+    assert.equal(unknown.category, null);
+    assert.equal(unknown.date?.dueDate, "2026-12-01");
+  });
+
+  it("ignores exclamation attached to a word and respects parseDate: false for notes", () => {
+    const attached = parseQuickAddFirstLine("Penting! besok", projects, {
+      parseDate: false,
+      now: monday,
+    });
+    assert.equal(attached.cleanTitle, "Penting! besok");
+    assert.equal(attached.starred, false);
+    assert.equal(attached.date, null);
+
+    const noteStar = parseQuickAddFirstLine("Catatan rapat #kerja !", projects, {
+      parseDate: false,
+      now: monday,
+    });
+    assert.equal(noteStar.cleanTitle, "Catatan rapat");
+    assert.equal(noteStar.category?.project.id, "p-kerja");
+    assert.equal(noteStar.starred, true);
+  });
+
+  it("restores dismissed tokens into cleanTitle while keeping detection metadata", () => {
+    const dismissed = parseQuickAddFirstLine(
+      "Beli susu #belanja besok !",
+      projects,
+      {
+        parseDate: true,
+        now: monday,
+        dismissCategory: true,
+        dismissStar: true,
+      }
+    );
+    assert.equal(dismissed.cleanTitle, "Beli susu #belanja !");
+    assert.equal(dismissed.category?.project.id, "p-belanja");
+    assert.equal(dismissed.date?.dueDate, "2026-12-01");
+    assert.equal(dismissed.starred, true);
+  });
+
+  it("never strips tokens if the remaining title would become empty", () => {
+    const onlyTag = parseQuickAddFirstLine("#belanja", projects);
+    assert.equal(onlyTag.cleanTitle, "#belanja");
+    assert.equal(onlyTag.category, null);
+
+    const onlyStar = parseQuickAddFirstLine("!", projects);
+    assert.equal(onlyStar.cleanTitle, "!");
+    assert.equal(onlyStar.starred, false);
+  });
+});
+
+describe("getActiveHashAutocomplete", () => {
+  const projects: Project[] = [
+    { id: "p1", title: "Belanja" },
+    { id: "p2", title: "Kerja Harian" },
+  ];
+
+  it("returns matching projects on line 1 and null on line 2+", () => {
+    const all = getActiveHashAutocomplete("Beli susu #", 11, projects);
+    assert.equal(all?.query, "");
+    assert.equal(all?.start, 10);
+    assert.equal(all?.end, 11);
+    assert.equal(all?.matches.length, 2);
+
+    const filtered = getActiveHashAutocomplete("Beli #bel", 9, projects);
+    assert.equal(filtered?.query, "bel");
+    assert.deepEqual(
+      filtered?.matches.map((p) => p.id),
+      ["p1"]
+    );
+
+    const line2 = getActiveHashAutocomplete("Baris 1\n#bel", 12, projects);
+    assert.equal(line2, null);
   });
 });

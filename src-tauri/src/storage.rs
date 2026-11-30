@@ -428,6 +428,7 @@ pub fn cancel_offline_create_in_dir(
         .failed_ops
         .retain(|item| !is_op_referencing_task(&item.op, task_id));
     remove_task_and_children(&mut cache.tasks, task_id);
+    prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
     write_cache_unlocked(dir, &cache)?;
     Ok(Some(cache))
 }
@@ -518,6 +519,7 @@ pub fn discard_failed_ops_in_dir(dir: &Path) -> Result<AppCache, String> {
                 remove_task_and_children(&mut cache.tasks, &temp_id);
             }
         }
+        prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
     })
 }
 
@@ -580,7 +582,55 @@ pub fn remove_project_from_cache_in_dir(
         if cache.last_used_project_id.as_deref() == Some(project_id) {
             cache.last_used_project_id = cache.projects.first().map(|p| p.id.clone());
         }
+        prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
         cache.auth_expired = false;
+    })
+}
+
+pub const MAX_STARRED_TASKS: usize = 3;
+
+pub fn normalize_starred_task_ids(ids: Vec<String>) -> Vec<String> {
+    let mut normalized: Vec<String> = Vec::new();
+    for raw in ids {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !normalized.iter().any(|existing| existing == trimmed) {
+            normalized.push(trimmed.to_string());
+        }
+    }
+    if normalized.len() > MAX_STARRED_TASKS {
+        let drop_count = normalized.len() - MAX_STARRED_TASKS;
+        normalized.drain(..drop_count);
+    }
+    normalized
+}
+
+pub fn remap_starred_task_id(starred: &mut Vec<String>, temp_id: &str, real_id: &str) {
+    let mut changed = false;
+    for id in starred.iter_mut() {
+        if id == temp_id {
+            *id = real_id.to_string();
+            changed = true;
+        }
+    }
+    if changed {
+        *starred = normalize_starred_task_ids(std::mem::take(starred));
+    }
+}
+
+pub fn prune_starred_task_ids(starred: &mut Vec<String>, tasks: &[TaskItem]) {
+    starred.retain(|id| tasks.iter().any(|t| t.id == *id && !t.completed));
+}
+
+pub fn set_starred_task_ids_in_dir(
+    dir: &Path,
+    task_ids: Vec<String>,
+) -> Result<AppCache, String> {
+    let normalized = normalize_starred_task_ids(task_ids);
+    update_cache_in_dir(dir, |cache| {
+        cache.starred_task_ids = normalized;
     })
 }
 
@@ -650,6 +700,12 @@ pub fn set_project_color(project_id: String, color: Option<String>) -> Result<Ap
     set_project_color_in_dir(&dir, project_id, color)
 }
 
+#[tauri::command]
+pub fn set_starred_task_ids(task_ids: Vec<String>) -> Result<AppCache, String> {
+    let dir = app_data_dir()?;
+    set_starred_task_ids_in_dir(&dir, task_ids)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -699,6 +755,7 @@ mod tests {
             failed_ops: vec![],
             auth_expired: false,
             notch_y_ratio: None,
+            starred_task_ids: vec![],
         };
 
         save_cache_to_dir(&dir, &initial).expect("initial save");
@@ -1684,6 +1741,149 @@ mod tests {
             resolve_data_dir_reveal_path(&dir),
             dir.join(CACHE_FILE_NAME)
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_starred_task_ids_persists_dedups_and_caps_to_three() {
+        let dir = make_temp_dir("starred_persist");
+        let updated = set_starred_task_ids_in_dir(
+            &dir,
+            vec![
+                " t1 ".to_string(),
+                "".to_string(),
+                "t2".to_string(),
+                "t1".to_string(),
+                "t3".to_string(),
+                "t4".to_string(),
+            ],
+        )
+        .expect("set starred ids");
+
+        assert_eq!(updated.starred_task_ids, vec!["t2", "t3", "t4"]);
+
+        let reloaded = load_cache_from_dir(&dir).expect("reload cache");
+        assert_eq!(reloaded.starred_task_ids, vec!["t2", "t3", "t4"]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remap_starred_task_id_swaps_temp_id_and_dedups() {
+        let mut starred = vec![
+            "t1".to_string(),
+            "offline-1".to_string(),
+            "t2".to_string(),
+        ];
+        remap_starred_task_id(&mut starred, "offline-1", "real-1");
+        assert_eq!(starred, vec!["t1", "real-1", "t2"]);
+
+        // If real_id already existed, remap deduplicates cleanly.
+        let mut dup = vec!["real-1".to_string(), "offline-1".to_string()];
+        remap_starred_task_id(&mut dup, "offline-1", "real-1");
+        assert_eq!(dup, vec!["real-1"]);
+    }
+
+    #[test]
+    fn prune_starred_task_ids_removes_completed_deleted_and_removed_project_tasks() {
+        let dir = make_temp_dir("starred_prune");
+        let seed = AppCache {
+            projects: vec![
+                Project {
+                    id: "p1".to_string(),
+                    title: "Kerja".to_string(),
+                },
+                Project {
+                    id: "p2".to_string(),
+                    title: "Pribadi".to_string(),
+                },
+            ],
+            tasks: vec![
+                TaskItem {
+                    id: "t1".to_string(),
+                    project_id: "p1".to_string(),
+                    title: "Aktif 1".to_string(),
+                    notes: None,
+                    due_date: None,
+                    parent_id: None,
+                    completed: false,
+                    completed_at: None,
+                },
+                TaskItem {
+                    id: "t2".to_string(),
+                    project_id: "p1".to_string(),
+                    title: "Selesai".to_string(),
+                    notes: None,
+                    due_date: None,
+                    parent_id: None,
+                    completed: true,
+                    completed_at: Some("2026-12-01T00:00:00Z".to_string()),
+                },
+                TaskItem {
+                    id: "t3".to_string(),
+                    project_id: "p2".to_string(),
+                    title: "Aktif 2".to_string(),
+                    notes: None,
+                    due_date: None,
+                    parent_id: None,
+                    completed: false,
+                    completed_at: None,
+                },
+            ],
+            starred_task_ids: vec![
+                "t1".to_string(),
+                "t2".to_string(),
+                "missing".to_string(),
+                "t3".to_string(),
+            ],
+            ..AppCache::default()
+        };
+        save_cache_to_dir(&dir, &seed).expect("save seed");
+
+        let mut list = seed.starred_task_ids.clone();
+        prune_starred_task_ids(&mut list, &seed.tasks);
+        assert_eq!(list, vec!["t1", "t3"]);
+
+        // Removing project p1 prunes t1 (and already-completed t2 / missing) while keeping t3.
+        let after_project_del =
+            remove_project_from_cache_in_dir(&dir, "p1").expect("remove project p1");
+        assert_eq!(after_project_del.starred_task_ids, vec!["t3"]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cancel_offline_create_prunes_starred_task_id() {
+        let dir = make_temp_dir("starred_cancel_offline");
+        let seed = AppCache {
+            tasks: vec![TaskItem {
+                id: "offline-7".to_string(),
+                project_id: "p1".to_string(),
+                title: "Offline Star".to_string(),
+                notes: None,
+                due_date: None,
+                parent_id: None,
+                completed: false,
+                completed_at: None,
+            }],
+            offline_queue: vec![OfflineOp::CreateTask {
+                temp_id: "offline-7".to_string(),
+                project_id: "p1".to_string(),
+                title: "Offline Star".to_string(),
+                due_date: None,
+                notes: None,
+                parent_id: None,
+            }],
+            starred_task_ids: vec!["offline-7".to_string()],
+            ..AppCache::default()
+        };
+        save_cache_to_dir(&dir, &seed).expect("save seed");
+
+        let updated = cancel_offline_create_in_dir(&dir, "offline-7")
+            .expect("cancel offline create")
+            .expect("cache updated");
+        assert!(updated.starred_task_ids.is_empty());
 
         let _ = fs::remove_dir_all(&dir);
     }

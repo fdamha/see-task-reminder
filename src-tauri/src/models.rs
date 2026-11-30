@@ -101,6 +101,8 @@ pub struct AppCache {
     pub auth_expired: bool,
     #[serde(default)]
     pub notch_y_ratio: Option<f64>,
+    #[serde(default)]
+    pub starred_task_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

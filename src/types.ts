@@ -71,6 +71,7 @@ export interface AppCache {
   failedOps: FailedOp[];
   authExpired: boolean;
   notchYRatio?: number | null;
+  starredTaskIds?: string[];
 }
 
 export interface AuthStatus {

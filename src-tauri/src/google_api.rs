@@ -706,6 +706,11 @@ where
                                 task.parent_id = Some(real_id.clone());
                             }
                         }
+                        storage::remap_starred_task_id(
+                            &mut cache.starred_task_ids,
+                            temp_id,
+                            &real_id,
+                        );
                         for queued in &mut cache.offline_queue {
                             match queued {
                                 OfflineOp::CreateTask {
@@ -745,6 +750,7 @@ where
                         }
                         _ => {}
                     }
+                    storage::prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
                 })
                 .map_err(ApiError::Other)?;
             }
@@ -841,6 +847,7 @@ where
                     true,
                     Some(completed_at),
                 );
+                storage::prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
                 cache.auth_expired = false;
             })?;
             Ok(WriteResult {
@@ -857,6 +864,7 @@ where
                     true,
                     Some(completed_at),
                 );
+                storage::prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
                 cache.failed_ops.push(FailedOp {
                     op: OfflineOp::CompleteTask {
                         project_id,
@@ -885,6 +893,7 @@ where
                     true,
                     Some(completed_at),
                 );
+                storage::prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
             })?;
             Ok(WriteResult {
                 cache,
@@ -975,6 +984,7 @@ where
             let cache = storage::update_cache_in_dir(dir, |cache| {
                 storage::drop_queued_child_creates(&mut cache.offline_queue, &task_id);
                 storage::remove_task_and_children(&mut cache.tasks, &task_id);
+                storage::prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
                 cache.auth_expired = false;
             })?;
             Ok(WriteResult {
@@ -987,6 +997,7 @@ where
             let cache = storage::update_cache_in_dir(dir, |cache| {
                 storage::drop_queued_child_creates(&mut cache.offline_queue, &task_id);
                 storage::remove_task_and_children(&mut cache.tasks, &task_id);
+                storage::prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
                 cache.failed_ops.push(FailedOp {
                     op: OfflineOp::DeleteTask {
                         project_id,
@@ -1010,6 +1021,7 @@ where
                 }
                 storage::enqueue_delete(&mut cache.offline_queue, project_id, task_id.clone());
                 storage::remove_task_and_children(&mut cache.tasks, &task_id);
+                storage::prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
             })?;
             Ok(WriteResult {
                 cache,
@@ -1113,6 +1125,7 @@ async fn sync_google_data_locked(dir: &Path) -> Result<AppCache, String> {
         storage::apply_pending_offline_ops(&mut tasks, &cache.offline_queue);
         cache.projects = projects;
         cache.tasks = tasks;
+        storage::prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
         cache.last_synced_at = Some(synced_at);
         cache.auth_expired = false;
     })
@@ -1436,6 +1449,7 @@ where
             let _ = storage::update_cache_in_dir(dir, |cache| {
                 storage::drop_queued_child_creates(&mut cache.offline_queue, &task_id);
                 storage::remove_task_and_children(&mut cache.tasks, &task_id);
+                storage::prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
                 cache.auth_expired = false;
             })?;
             Err("NOT_FOUND: Item sudah dihapus di Google Tasks.".to_string())

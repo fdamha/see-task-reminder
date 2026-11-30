@@ -38,12 +38,15 @@ interface ProjectListProps {
   isFocusMode: boolean;
   completedTodayCount: number;
   showAllDoneCheck: boolean;
+  starredTaskIds: string[];
   onEditingDraftChange: (draft: EditingDraft | null) => void;
   onSelectCategory: (categoryId: string) => void;
   onSetProjectColor: (projectId: string, color: string | null) => void;
   onDeleteProject: (projectId: string) => Promise<boolean>;
   onCompleteTask: (taskId: string) => void | Promise<void>;
   onUncompleteTask: (taskId: string) => void | Promise<void>;
+  onToggleStarTask: (taskId: string) => void;
+  onFocusStarredTask: (task: TaskItem) => void;
   onUpdateTask: (
     projectId: string,
     taskId: string,
@@ -228,12 +231,15 @@ export function ProjectList({
   isFocusMode,
   completedTodayCount,
   showAllDoneCheck,
+  starredTaskIds,
   onEditingDraftChange,
   onSelectCategory,
   onSetProjectColor,
   onDeleteProject,
   onCompleteTask,
   onUncompleteTask,
+  onToggleStarTask,
+  onFocusStarredTask,
   onUpdateTask,
   onSnoozeTask,
   onSetTaskDueDate,
@@ -516,6 +522,34 @@ export function ProjectList({
     });
     return sortActiveTasks(filtered, today);
   }, [activeCategory, completedTopLevel, topLevelTasks, today]);
+
+  const starredIdSet = useMemo(
+    () => new Set(starredTaskIds),
+    [starredTaskIds]
+  );
+
+  const starredTasks = useMemo(() => {
+    if (starredTaskIds.length === 0) {
+      return [];
+    }
+    const activeById = new Map<string, TaskItem>();
+    for (const task of topLevelTasks) {
+      if (!task.completed) {
+        activeById.set(task.id, task);
+      }
+    }
+    const list: TaskItem[] = [];
+    for (const id of starredTaskIds) {
+      const found = activeById.get(id);
+      if (found) {
+        list.push(found);
+      }
+      if (list.length >= 3) {
+        break;
+      }
+    }
+    return list;
+  }, [starredTaskIds, topLevelTasks]);
 
   const handleToggleTopLevel = (task: TaskItem) => {
     setIsStaggerActive(false);
@@ -986,6 +1020,51 @@ export function ProjectList({
     );
   };
 
+  const renderStarButton = (task: TaskItem) => {
+    if (task.completed) {
+      return null;
+    }
+    const isStarred = starredIdSet.has(task.id);
+    return (
+      <button
+        type="button"
+        data-no-expand
+        onClick={(e) => {
+          e.stopPropagation();
+          setIsStaggerActive(false);
+          onToggleStarTask(task.id);
+        }}
+        aria-pressed={isStarred}
+        aria-label={
+          isStarred
+            ? `Lepas bintang ${task.title}`
+            : `Bintangi ${task.title}`
+        }
+        title={
+          isStarred
+            ? "Lepas dari Fokus hari ini"
+            : "Sematkan ke Fokus hari ini"
+        }
+        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22] ${
+          isStarred
+            ? "bg-[#1e1f22] text-[#f4d18c] opacity-100 hover:opacity-90"
+            : "bg-[#1e1f22]/18 text-[#1e1f22] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-[#1e1f22] hover:text-[#f4d18c]"
+        }`}
+      >
+        <svg
+          className="h-2.5 w-2.5"
+          viewBox="0 0 16 16"
+          fill={isStarred ? "currentColor" : "none"}
+          stroke="currentColor"
+          strokeWidth={isStarred ? "0" : "1.6"}
+          aria-hidden="true"
+        >
+          <path d="M8 1.6l1.94 3.93 4.34.63-3.14 3.06.74 4.32L8 11.5l-3.88 2.04.74-4.32L1.72 6.16l4.34-.63L8 1.6z" />
+        </svg>
+      </button>
+    );
+  };
+
   const renderParentCompleteChip = (task: TaskItem) => {
     if (promptCompleteParentId !== task.id || task.completed) {
       return null;
@@ -1149,6 +1228,81 @@ export function ProjectList({
           )}
         </button>
       </nav>
+
+      {starredTasks.length > 0 && (
+        <section
+          aria-label="Fokus hari ini"
+          className="mt-1.5 shrink-0 rounded-xl bg-[#202226] px-2 py-1.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-wider text-[#b4b8c2]">
+              <svg
+                className="h-2.5 w-2.5 shrink-0 text-[#f4d18c]"
+                viewBox="0 0 16 16"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path d="M8 1.3l2.06 4.18 4.61.67-3.34 3.25.79 4.6L8 11.83 3.88 14l.79-4.6L1.33 6.15l4.61-.67L8 1.3z" />
+              </svg>
+              <span>Fokus hari ini</span>
+            </span>
+            <span className="text-[9.5px] font-bold tabular-nums text-[#9ea3ae]">
+              {starredTasks.length}/3
+            </span>
+          </div>
+
+          <ul className="mt-1 space-y-1">
+            {starredTasks.map((task) => {
+              const meta = projectMetaMap.get(task.projectId);
+              const swatchHex = meta?.hex ?? "#f4d18c";
+              return (
+                <li
+                  key={task.id}
+                  className="flex items-center gap-1.5 rounded-lg bg-[#16171a] px-2 py-1"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleToggleTopLevel(task)}
+                    aria-label={`Tandai selesai ${task.title}`}
+                    title="Tandai selesai"
+                    className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-white/15 text-[#16171a] transition hover:bg-[#d9e3ac] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+                  />
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: swatchHex }}
+                    aria-hidden="true"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => onFocusStarredTask(task)}
+                    title={task.title}
+                    className="min-w-0 flex-1 truncate rounded-xs text-left text-[11px] font-semibold text-[#ecece8] transition hover:text-white focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+                  >
+                    {task.title}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onToggleStarTask(task.id)}
+                    aria-pressed={true}
+                    aria-label={`Lepas bintang ${task.title}`}
+                    title="Lepas dari Fokus hari ini"
+                    className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[#f4d18c] transition hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+                  >
+                    <svg
+                      className="h-2.5 w-2.5"
+                      viewBox="0 0 16 16"
+                      fill="currentColor"
+                      aria-hidden="true"
+                    >
+                      <path d="M8 1.3l2.06 4.18 4.61.67-3.34 3.25.79 4.6L8 11.83 3.88 14l.79-4.6L1.33 6.15l4.61-.67L8 1.3z" />
+                    </svg>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       {activeCategory === "completed" && (
         <div className="mt-1.5 flex shrink-0 items-center justify-between gap-2 rounded-xl bg-[#202226] px-2.5 py-1.5 text-[10.5px] text-[#b4b8c2]">
@@ -1389,13 +1543,14 @@ export function ProjectList({
                       )}
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-1 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100">
+                    <div className="flex shrink-0 items-center gap-1">
+                      {renderStarButton(task)}
                       <button
                         type="button"
                         onClick={() => handleCopyCard(task)}
                         aria-label={`Salin catatan ${task.title}`}
                         title="Salin"
-                        className="flex h-5 w-5 items-center justify-center rounded-full bg-[#1e1f22] text-[#ecece8] transition hover:scale-105 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+                        className="flex h-5 w-5 items-center justify-center rounded-full bg-[#1e1f22] text-[#ecece8] opacity-0 transition hover:scale-105 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
                       >
                         <svg
                           className="h-2.5 w-2.5"
@@ -1414,7 +1569,7 @@ export function ProjectList({
                         }}
                         aria-label={`Hapus catatan ${task.title}`}
                         title="Hapus"
-                        className="flex h-5 w-5 items-center justify-center rounded-full bg-[#1e1f22] text-[#ecece8] transition hover:bg-[#b91c1c] hover:text-white focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+                        className="flex h-5 w-5 items-center justify-center rounded-full bg-[#1e1f22] text-[#ecece8] opacity-0 transition hover:bg-[#b91c1c] hover:text-white group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
                       >
                         <svg
                           className="h-2.5 w-2.5"
@@ -1584,25 +1739,28 @@ export function ProjectList({
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsStaggerActive(false);
-                      onRequestDeleteTask(task);
-                    }}
-                    aria-label={`Hapus tugas ${task.title}`}
-                    title="Hapus"
-                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#1e1f22] text-[#ecece8] opacity-0 transition hover:bg-[#b91c1c] hover:text-white group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
-                  >
-                    <svg
-                      className="h-2.5 w-2.5"
-                      viewBox="0 0 16 16"
-                      fill="currentColor"
-                      aria-hidden="true"
+                  <div className="flex shrink-0 items-center gap-1">
+                    {renderStarButton(task)}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsStaggerActive(false);
+                        onRequestDeleteTask(task);
+                      }}
+                      aria-label={`Hapus tugas ${task.title}`}
+                      title="Hapus"
+                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#1e1f22] text-[#ecece8] opacity-0 transition hover:bg-[#b91c1c] hover:text-white group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
                     >
-                      <path d="M5 1h6v2h3v2H2V3h3V1zm-2 5h10v9H3V6z" />
-                    </svg>
-                  </button>
+                      <svg
+                        className="h-2.5 w-2.5"
+                        viewBox="0 0 16 16"
+                        fill="currentColor"
+                        aria-hidden="true"
+                      >
+                        <path d="M5 1h6v2h3v2H2V3h3V1zm-2 5h10v9H3V6z" />
+                      </svg>
+                    </button>
+                  </div>
                 </div>
 
                 {renderSubtasks(task)}

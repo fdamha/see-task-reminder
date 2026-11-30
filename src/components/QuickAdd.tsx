@@ -7,14 +7,19 @@ import {
   type RefObject,
 } from "react";
 import {
+  getActiveHashAutocomplete,
   MAX_NOTES_LENGTH,
   MAX_TITLE_LENGTH,
-  parseTodoDateToken,
+  parseQuickAddFirstLine,
   PROJECT_COLOR_HEX,
   resolveProjectColorId,
   type ComposeMode,
 } from "../lib/tauriApi";
 import type { Project } from "../types";
+
+export interface QuickAddSubmitOptions {
+  starred?: boolean;
+}
 
 interface QuickAddProps {
   projects: Project[];
@@ -23,15 +28,22 @@ interface QuickAddProps {
   targetProjectId: string;
   mode: ComposeMode;
   text: string;
+  closeOverlaysSignal?: number;
   onModeChange: (mode: ComposeMode) => void;
   onTextChange: (text: string) => void;
   onCycleTargetProject: () => void;
-  onSubmitNote: (projectId: string, rawText: string) => Promise<boolean>;
+  onSubmitNote: (
+    projectId: string,
+    rawText: string,
+    options?: QuickAddSubmitOptions
+  ) => Promise<boolean>;
   onSubmitTodo: (
     projectId: string,
     rawText: string,
-    dueDate?: string
+    dueDate?: string,
+    options?: QuickAddSubmitOptions
   ) => Promise<boolean>;
+  onAutocompleteOpenChange?: (isOpen: boolean) => void;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
   disabled?: boolean;
 }
@@ -43,32 +55,122 @@ export function QuickAdd({
   targetProjectId,
   mode,
   text,
+  closeOverlaysSignal = 0,
   onModeChange,
   onTextChange,
   onCycleTargetProject,
   onSubmitNote,
   onSubmitTodo,
+  onAutocompleteOpenChange,
   inputRef,
   disabled = false,
 }: QuickAddProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [dismissedDateKey, setDismissedDateKey] = useState<string | null>(null);
+  const [dismissedCategoryKey, setDismissedCategoryKey] = useState<
+    string | null
+  >(null);
+  const [dismissedStar, setDismissedStar] = useState(false);
+  const [cursorPos, setCursorPos] = useState(0);
+  const [dismissedHashKey, setDismissedHashKey] = useState<string | null>(null);
+  const [highlightedIndex, setHighlightedIndex] = useState(0);
   const internalTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const textareaRef = inputRef ?? internalTextareaRef;
+  const onAutocompleteOpenChangeRef = useRef(onAutocompleteOpenChange);
+  onAutocompleteOpenChangeRef.current = onAutocompleteOpenChange;
 
   const firstLine = text.split(/\r?\n/, 1)[0] ?? "";
-  const parsedDate = mode === "todo" ? parseTodoDateToken(firstLine) : null;
-  const dateTokenKey = parsedDate
-    ? `${parsedDate.rawToken.toLowerCase()}|${parsedDate.dueDate}`
+  const rawParsed = parseQuickAddFirstLine(firstLine, projects, {
+    parseDate: mode === "todo",
+  });
+  const dateTokenKey = rawParsed.date
+    ? `${rawParsed.date.rawToken.toLowerCase()}|${rawParsed.date.dueDate}`
     : null;
+  const categoryTokenKey = rawParsed.category
+    ? `${rawParsed.category.rawToken.toLowerCase()}|${rawParsed.category.project.id}`
+    : null;
+  const isDateDismissed =
+    dateTokenKey !== null && dismissedDateKey === dateTokenKey;
+  const isCategoryDismissed =
+    categoryTokenKey !== null && dismissedCategoryKey === categoryTokenKey;
+  const isStarDismissed = rawParsed.starred && dismissedStar;
+
+  const parsed = parseQuickAddFirstLine(firstLine, projects, {
+    parseDate: mode === "todo",
+    dismissCategory: isCategoryDismissed,
+    dismissDate: isDateDismissed,
+    dismissStar: isStarDismissed,
+  });
+
   const activeDateToken =
-    parsedDate && dismissedDateKey !== dateTokenKey ? parsedDate : null;
+    parsed.date && !isDateDismissed ? parsed.date : null;
+  const activeCategoryToken =
+    parsed.category && !isCategoryDismissed ? parsed.category : null;
+  const activeStarToken = parsed.starred && !isStarDismissed;
 
   useEffect(() => {
     if (dismissedDateKey !== null && dismissedDateKey !== dateTokenKey) {
       setDismissedDateKey(null);
     }
   }, [dismissedDateKey, dateTokenKey]);
+
+  useEffect(() => {
+    if (
+      dismissedCategoryKey !== null &&
+      dismissedCategoryKey !== categoryTokenKey
+    ) {
+      setDismissedCategoryKey(null);
+    }
+  }, [dismissedCategoryKey, categoryTokenKey]);
+
+  useEffect(() => {
+    if (dismissedStar && !rawParsed.starred) {
+      setDismissedStar(false);
+    }
+  }, [dismissedStar, rawParsed.starred]);
+
+  const hashAutocomplete = getActiveHashAutocomplete(text, cursorPos, projects);
+  const currentHashKey = hashAutocomplete
+    ? `${hashAutocomplete.start}:${hashAutocomplete.query}`
+    : null;
+  const isAutocompleteOpen = Boolean(
+    hashAutocomplete &&
+      hashAutocomplete.matches.length > 0 &&
+      dismissedHashKey !== currentHashKey
+  );
+  const autocompleteMatches = isAutocompleteOpen
+    ? hashAutocomplete?.matches ?? []
+    : [];
+  const safeHighlightIndex =
+    autocompleteMatches.length > 0
+      ? Math.min(highlightedIndex, autocompleteMatches.length - 1)
+      : 0;
+
+  useEffect(() => {
+    if (dismissedHashKey !== null && dismissedHashKey !== currentHashKey) {
+      setDismissedHashKey(null);
+    }
+  }, [dismissedHashKey, currentHashKey]);
+
+  useEffect(() => {
+    setHighlightedIndex(0);
+  }, [currentHashKey]);
+
+  useEffect(() => {
+    if (closeOverlaysSignal > 0 && currentHashKey !== null) {
+      setDismissedHashKey(currentHashKey);
+    }
+  }, [closeOverlaysSignal, currentHashKey]);
+
+  useEffect(() => {
+    onAutocompleteOpenChangeRef.current?.(isAutocompleteOpen);
+  }, [isAutocompleteOpen]);
+
+  useEffect(() => {
+    return () => {
+      onAutocompleteOpenChangeRef.current?.(false);
+    };
+  }, []);
 
   const isGlobalTab =
     activeCategory === "all" || activeCategory === "completed";
@@ -84,11 +186,28 @@ export function QuickAdd({
         projects.findIndex((p) => p.id === activeCategory)
       );
   const targetProject = projects[targetIndex] ?? projects[0] ?? null;
-  const effectiveProjectId = targetProject?.id ?? "";
+  const effectiveProjectId =
+    activeCategoryToken?.project.id ?? targetProject?.id ?? "";
   const targetHex = targetProject
     ? PROJECT_COLOR_HEX[
         resolveProjectColorId(targetProject.id, projectColors, targetIndex)
       ]
+    : "#f4d18c";
+
+  const activeCategoryHex = activeCategoryToken
+    ? (() => {
+        const idx = Math.max(
+          0,
+          projects.findIndex((p) => p.id === activeCategoryToken.project.id)
+        );
+        return PROJECT_COLOR_HEX[
+          resolveProjectColorId(
+            activeCategoryToken.project.id,
+            projectColors,
+            idx
+          )
+        ];
+      })()
     : "#f4d18c";
 
   const isDisabled = disabled || isSubmitting || projects.length === 0;
@@ -113,7 +232,34 @@ export function QuickAdd({
     } else {
       resizeTextarea(el);
     }
-  }, [text]);
+  }, [text, textareaRef]);
+
+  const selectAutocompleteProject = (project: Project) => {
+    if (!hashAutocomplete) {
+      return;
+    }
+    const compactTag = project.title.trim().replace(/\s+/g, "");
+    const before = text.slice(0, hashAutocomplete.start);
+    const after = text.slice(hashAutocomplete.end);
+    const needsSpace = after.length === 0 || !/^\s/.test(after);
+    const insertion = `#${compactTag}${needsSpace ? " " : ""}`;
+    const nextText = `${before}${insertion}${after}`;
+    const nextCursor = before.length + insertion.length;
+
+    onTextChange(nextText);
+    setCursorPos(nextCursor);
+    setDismissedCategoryKey(null);
+    setDismissedHashKey(null);
+
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCursor, nextCursor);
+        resizeTextarea(el);
+      }
+    });
+  };
 
   const submitEntry = async () => {
     const trimmed = text.trim();
@@ -121,29 +267,35 @@ export function QuickAdd({
       return;
     }
 
+    const lines = text.split(/\r?\n/);
+    const rest = lines.slice(1).join("\n");
+    const cleanedFirstLine = parsed.cleanTitle;
+    const cleanedRaw =
+      rest.length > 0 ? `${cleanedFirstLine}\n${rest}` : cleanedFirstLine;
+    const submitOptions: QuickAddSubmitOptions = activeStarToken
+      ? { starred: true }
+      : {};
+
     setIsSubmitting(true);
     try {
       let saved = false;
       if (mode === "note") {
-        saved = await onSubmitNote(effectiveProjectId, trimmed);
-      } else if (activeDateToken) {
-        const lines = text.split(/\r?\n/);
-        const rest = lines.slice(1).join("\n");
-        const cleanedRaw =
-          rest.length > 0
-            ? `${activeDateToken.cleanTitle}\n${rest}`
-            : activeDateToken.cleanTitle;
+        saved = await onSubmitNote(effectiveProjectId, cleanedRaw, submitOptions);
+      } else {
         saved = await onSubmitTodo(
           effectiveProjectId,
           cleanedRaw,
-          activeDateToken.dueDate
+          activeDateToken?.dueDate,
+          submitOptions
         );
-      } else {
-        saved = await onSubmitTodo(effectiveProjectId, trimmed);
       }
       if (saved) {
         onTextChange("");
+        setCursorPos(0);
         setDismissedDateKey(null);
+        setDismissedCategoryKey(null);
+        setDismissedStar(false);
+        setDismissedHashKey(null);
         if (textareaRef.current) {
           textareaRef.current.style.height = "28px";
         }
@@ -159,22 +311,106 @@ export function QuickAdd({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isAutocompleteOpen && autocompleteMatches.length > 0) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setHighlightedIndex((prev) => (prev + 1) % autocompleteMatches.length);
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setHighlightedIndex(
+          (prev) =>
+            (prev - 1 + autocompleteMatches.length) % autocompleteMatches.length
+        );
+        return;
+      }
+      if (
+        (event.key === "Enter" && !event.shiftKey) ||
+        event.key === "Tab"
+      ) {
+        event.preventDefault();
+        const chosen = autocompleteMatches[safeHighlightIndex];
+        if (chosen) {
+          selectAutocompleteProject(chosen);
+        }
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (currentHashKey !== null) {
+          setDismissedHashKey(currentHashKey);
+        }
+        return;
+      }
+    }
+
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       void submitEntry();
     }
   };
 
+  const hasAnyChip = Boolean(
+    (showTargetPill && targetProject && !activeCategoryToken) ||
+      activeCategoryToken ||
+      activeDateToken ||
+      activeStarToken
+  );
+
   return (
     <form
       onSubmit={handleSubmit}
-      className="shrink-0 space-y-1 rounded-xl bg-[#202226] p-1"
+      className="relative shrink-0 space-y-1 rounded-xl bg-[#202226] p-1"
       aria-label="Tambah catatan atau tugas cepat"
     >
-      {((showTargetPill && targetProject) || activeDateToken) && (
+      {isAutocompleteOpen && autocompleteMatches.length > 0 && (
+        <div
+          role="listbox"
+          aria-label="Pilih kategori"
+          className="absolute right-0 bottom-full left-0 z-30 mb-1 max-h-36 overflow-y-auto rounded-xl border border-white/12 bg-[#202226] p-1"
+        >
+          {autocompleteMatches.map((project, idx) => {
+            const origIdx = Math.max(
+              0,
+              projects.findIndex((p) => p.id === project.id)
+            );
+            const dotHex =
+              PROJECT_COLOR_HEX[
+                resolveProjectColorId(project.id, projectColors, origIdx)
+              ];
+            const isHighlighted = idx === safeHighlightIndex;
+            return (
+              <button
+                key={project.id}
+                type="button"
+                role="option"
+                aria-selected={isHighlighted}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => selectAutocompleteProject(project)}
+                className={`flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-[11px] font-semibold transition focus-visible:outline-2 focus-visible:outline-[#ecece8] ${
+                  isHighlighted
+                    ? "bg-[#2e3138] text-white"
+                    : "text-[#ecece8] hover:bg-white/8"
+                }`}
+              >
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: dotHex }}
+                  aria-hidden="true"
+                />
+                <span className="truncate">{project.title}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {hasAnyChip && (
         <div className="flex items-center justify-between gap-1.5 px-1">
-          <div className="flex min-w-0 items-center gap-1.5">
-            {showTargetPill && targetProject && (
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
+            {showTargetPill && targetProject && !activeCategoryToken && (
               <button
                 type="button"
                 onClick={onCycleTargetProject}
@@ -185,6 +421,22 @@ export function QuickAdd({
                 className="inline-flex max-w-[140px] items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold text-[#1e1f22] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
               >
                 <span className="truncate">+ {targetProject.title}</span>
+              </button>
+            )}
+            {activeCategoryToken && (
+              <button
+                type="button"
+                onClick={() => setDismissedCategoryKey(categoryTokenKey)}
+                disabled={isDisabled}
+                title="Klik untuk membatalkan token kategori"
+                aria-label={`Batalkan kategori ${activeCategoryToken.project.title}`}
+                style={{ backgroundColor: activeCategoryHex }}
+                className="inline-flex max-w-[140px] shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold text-[#1e1f22] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
+              >
+                <span className="truncate">
+                  #{activeCategoryToken.project.title}
+                </span>
+                <span aria-hidden="true">×</span>
               </button>
             )}
             {activeDateToken && (
@@ -200,12 +452,36 @@ export function QuickAdd({
                 <span aria-hidden="true">×</span>
               </button>
             )}
+            {activeStarToken && (
+              <button
+                type="button"
+                onClick={() => setDismissedStar(true)}
+                disabled={isDisabled}
+                title="Klik untuk membatalkan tanda bintang"
+                aria-label="Batalkan bintang Fokus hari ini"
+                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#f4d18c] px-2 py-0.5 text-[10px] font-bold text-[#1e1f22] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
+              >
+                <svg
+                  className="h-2.5 w-2.5 shrink-0"
+                  viewBox="0 0 16 16"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <path d="M8 1.3l2.06 4.18 4.61.67-3.34 3.25.79 4.6L8 11.83 3.88 14l.79-4.6L1.33 6.15l4.61-.67L8 1.3z" />
+                </svg>
+                <span>Fokus</span>
+                <span aria-hidden="true">×</span>
+              </button>
+            )}
           </div>
-          {!activeDateToken && showTargetPill && (
-            <span className="shrink-0 text-[9.5px] text-[#9ea3ae]">
-              Shift+Enter baris baru
-            </span>
-          )}
+          {!activeDateToken &&
+            !activeCategoryToken &&
+            !activeStarToken &&
+            showTargetPill && (
+              <span className="shrink-0 text-[9.5px] text-[#9ea3ae]">
+                Shift+Enter baris baru
+              </span>
+            )}
         </div>
       )}
 
@@ -268,13 +544,20 @@ export function QuickAdd({
           value={text}
           onChange={(e) => {
             onTextChange(e.target.value);
+            setCursorPos(e.target.selectionStart ?? e.target.value.length);
             resizeTextarea(e.target);
+          }}
+          onClick={(e) => {
+            setCursorPos(e.currentTarget.selectionStart ?? text.length);
+          }}
+          onKeyUp={(e) => {
+            setCursorPos(e.currentTarget.selectionStart ?? text.length);
           }}
           onKeyDown={handleKeyDown}
           placeholder={
             mode === "note"
-              ? "Catatan (Enter kirim, Shift+Enter baris baru)..."
-              : "To-Do (Enter kirim, Shift+Enter baris 2+ jadi subtask)..."
+              ? "Catatan (#kategori, ! bintang, Shift+Enter baris baru)..."
+              : "To-Do (#kategori, besok, ! bintang)..."
           }
           disabled={isDisabled}
           className="min-h-[28px] max-h-[72px] flex-1 resize-none select-text rounded-lg bg-[#16171a] px-2.5 py-1 text-xs leading-snug font-normal text-[#ecece8] placeholder:text-[#9ea3ae] outline-none focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
