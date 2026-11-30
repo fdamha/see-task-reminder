@@ -310,6 +310,39 @@ export const PROJECT_COLOR_HEX: Record<ProjectColorId, string> = {
   teal: "#a7e3d6",
 };
 
+// Lightness-only pastel shades per category; every shade meets WCAG AA (>= 4.5:1)
+// against #1e1f22 at both 100% and 75% alpha.
+export const PROJECT_CARD_SHADES: Record<ProjectColorId, readonly string[]> = {
+  amber: ["#f1c670", "#f4d18c", "#f6daa3", "#f8e4bb"],
+  blue: ["#9cc4f3", "#b7d4f6", "#cee2f9", "#dfecfb"],
+  coral: ["#efa38f", "#f3b9aa", "#f6cbc0", "#f9ded7"],
+  plum: ["#f0a3c2", "#f4bdd3", "#f8d3e2", "#fae0eb"],
+  sage: ["#cfdb95", "#d9e3ac", "#e2e9bf", "#eaf0d2"],
+  teal: ["#90dccb", "#a7e3d6", "#bae9df", "#ceefe8"],
+};
+
+function hashTaskId(taskId: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < taskId.length; i += 1) {
+    hash ^= taskId.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+export function getTaskCardColorHex(
+  projectColorId: string | undefined,
+  taskId: string
+): string {
+  const colorId: ProjectColorId =
+    projectColorId &&
+    (PROJECT_COLOR_IDS as readonly string[]).includes(projectColorId)
+      ? (projectColorId as ProjectColorId)
+      : "amber";
+  const shades = PROJECT_CARD_SHADES[colorId];
+  return shades[hashTaskId(taskId) % shades.length];
+}
+
 export function resolveProjectColorId(
   projectId: string,
   projectColors: Record<string, string>,

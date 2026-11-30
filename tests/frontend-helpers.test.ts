@@ -9,6 +9,7 @@ import {
   exceededPointerSlop,
   getFailedTaskIds,
   getNotchUrgency,
+  getTaskCardColorHex,
   hasActiveDraftOrTyping,
   MAX_NOTES_LENGTH,
   MAX_TITLE_LENGTH,
@@ -17,6 +18,8 @@ import {
   parseTextLinks,
   parseTodoDateToken,
   parseTodoQuickAdd,
+  PROJECT_CARD_SHADES,
+  PROJECT_COLOR_IDS,
   resolveEscapeAction,
   resolveProjectColorId,
   shouldPauseAutoClose,
@@ -805,5 +808,92 @@ describe("exceededPointerSlop", () => {
     assert.equal(exceededPointerSlop(10, 20, 15, 20), true);
     assert.equal(exceededPointerSlop(10, 20, 10, 25), true);
     assert.equal(exceededPointerSlop(10, 20, 13, 23), true); // sqrt(18) > 4
+  });
+});
+
+function parseHexRgb(hex: string): [number, number, number] {
+  assert.match(hex, /^#[0-9a-fA-F]{6}$/, `Invalid hex color: ${hex}`);
+  const value = Number.parseInt(hex.slice(1), 16);
+  return [(value >> 16) & 0xff, (value >> 8) & 0xff, value & 0xff];
+}
+
+function relativeLuminance([r, g, b]: [number, number, number]): number {
+  const linearize = (channel: number) => {
+    const c = channel / 255;
+    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b);
+}
+
+function wcagContrastRatio(
+  fg: [number, number, number],
+  bg: [number, number, number]
+): number {
+  const l1 = relativeLuminance(fg);
+  const l2 = relativeLuminance(bg);
+  const lighter = Math.max(l1, l2);
+  const darker = Math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+function alphaBlend(
+  fg: [number, number, number],
+  bg: [number, number, number],
+  alpha: number
+): [number, number, number] {
+  return [
+    alpha * fg[0] + (1 - alpha) * bg[0],
+    alpha * fg[1] + (1 - alpha) * bg[1],
+    alpha * fg[2] + (1 - alpha) * bg[2],
+  ];
+}
+
+describe("getTaskCardColorHex & PROJECT_CARD_SHADES", () => {
+  it("maps taskId deterministically and distributes across multiple shades", () => {
+    for (const colorId of PROJECT_COLOR_IDS) {
+      const shades = PROJECT_CARD_SHADES[colorId];
+      assert.ok(shades.length >= 3 && shades.length <= 4);
+
+      const first = getTaskCardColorHex(colorId, "task-alpha-123");
+      assert.equal(getTaskCardColorHex(colorId, "task-alpha-123"), first);
+      assert.ok(shades.includes(first));
+
+      const seen = new Set<string>();
+      for (let i = 0; i < 40; i += 1) {
+        const hex = getTaskCardColorHex(colorId, `task-sample-${i}`);
+        assert.ok(shades.includes(hex));
+        seen.add(hex);
+      }
+      assert.ok(
+        seen.size >= 3,
+        `Expected ${colorId} to distribute across >= 3 shades, got ${seen.size}`
+      );
+    }
+
+    assert.ok(
+      PROJECT_CARD_SHADES.amber.includes(getTaskCardColorHex(undefined, "t-1"))
+    );
+    assert.ok(
+      PROJECT_CARD_SHADES.amber.includes(getTaskCardColorHex("unknown", "t-1"))
+    );
+  });
+
+  it("meets WCAG AA (>= 4.5:1) for every shade against #1e1f22 at 100% and 75% alpha", () => {
+    const ink = parseHexRgb("#1e1f22");
+    for (const colorId of PROJECT_COLOR_IDS) {
+      for (const shadeHex of PROJECT_CARD_SHADES[colorId]) {
+        const bg = parseHexRgb(shadeHex);
+        const ratio100 = wcagContrastRatio(ink, bg);
+        const ratio75 = wcagContrastRatio(alphaBlend(ink, bg, 0.75), bg);
+        assert.ok(
+          ratio100 >= 4.5,
+          `${colorId} ${shadeHex} failed 100% contrast: ${ratio100.toFixed(2)}`
+        );
+        assert.ok(
+          ratio75 >= 4.5,
+          `${colorId} ${shadeHex} failed 75% alpha contrast: ${ratio75.toFixed(2)}`
+        );
+      }
+    }
   });
 });

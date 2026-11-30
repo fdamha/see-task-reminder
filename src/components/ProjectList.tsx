@@ -3,6 +3,7 @@ import {
   clampTaskText,
   daysUntilAutoDelete,
   getLocalDateString,
+  getTaskCardColorHex,
   MAX_NOTES_LENGTH,
   MAX_TITLE_LENGTH,
   parseNoteInlineEdit,
@@ -81,6 +82,9 @@ const SNOOZE_OPTIONS: { choice: SnoozeChoice; label: string }[] = [
   { choice: "next-monday", label: "Senin depan" },
   { choice: "none", label: "Tanpa tanggal" },
 ];
+
+const EXPAND_IGNORE_SELECTOR =
+  "a, button, input, textarea, [role], [contenteditable], [data-no-expand]";
 
 function isInteractiveTarget(target: EventTarget | null): boolean {
   return (
@@ -233,6 +237,9 @@ export function ProjectList({
   >(null);
   const [inlineSubtaskText, setInlineSubtaskText] = useState("");
   const [isSubmittingSubtask, setIsSubmittingSubtask] = useState(false);
+  const [expandedSubtaskIds, setExpandedSubtaskIds] = useState<Set<string>>(
+    () => new Set()
+  );
 
   const pendingTimersRef = useRef<Map<string, number>>(new Map());
   const onCompleteRef = useRef(onCompleteTask);
@@ -386,6 +393,10 @@ export function ProjectList({
     }, STAGGER_RESET_MS);
     return () => window.clearTimeout(timer);
   }, [panelOpenSeq, activeCategory]);
+
+  useEffect(() => {
+    setExpandedSubtaskIds((prev) => (prev.size === 0 ? prev : new Set()));
+  }, [panelOpenSeq]);
 
   useEffect(() => {
     if (!contextMenu && !colorPopover) {
@@ -681,12 +692,42 @@ export function ProjectList({
     }
   };
 
+  const handleCardSingleClick = (
+    event: React.MouseEvent,
+    taskId: string,
+    canExpand: boolean
+  ) => {
+    if (!canExpand || event.detail !== 1) {
+      return;
+    }
+    if (
+      event.target instanceof Element &&
+      event.target.closest(EXPAND_IGNORE_SELECTOR)
+    ) {
+      return;
+    }
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed) {
+      return;
+    }
+    setExpandedSubtaskIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(taskId)) {
+        next.delete(taskId);
+      } else {
+        next.add(taskId);
+      }
+      return next;
+    });
+  };
+
   const renderSubtasks = (parentTask: TaskItem) => {
     const subtasks = subtasksByParent.get(parentTask.id) ?? [];
     const isAddingHere = inlineSubtaskTargetId === parentTask.id;
     if (subtasks.length === 0 && !isAddingHere) {
       return null;
     }
+    const isExpanded = expandedSubtaskIds.has(parentTask.id);
     return (
       <div className="mt-1.5 space-y-1 border-t border-[#1e1f22]/10 pt-1.5">
         {subtasks.map((sub) => {
@@ -694,9 +735,15 @@ export function ProjectList({
           return (
             <div
               key={sub.id}
-              className="group/sub flex items-center justify-between gap-1"
+              className={`group/sub flex justify-between gap-1 ${
+                isExpanded ? "items-start" : "items-center"
+              }`}
             >
-              <div className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[10.5px] leading-tight">
+              <div
+                className={`flex min-w-0 flex-1 gap-1.5 text-left text-[10.5px] leading-tight ${
+                  isExpanded ? "items-start" : "items-center"
+                }`}
+              >
                 <button
                   type="button"
                   onClick={() => {
@@ -776,9 +823,9 @@ export function ProjectList({
                       }
                     }}
                     title="Double-click atau tekan Enter untuk edit"
-                    className={`min-w-0 flex-1 truncate rounded-xs focus-visible:outline-2 focus-visible:outline-[#1e1f22] ${
-                      sub.completed ? "line-through opacity-75" : ""
-                    }`}
+                    className={`min-w-0 flex-1 rounded-xs focus-visible:outline-2 focus-visible:outline-[#1e1f22] ${
+                      isExpanded ? "whitespace-normal break-words pt-[1px]" : "truncate"
+                    } ${sub.completed ? "line-through opacity-75" : ""}`}
                   >
                     {sub.title}
                   </span>
@@ -874,10 +921,10 @@ export function ProjectList({
   }, [isScrollableCategories]);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-1.5">
+    <div className="flex min-h-0 flex-1 flex-col pt-1.5">
       <nav
         aria-label="Kategori proyek"
-        className="flex shrink-0 items-stretch gap-1.5"
+        className="flex shrink-0 items-stretch gap-1.5 border-b border-white/[0.06] pb-1.5"
       >
         <div
           ref={categoryScrollRef}
@@ -980,7 +1027,7 @@ export function ProjectList({
       </nav>
 
       {activeCategory === "completed" && (
-        <div className="flex shrink-0 items-center justify-between gap-2 rounded-xl bg-[#202226] px-2.5 py-1.5 text-[10.5px] text-[#b4b8c2]">
+        <div className="mt-1.5 flex shrink-0 items-center justify-between gap-2 rounded-xl bg-[#202226] px-2.5 py-1.5 text-[10.5px] text-[#b4b8c2]">
           <span className="truncate">Auto-hapus 7 hari setelah selesai</span>
           <button
             type="button"
@@ -994,7 +1041,7 @@ export function ProjectList({
         </div>
       )}
 
-      <div className="bento-scroll relative min-h-0 flex-1 overflow-y-auto grid grid-cols-2 auto-rows-min content-start gap-1.5">
+      <div className="bento-scroll relative mt-1.5 min-h-0 flex-1 overflow-y-auto grid grid-cols-2 auto-rows-min content-start gap-1.5">
         {projects.length === 0 ? (
           <div className="col-span-2 rounded-xl bg-[#202226] px-3 py-8 text-center text-xs font-medium text-[#b4b8c2]">
             Belum ada daftar proyek. Klik Sync di atas untuk memuat data Google Tasks.
@@ -1008,7 +1055,7 @@ export function ProjectList({
         ) : (
           visibleCards.map((task, idx) => {
             const meta = projectMetaMap.get(task.projectId);
-            const bgColor = meta?.hex ?? COLOR_HEX.amber;
+            const bgColor = getTaskCardColorHex(meta?.colorId, task.id);
             const projectLabel = meta?.project.title ?? "Tugas";
             const hasNotes = Boolean(task.notes && task.notes.trim().length > 0);
             const isPendingComplete = Boolean(pendingCompleteIds[task.id]);
@@ -1051,9 +1098,14 @@ export function ProjectList({
 
             if (hasNotes) {
               const isEditingNote = editingDraft?.taskId === task.id;
+              const canExpandSubtasks =
+                totalSub > 0 && !isEditingNote && !isPendingComplete;
               return (
                 <article
                   key={task.id}
+                  onClick={(e) =>
+                    handleCardSingleClick(e, task.id, canExpandSubtasks)
+                  }
                   onContextMenu={(e) => openCardContextMenu(e, task.id)}
                   onDoubleClick={(e) => {
                     if (!isPendingComplete && !isInteractiveTarget(e.target)) {
@@ -1065,8 +1117,10 @@ export function ProjectList({
                     animationDelay: shouldAnimate ? `${delayMs}ms` : undefined,
                   }}
                   className={`group relative col-span-2 rounded-xl px-3 py-2 text-[#1e1f22] ${
-                    shouldAnimate ? "bento-item-in" : ""
-                  } ${isHighlighted ? "bento-item-highlight ring-2 ring-[#ecece8]" : ""} ${
+                    canExpandSubtasks ? "cursor-pointer" : ""
+                  } ${shouldAnimate ? "bento-item-in" : ""} ${
+                    isHighlighted ? "bento-item-highlight ring-2 ring-[#ecece8]" : ""
+                  } ${
                     task.completed && !isPendingComplete ? "opacity-75" : ""
                   }`}
                 >
@@ -1227,9 +1281,14 @@ export function ProjectList({
             }
 
             const isEditingTodo = editingDraft?.taskId === task.id;
+            const canExpandSubtasks =
+              totalSub > 0 && !isEditingTodo && !isPendingComplete;
             return (
               <div
                 key={task.id}
+                onClick={(e) =>
+                  handleCardSingleClick(e, task.id, canExpandSubtasks)
+                }
                 onContextMenu={(e) => openCardContextMenu(e, task.id)}
                 onDoubleClick={(e) => {
                   if (!isPendingComplete && !isInteractiveTarget(e.target)) {
@@ -1241,8 +1300,10 @@ export function ProjectList({
                   animationDelay: shouldAnimate ? `${delayMs}ms` : undefined,
                 }}
                 className={`group relative col-span-1 flex flex-col justify-between gap-1.5 rounded-xl px-2.5 py-2 text-[#1e1f22] ${
-                  shouldAnimate ? "bento-item-in" : ""
-                } ${isHighlighted ? "bento-item-highlight ring-2 ring-[#ecece8]" : ""} ${
+                  canExpandSubtasks ? "cursor-pointer" : ""
+                } ${shouldAnimate ? "bento-item-in" : ""} ${
+                  isHighlighted ? "bento-item-highlight ring-2 ring-[#ecece8]" : ""
+                } ${
                   task.completed && !isPendingComplete ? "opacity-75" : ""
                 }`}
               >

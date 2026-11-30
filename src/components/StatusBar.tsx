@@ -97,7 +97,10 @@ export function StatusBar({
   const todayLabel = formatTodayBadge();
 
   return (
-    <header aria-label="Bilah status dan kontrol" className="shrink-0 space-y-1.5">
+    <header
+      aria-label="Bilah status dan kontrol"
+      className="shrink-0 space-y-1.5 border-b border-white/[0.06] pb-1.5"
+    >
       <h1 className="sr-only">Daftar Catatan dan Tugas</h1>
 
       <div className="grid grid-cols-12 gap-1.5">

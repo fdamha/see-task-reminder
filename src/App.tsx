@@ -2224,7 +2224,7 @@ function App() {
           lastKeystrokeAtRef.current = Date.now();
           cancelClosingMorph();
         }}
-        className={`dark-bento-panel relative flex h-full w-full flex-col gap-1.5 rounded-[24px] p-2.5 text-[#ecece8] select-none ${
+        className={`dark-bento-panel relative flex h-full w-full flex-col rounded-[24px] p-2.5 text-[#ecece8] select-none ${
           morphPhase === "closing" ? "sidebar-morph-closing" : "sidebar-morph-open"
         }`}
       >
@@ -2249,11 +2249,11 @@ function App() {
         />
 
         {isLoading ? (
-          <div className="flex flex-1 items-center justify-center rounded-xl bg-[#202226] px-3 py-6 text-xs text-[#b4b8c2]">
+          <div className="mt-1.5 flex flex-1 items-center justify-center rounded-xl bg-[#202226] px-3 py-6 text-xs text-[#b4b8c2]">
             Memuat catatan dan tugas...
           </div>
         ) : !cache ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-2 rounded-xl bg-[#202226] p-4 text-center text-xs text-[#b4b8c2]">
+          <div className="mt-1.5 flex flex-1 flex-col items-center justify-center gap-2 rounded-xl bg-[#202226] p-4 text-center text-xs text-[#b4b8c2]">
             <p>Data tugas tidak dapat dimuat dari penyimpanan lokal.</p>
             <button
               type="button"
@@ -2302,7 +2302,7 @@ function App() {
           <div
             role="status"
             aria-live="polite"
-            className="flex shrink-0 items-center justify-between gap-2 rounded-xl bg-[#27292e] px-2.5 py-1.5 text-xs text-[#ecece8]"
+            className="mt-1.5 flex shrink-0 items-center justify-between gap-2 rounded-xl bg-[#27292e] px-2.5 py-1.5 text-xs text-[#ecece8]"
           >
             <span className="truncate text-[11px] font-medium">
               Item dihapus
@@ -2317,20 +2317,22 @@ function App() {
           </div>
         )}
 
-        <QuickAdd
-          projects={cache?.projects ?? []}
-          projectColors={cache?.projectColors ?? {}}
-          activeCategory={activeCategory}
-          targetProjectId={selectedProjectId}
-          mode={quickAddMode}
-          text={quickAddText}
-          onModeChange={setQuickAddMode}
-          onTextChange={setQuickAddText}
-          onCycleTargetProject={handleCycleTargetProject}
-          onSubmitNote={handleAddNote}
-          onSubmitTodo={handleAddTodo}
-          disabled={isLoading || !cache}
-        />
+        <div className="mt-1.5 shrink-0 border-t border-white/[0.06] pt-1.5">
+          <QuickAdd
+            projects={cache?.projects ?? []}
+            projectColors={cache?.projectColors ?? {}}
+            activeCategory={activeCategory}
+            targetProjectId={selectedProjectId}
+            mode={quickAddMode}
+            text={quickAddText}
+            onModeChange={setQuickAddMode}
+            onTextChange={setQuickAddText}
+            onCycleTargetProject={handleCycleTargetProject}
+            onSubmitNote={handleAddNote}
+            onSubmitTodo={handleAddTodo}
+            disabled={isLoading || !cache}
+          />
+        </div>
 
         {toastMessage && (
           <div
