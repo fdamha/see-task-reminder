@@ -327,6 +327,18 @@ fn tasks_list_url(project_id: &str, task_id: Option<&str>) -> Result<Url, ApiErr
     Ok(url)
 }
 
+fn task_list_url(project_id: &str) -> Result<Url, ApiError> {
+    let mut url = Url::parse(&format!("{TASKS_BASE_URL}/users/@me/lists"))
+        .map_err(|_| ApiError::Other("URL Task Lists Google tidak valid.".to_string()))?;
+    {
+        let mut segments = url
+            .path_segments_mut()
+            .map_err(|_| ApiError::Other("Gagal membangun URL Task List Google.".to_string()))?;
+        segments.push(project_id);
+    }
+    Ok(url)
+}
+
 async fn send_authed_get(token: &str, url: Url) -> Result<String, ApiError> {
     let response = http_client()
         .get(url)
@@ -550,6 +562,35 @@ pub(crate) async fn delete_task_remote(
         .map_err(|e| ApiError::Network(format!("Gagal membaca respons hapus tugas: {e}")))?;
 
     // Treat 404 as success: the task was already deleted on the server.
+    if status == StatusCode::NOT_FOUND {
+        return Ok(());
+    }
+    if !status.is_success() {
+        return Err(classify_http_error(status, &body));
+    }
+    Ok(())
+}
+
+pub(crate) async fn delete_task_list_remote(
+    token: &str,
+    project_id: &str,
+) -> Result<(), ApiError> {
+    let url = task_list_url(project_id)?;
+
+    let response = http_client()
+        .delete(url)
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|e| ApiError::Network(format!("Gagal menghapus kategori di Google: {e}")))?;
+
+    let status = response.status();
+    let body = response
+        .text()
+        .await
+        .map_err(|e| ApiError::Network(format!("Gagal membaca respons hapus kategori: {e}")))?;
+
+    // Treat 404 as success: the task list was already deleted on the server.
     if status == StatusCode::NOT_FOUND {
         return Ok(());
     }
@@ -1535,6 +1576,40 @@ pub async fn delete_task(project_id: String, task_id: String) -> Result<WriteRes
             let pid = pid.clone();
             let tid = tid.clone();
             async move { delete_task_remote(&token, &pid, &tid).await }
+        })
+        .await
+    })
+    .await
+}
+
+async fn delete_project_in_dir_with<F, Fut>(
+    dir: &Path,
+    project_id: String,
+    delete_remote: F,
+) -> Result<AppCache, String>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: Future<Output = Result<(), ApiError>>,
+{
+    match delete_remote(project_id.clone()).await {
+        Ok(()) | Err(ApiError::NotFound(_)) => {
+            storage::remove_project_from_cache_in_dir(dir, &project_id)
+        }
+        Err(ApiError::Rejected(_)) => {
+            Err("Daftar utama Google tidak dapat dihapus atau permintaan ditolak.".to_string())
+        }
+        Err(err) => Err(err.to_string()),
+    }
+}
+
+#[tauri::command]
+pub async fn delete_project(project_id: String) -> Result<AppCache, String> {
+    let _sync_guard = sync_lock().lock().await;
+    let dir = storage::app_data_dir()?;
+    delete_project_in_dir_with(&dir, project_id, |pid| async move {
+        with_auth_retry(move |token| {
+            let pid = pid.clone();
+            async move { delete_task_list_remote(&token, &pid).await }
         })
         .await
     })
@@ -3248,6 +3323,109 @@ mod tests {
         assert!(deleted.cache.failed_ops.is_empty());
         assert!(deleted.cache.offline_queue.is_empty());
         assert!(deleted.cache.tasks.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn delete_project_handles_success_not_found_rejected_and_network_error() {
+        assert_eq!(
+            task_list_url("list-1").expect("task list url").as_str(),
+            "https://tasks.googleapis.com/tasks/v1/users/@me/lists/list-1"
+        );
+
+        let dir = make_temp_dir("delete_project");
+        let mut colors = HashMap::new();
+        colors.insert("list-1".to_string(), "coral".to_string());
+        let seed = AppCache {
+            projects: vec![
+                Project {
+                    id: "list-1".to_string(),
+                    title: "Proyek Lama".to_string(),
+                },
+                Project {
+                    id: "list-2".to_string(),
+                    title: "Proyek Utama".to_string(),
+                },
+            ],
+            tasks: vec![
+                TaskItem {
+                    id: "t-1".to_string(),
+                    project_id: "list-1".to_string(),
+                    title: "Task 1".to_string(),
+                    notes: None,
+                    due_date: None,
+                    parent_id: None,
+                    completed: false,
+                    completed_at: None,
+                },
+                TaskItem {
+                    id: "t-2".to_string(),
+                    project_id: "list-2".to_string(),
+                    title: "Task 2".to_string(),
+                    notes: None,
+                    due_date: None,
+                    parent_id: None,
+                    completed: false,
+                    completed_at: None,
+                },
+            ],
+            project_colors: colors,
+            last_used_project_id: Some("list-1".to_string()),
+            ..AppCache::default()
+        };
+
+        // 1. Success removes project, its tasks, color, and updates last_used_project_id.
+        storage::save_cache_to_dir(&dir, &seed).expect("save seed");
+        let ok_cache = tauri::async_runtime::block_on(delete_project_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            |_| async { Ok(()) },
+        ))
+        .expect("delete project succeeds");
+        assert_eq!(ok_cache.projects.len(), 1);
+        assert_eq!(ok_cache.projects[0].id, "list-2");
+        assert_eq!(ok_cache.tasks.len(), 1);
+        assert_eq!(ok_cache.tasks[0].id, "t-2");
+        assert!(!ok_cache.project_colors.contains_key("list-1"));
+        assert_eq!(ok_cache.last_used_project_id.as_deref(), Some("list-2"));
+
+        // 2. 404 NotFound cleans up local cache cleanly.
+        storage::save_cache_to_dir(&dir, &seed).expect("re-seed for 404");
+        let not_found_cache = tauri::async_runtime::block_on(delete_project_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            |_| async { Err(ApiError::NotFound("gone".to_string())) },
+        ))
+        .expect("404 cleans up cache");
+        assert_eq!(not_found_cache.projects.len(), 1);
+        assert_eq!(not_found_cache.projects[0].id, "list-2");
+
+        // 3. Rejected returns clear Indonesian error and leaves cache untouched.
+        storage::save_cache_to_dir(&dir, &seed).expect("re-seed for rejected");
+        let rejected_err = tauri::async_runtime::block_on(delete_project_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            |_| async { Err(ApiError::Rejected("Cannot delete default list".to_string())) },
+        ))
+        .expect_err("rejected must error");
+        assert_eq!(
+            rejected_err,
+            "Daftar utama Google tidak dapat dihapus atau permintaan ditolak."
+        );
+        let untouched_after_reject = storage::load_cache_from_dir(&dir).expect("load cache");
+        assert_eq!(untouched_after_reject, seed);
+
+        // 4. Network error returns NETWORK_ERROR and leaves cache untouched (online-only).
+        let net_err = tauri::async_runtime::block_on(delete_project_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            |_| async { Err(ApiError::Network("offline".to_string())) },
+        ))
+        .expect_err("network error must error");
+        assert!(net_err.starts_with("NETWORK_ERROR:"));
+        let untouched_after_net = storage::load_cache_from_dir(&dir).expect("load cache");
+        assert_eq!(untouched_after_net, seed);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

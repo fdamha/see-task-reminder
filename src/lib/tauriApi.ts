@@ -579,6 +579,10 @@ export function setProjectColor(
   return invoke<AppCache>("set_project_color", { projectId, color });
 }
 
+export function deleteProject(projectId: string): Promise<AppCache> {
+  return invoke<AppCache>("delete_project", { projectId });
+}
+
 export function updateTask(
   projectId: string,
   taskId: string,

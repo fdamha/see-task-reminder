@@ -29,9 +29,11 @@ interface ProjectListProps {
   flushPendingCompletesSignal?: number;
   closeOverlaysSignal?: number;
   editingDraft: EditingDraft | null;
+  isOffline: boolean;
   onEditingDraftChange: (draft: EditingDraft | null) => void;
   onSelectCategory: (categoryId: string) => void;
   onSetProjectColor: (projectId: string, color: string | null) => void;
+  onDeleteProject: (projectId: string) => Promise<boolean>;
   onCompleteTask: (taskId: string) => void | Promise<void>;
   onUncompleteTask: (taskId: string) => void | Promise<void>;
   onUpdateTask: (
@@ -188,9 +190,11 @@ export function ProjectList({
   flushPendingCompletesSignal = 0,
   closeOverlaysSignal = 0,
   editingDraft,
+  isOffline,
   onEditingDraftChange,
   onSelectCategory,
   onSetProjectColor,
+  onDeleteProject,
   onCompleteTask,
   onUncompleteTask,
   onUpdateTask,
@@ -220,6 +224,10 @@ export function ProjectList({
     x: number;
     y: number;
   } | null>(null);
+  const [confirmDeleteProjectId, setConfirmDeleteProjectId] = useState<
+    string | null
+  >(null);
+  const [isDeletingProject, setIsDeletingProject] = useState<boolean>(false);
   const [inlineSubtaskTargetId, setInlineSubtaskTargetId] = useState<
     string | null
   >(null);
@@ -314,6 +322,10 @@ export function ProjectList({
     const hasPending = Object.keys(pendingCompleteIds).length > 0;
     onPendingChangeRef.current?.(hasPending);
   }, [pendingCompleteIds]);
+
+  useEffect(() => {
+    setConfirmDeleteProjectId(null);
+  }, [colorPopover?.projectId]);
 
   useEffect(() => {
     if (closeOverlaysSignal > 0) {
@@ -601,8 +613,8 @@ export function ProjectList({
   ) => {
     event.preventDefault();
     setContextMenu(null);
-    const popWidth = 176;
-    const popHeight = 44;
+    const popWidth = 188;
+    const popHeight = 88;
     const x = Math.max(8, Math.min(event.clientX, window.innerWidth - popWidth));
     const y = Math.max(8, Math.min(event.clientY, window.innerHeight - popHeight));
     setColorPopover({ projectId, x, y });
@@ -879,7 +891,7 @@ export function ProjectList({
                 onClick={() => onSelectCategory(project.id)}
                 onContextMenu={(e) => openProjectColorPopover(e, project.id)}
                 aria-pressed={isActive}
-                title={`${project.title} (klik kanan untuk ubah warna)`}
+                title={`${project.title} (klik kanan untuk warna & hapus)`}
                 style={{ backgroundColor: fill, color: "#1e1f22" }}
                 className={`flex flex-col items-center justify-center rounded-xl px-1.5 py-1.5 transition focus-visible:outline-2 focus-visible:outline-[#ecece8] ${
                   isScrollableCategories
@@ -1490,36 +1502,95 @@ export function ProjectList({
         </div>
       )}
 
-      {colorPopover && colorTargetMeta && (
-        <div
-          ref={colorPopoverRef}
-          role="dialog"
-          aria-label={`Pilih warna untuk ${colorTargetMeta.project.title}`}
-          style={{ left: `${colorPopover.x}px`, top: `${colorPopover.y}px` }}
-          className="fixed z-50 flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#27292e] p-2"
-        >
-          {PROJECT_COLOR_IDS.map((colorId) => {
-            const isSelected = colorTargetMeta.colorId === colorId;
-            return (
-              <button
-                key={colorId}
-                type="button"
-                onClick={() => {
-                  onSetProjectColor(colorPopover.projectId, colorId);
-                  setColorPopover(null);
-                }}
-                aria-label={`Pilih warna ${COLOR_LABELS[colorId]}`}
-                aria-pressed={isSelected}
-                title={COLOR_LABELS[colorId]}
-                style={{ backgroundColor: COLOR_HEX[colorId] }}
-                className={`h-5 w-5 rounded-full transition hover:scale-110 focus-visible:outline-2 focus-visible:outline-[#ecece8] ${
-                  isSelected ? "ring-2 ring-[#ecece8]" : ""
-                }`}
-              />
-            );
-          })}
-        </div>
-      )}
+      {colorPopover && colorTargetMeta && (() => {
+        const projectTaskCount = tasks.filter(
+          (t) => t.projectId === colorPopover.projectId
+        ).length;
+        const isConfirmingDelete =
+          confirmDeleteProjectId === colorPopover.projectId;
+        const confirmLabel =
+          projectTaskCount > 0
+            ? `Yakin hapus (+ ${projectTaskCount} item)?`
+            : "Yakin hapus?";
+
+        return (
+          <div
+            ref={colorPopoverRef}
+            role="dialog"
+            aria-label={`Opsi kategori ${colorTargetMeta.project.title}`}
+            style={{ left: `${colorPopover.x}px`, top: `${colorPopover.y}px` }}
+            className="fixed z-50 flex w-[180px] flex-col gap-2 rounded-xl border border-white/10 bg-[#27292e] p-2"
+          >
+            <div className="flex items-center justify-between gap-1.5">
+              {PROJECT_COLOR_IDS.map((colorId) => {
+                const isSelected = colorTargetMeta.colorId === colorId;
+                return (
+                  <button
+                    key={colorId}
+                    type="button"
+                    disabled={isDeletingProject}
+                    onClick={() => {
+                      onSetProjectColor(colorPopover.projectId, colorId);
+                      setColorPopover(null);
+                    }}
+                    aria-label={`Pilih warna ${COLOR_LABELS[colorId]}`}
+                    aria-pressed={isSelected}
+                    title={COLOR_LABELS[colorId]}
+                    style={{ backgroundColor: COLOR_HEX[colorId] }}
+                    className={`h-5 w-5 rounded-full transition hover:scale-110 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:cursor-not-allowed disabled:opacity-50 ${
+                      isSelected ? "ring-2 ring-[#ecece8]" : ""
+                    }`}
+                  />
+                );
+              })}
+            </div>
+
+            <div className="border-t border-white/10 pt-1.5">
+              {isConfirmingDelete ? (
+                <button
+                  type="button"
+                  disabled={isOffline || isDeletingProject}
+                  onClick={async () => {
+                    const targetId = colorPopover.projectId;
+                    setIsDeletingProject(true);
+                    try {
+                      await onDeleteProject(targetId);
+                    } finally {
+                      setIsDeletingProject(false);
+                      setConfirmDeleteProjectId(null);
+                      setColorPopover(null);
+                    }
+                  }}
+                  title={
+                    isOffline
+                      ? "Butuh koneksi internet untuk menghapus kategori"
+                      : confirmLabel
+                  }
+                  className="flex w-full items-center justify-center rounded-lg bg-[#991b1b] px-2 py-1 text-[11px] font-semibold text-white transition hover:bg-[#b91c1c] focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {isDeletingProject ? "Menghapus..." : confirmLabel}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isOffline || isDeletingProject}
+                  onClick={() =>
+                    setConfirmDeleteProjectId(colorPopover.projectId)
+                  }
+                  title={
+                    isOffline
+                      ? "Butuh koneksi internet untuk menghapus kategori"
+                      : "Hapus kategori"
+                  }
+                  className="flex w-full items-center justify-center rounded-lg bg-[#353840]/80 px-2 py-1 text-[11px] font-medium text-[#fca5a5] transition hover:bg-[#991b1b] hover:text-white focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  Hapus kategori
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

@@ -552,6 +552,37 @@ pub fn set_project_color_in_dir(
     })
 }
 
+fn op_project_id(op: &OfflineOp) -> &str {
+    match op {
+        OfflineOp::CreateTask { project_id, .. }
+        | OfflineOp::CompleteTask { project_id, .. }
+        | OfflineOp::UncompleteTask { project_id, .. }
+        | OfflineOp::DeleteTask { project_id, .. }
+        | OfflineOp::UpdateTask { project_id, .. } => project_id,
+    }
+}
+
+pub fn remove_project_from_cache_in_dir(
+    dir: &Path,
+    project_id: &str,
+) -> Result<AppCache, String> {
+    update_cache_in_dir(dir, |cache| {
+        cache.projects.retain(|p| p.id != project_id);
+        cache.tasks.retain(|t| t.project_id != project_id);
+        cache.project_colors.remove(project_id);
+        cache.expanded_projects.remove(project_id);
+        cache
+            .offline_queue
+            .retain(|op| op_project_id(op) != project_id);
+        cache
+            .failed_ops
+            .retain(|item| op_project_id(&item.op) != project_id);
+        if cache.last_used_project_id.as_deref() == Some(project_id) {
+            cache.last_used_project_id = cache.projects.first().map(|p| p.id.clone());
+        }
+    })
+}
+
 pub fn clamp_notch_y_ratio(ratio: f64) -> f64 {
     if ratio.is_finite() {
         ratio.clamp(0.0, 1.0)
@@ -1496,6 +1527,130 @@ mod tests {
 
         let clamped_nan = set_notch_y_ratio_in_dir(&dir, f64::NAN).expect("clamp nan");
         assert_eq!(clamped_nan.notch_y_ratio, Some(0.5));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remove_project_from_cache_cleans_all_project_references() {
+        let dir = make_temp_dir("remove_project");
+        let mut colors = HashMap::new();
+        colors.insert("p1".to_string(), "blue".to_string());
+        colors.insert("p2".to_string(), "sage".to_string());
+        let mut expanded = HashMap::new();
+        expanded.insert("p1".to_string(), true);
+        expanded.insert("p2".to_string(), true);
+
+        let seed = AppCache {
+            projects: vec![
+                Project {
+                    id: "p1".to_string(),
+                    title: "Hapus Ini".to_string(),
+                },
+                Project {
+                    id: "p2".to_string(),
+                    title: "Tetap Ada".to_string(),
+                },
+            ],
+            tasks: vec![
+                TaskItem {
+                    id: "t1".to_string(),
+                    project_id: "p1".to_string(),
+                    title: "Parent p1".to_string(),
+                    notes: None,
+                    due_date: None,
+                    parent_id: None,
+                    completed: false,
+                    completed_at: None,
+                },
+                TaskItem {
+                    id: "t1a".to_string(),
+                    project_id: "p1".to_string(),
+                    title: "Subtask p1".to_string(),
+                    notes: None,
+                    due_date: None,
+                    parent_id: Some("t1".to_string()),
+                    completed: false,
+                    completed_at: None,
+                },
+                TaskItem {
+                    id: "t2".to_string(),
+                    project_id: "p2".to_string(),
+                    title: "Task p2".to_string(),
+                    notes: None,
+                    due_date: None,
+                    parent_id: None,
+                    completed: false,
+                    completed_at: None,
+                },
+            ],
+            expanded_projects: expanded,
+            project_colors: colors,
+            last_used_project_id: Some("p1".to_string()),
+            offline_queue: vec![
+                OfflineOp::CreateTask {
+                    temp_id: "offline-1".to_string(),
+                    project_id: "p1".to_string(),
+                    title: "Offline p1".to_string(),
+                    due_date: None,
+                    notes: None,
+                    parent_id: None,
+                },
+                OfflineOp::CompleteTask {
+                    project_id: "p2".to_string(),
+                    task_id: "t2".to_string(),
+                },
+            ],
+            failed_ops: vec![
+                FailedOp {
+                    op: OfflineOp::DeleteTask {
+                        project_id: "p1".to_string(),
+                        task_id: "t1".to_string(),
+                    },
+                    reason: "400".to_string(),
+                    failed_at: "2026-11-30T04:00:00Z".to_string(),
+                },
+                FailedOp {
+                    op: OfflineOp::UpdateTask {
+                        project_id: "p2".to_string(),
+                        task_id: "t2".to_string(),
+                        title: Some("Update p2".to_string()),
+                        notes: None,
+                        due: None,
+                    },
+                    reason: "422".to_string(),
+                    failed_at: "2026-11-30T04:01:00Z".to_string(),
+                },
+            ],
+            ..AppCache::default()
+        };
+        save_cache_to_dir(&dir, &seed).expect("save seed");
+
+        let updated = remove_project_from_cache_in_dir(&dir, "p1").expect("remove p1");
+        assert_eq!(updated.projects.len(), 1);
+        assert_eq!(updated.projects[0].id, "p2");
+        assert_eq!(updated.tasks.len(), 1);
+        assert_eq!(updated.tasks[0].id, "t2");
+        assert!(!updated.project_colors.contains_key("p1"));
+        assert_eq!(updated.project_colors.get("p2").map(String::as_str), Some("sage"));
+        assert!(!updated.expanded_projects.contains_key("p1"));
+        assert_eq!(updated.expanded_projects.get("p2"), Some(&true));
+        assert_eq!(updated.offline_queue.len(), 1);
+        assert!(matches!(
+            &updated.offline_queue[0],
+            OfflineOp::CompleteTask { project_id, .. } if project_id == "p2"
+        ));
+        assert_eq!(updated.failed_ops.len(), 1);
+        assert!(matches!(
+            &updated.failed_ops[0].op,
+            OfflineOp::UpdateTask { project_id, .. } if project_id == "p2"
+        ));
+        assert_eq!(updated.last_used_project_id.as_deref(), Some("p2"));
+
+        // Removing the last remaining project resets last_used_project_id to None.
+        let empty = remove_project_from_cache_in_dir(&dir, "p2").expect("remove p2");
+        assert!(empty.projects.is_empty());
+        assert_eq!(empty.last_used_project_id, None);
 
         let _ = fs::remove_dir_all(&dir);
     }

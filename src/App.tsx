@@ -10,6 +10,7 @@ import {
   computeSnoozeDueDate,
   countActiveTasks,
   createTask,
+  deleteProject,
   deleteTask,
   detectExternalTaskChanges,
   discardFailedOps,
@@ -1136,6 +1137,37 @@ function App() {
     [applyCache]
   );
 
+  const handleDeleteProject = useCallback(
+    async (projectId: string): Promise<boolean> => {
+      setErrorMessage(null);
+      try {
+        const updated = await deleteProject(projectId);
+        if (!isMountedRef.current) {
+          return true;
+        }
+        if (editingDraftRef.current) {
+          const editedTask = cacheRef.current?.tasks.find(
+            (t) => t.id === editingDraftRef.current?.taskId
+          );
+          if (editedTask?.projectId === projectId) {
+            editingDraftRef.current = null;
+            setEditingDraft(null);
+          }
+        }
+        applyCache(updated);
+        setIsOffline(false);
+        showToast("Kategori dihapus");
+        return true;
+      } catch (err) {
+        if (isMountedRef.current) {
+          handleApiError("Gagal menghapus kategori", err);
+        }
+        return false;
+      }
+    },
+    [applyCache, handleApiError, showToast]
+  );
+
   const handleCopyText = useCallback(
     (text: string) => {
       if (navigator.clipboard?.writeText) {
@@ -2244,6 +2276,8 @@ function App() {
             closeOverlaysSignal={closeOverlaysSignal}
             onSelectCategory={handleSelectCategory}
             onSetProjectColor={handleSetProjectColor}
+            onDeleteProject={handleDeleteProject}
+            isOffline={isOffline}
             onCompleteTask={handleCompleteTask}
             onUncompleteTask={handleUncompleteTask}
             onCreateSubtask={handleCreateSubtask}
