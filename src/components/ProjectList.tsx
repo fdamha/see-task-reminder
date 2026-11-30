@@ -328,6 +328,38 @@ export function ProjectList({
   }, [colorPopover?.projectId]);
 
   useEffect(() => {
+    const taskIds = new Set(tasks.map((t) => t.id));
+    if (inlineSubtaskTargetId && !taskIds.has(inlineSubtaskTargetId)) {
+      setInlineSubtaskTargetId(null);
+      setInlineSubtaskText("");
+    }
+    const timers = pendingTimersRef.current;
+    const staleIds: string[] = [];
+    timers.forEach((timerId, taskId) => {
+      if (!taskIds.has(taskId)) {
+        window.clearTimeout(timerId);
+        staleIds.push(taskId);
+      }
+    });
+    if (staleIds.length > 0) {
+      for (const id of staleIds) {
+        timers.delete(id);
+      }
+      setPendingCompleteIds((prev) => {
+        const next = { ...prev };
+        let changed = false;
+        for (const id of staleIds) {
+          if (next[id]) {
+            delete next[id];
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }
+  }, [tasks, inlineSubtaskTargetId]);
+
+  useEffect(() => {
     if (closeOverlaysSignal > 0) {
       setContextMenu(null);
       setColorPopover(null);
@@ -1558,7 +1590,9 @@ export function ProjectList({
                     } finally {
                       setIsDeletingProject(false);
                       setConfirmDeleteProjectId(null);
-                      setColorPopover(null);
+                      setColorPopover((prev) =>
+                        prev?.projectId === targetId ? null : prev
+                      );
                     }
                   }}
                   title={

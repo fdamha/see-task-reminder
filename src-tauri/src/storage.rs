@@ -580,6 +580,7 @@ pub fn remove_project_from_cache_in_dir(
         if cache.last_used_project_id.as_deref() == Some(project_id) {
             cache.last_used_project_id = cache.projects.first().map(|p| p.id.clone());
         }
+        cache.auth_expired = false;
     })
 }
 

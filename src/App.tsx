@@ -1145,18 +1145,18 @@ function App() {
         if (!isMountedRef.current) {
           return true;
         }
-        if (editingDraftRef.current) {
-          const editedTask = cacheRef.current?.tasks.find(
-            (t) => t.id === editingDraftRef.current?.taskId
-          );
-          if (editedTask?.projectId === projectId) {
-            editingDraftRef.current = null;
-            setEditingDraft(null);
+        if (pendingDeleteRef.current?.projectId === projectId) {
+          if (undoTimerRef.current !== null) {
+            window.clearTimeout(undoTimerRef.current);
+            undoTimerRef.current = null;
           }
+          pendingDeleteRef.current = null;
+          setPendingDelete(null);
         }
         applyCache(updated);
         setIsOffline(false);
         showToast("Kategori dihapus");
+        flushPendingSync();
         return true;
       } catch (err) {
         if (isMountedRef.current) {
@@ -1165,7 +1165,7 @@ function App() {
         return false;
       }
     },
-    [applyCache, handleApiError, showToast]
+    [applyCache, flushPendingSync, handleApiError, showToast]
   );
 
   const handleCopyText = useCallback(

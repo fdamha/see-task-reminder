@@ -1,6 +1,6 @@
 # Spesifikasi & Peta Jalan Proyek: Windows Edge-Docked Task Sidebar
 
-> **Status Terkini:** Fase 1–7 selesai (`7.1–7.5` + review fixes); siap untuk langkah manual OAuth *In production* & **Fase 8 (Build Permanen & Startup)** (lihat [`PROGRESS.md`](PROGRESS.md) untuk daftar centang detail).
+> **Status Terkini:** Fase 1–7 selesai (`7.1–7.6` + review fixes); siap untuk langkah manual OAuth *In production* & **Fase 8 (Build Permanen & Startup)** (lihat [`PROGRESS.md`](PROGRESS.md) untuk daftar centang detail).
 
 ## 1. Ringkasan Konsep & Arsitektur
 * **Tujuan Utama:** Aplikasi pendamping di Windows yang tersembunyi di tepi layar (*edge-docked sidebar*) untuk mengatasi kebiasaan lupa tugas harian tanpa memakan ruang layar kerja.
@@ -163,7 +163,7 @@ src/
 2. **6.2 Dark Bento Layout, Checklist Catatan, Subtask, Right-Click Menu & Tab `Completed` (Auto-Delete 7 Hari)** (`models.rs`, `google_api.rs`, `storage.rs`, `App.css`, `App.tsx`, `StatusBar.tsx`, `ProjectList.tsx`): tema Dark Bento borderless/shadowless (`#16171a`, `gap-1.5`), header ringkas (hapus judul app + hilangkan Calendar), tombol ikon solid lingkaran, kategori teks-only berwarna + tab `Completed` pipih (ikon centang saja) di paling kanan, checklist di setiap catatan, subtask interaktif, right-click context menu, staggered card animations, dan auto-delete item selesai > 7 hari + hapus manual.
 3. **6.3 Quick-Add Multi-Mode (`Note` vs `To-Do`), Inline Subtask & Multi-Line `Shift+Enter`** (`QuickAdd.tsx`, `ProjectList.tsx`, `App.tsx`, `google_api.rs`, `storage.rs`, `tauriApi.ts`): toggle mode Catatan/To-Do (tombol lingkaran solid), `Enter` kirim, `Shift+Enter` baris baru (Catatan: baris 1 = judul, sisanya = `notes` atau 4–5 kata pertama; To-Do: baris 1 = *parent task*, baris 2+ *strip* `"- "`/`"* "` = subtasks via `parent`), input inline subtask di dalam kartu (`Enter` beruntun, `Esc`/klik luar tutup), serta unit test parser & auto-delete 7 hari.
 
-### Fase 7: CAD Focus Ergonomics, Quick Capture & Polish — *(Siap Dikerjakan — Hasil Second Opinion & `/grill-me`)*
+### Fase 7: CAD Focus Ergonomics, Quick Capture & Polish — *(Selesai)*
 *Kerjakan satu sub-fitur per commit secara berurutan (7.1 → 7.5):*
 1. **7.1 Focus CAD, Klik Luar 30ms, Esc Pusat, F1 Draft & F9 Mode Fokus** (`window_ctrl.rs`, `Cargo.toml`, `tauriApi.ts`, `App.tsx`, `QuickAdd.tsx`, `ProjectList.tsx`):
    - `SetWinEventHook(EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS)` mencatat HWND asing terakhir (abaikan shell/taskbar); `SetForegroundWindow(prev)` saat collapse non-blur hanya jika foreground masih sidebar & `IsWindow(prev)`, setelah `is_open = false`.
@@ -185,6 +185,9 @@ src/
 5. **7.5 F7 Badge Urgensi + Titik Perubahan & F8 Geser Notch + Tinggi Panel Adaptif** (`models.rs`, `storage.rs`, `window_ctrl.rs`, `lib.rs`, `types.ts`, `tauriApi.ts`, `App.tsx`, `App.css`):
    - **F7:** warna angka urgensi (merah/kuning/netral) + titik berdenyut perubahan eksternal (selisih snapshot sync; hilang saat panel dibuka/Peek + sorot singkat kartu berubah; diam saat Mode Fokus / `prefers-reduced-motion`).
    - **F8:** tahan klik kiri ±400ms → drag vertikal notch (batas 15% atas/bawah work-area, simpan rasio 0–1 di `cache.json`, tray *Reset posisi notch*) + tinggi panel adaptif (`min 320px`, `maks 80%` work-area, tetap di tengah, dihitung ulang saat buka & ganti tab via `set_panel_height`).
+6. **7.6 Subtask di Quick-Add Catatan & Hapus Kategori** (`storage.rs`, `google_api.rs`, `lib.rs`, `tauriApi.ts`, `ProjectList.tsx`, `App.tsx`, `tests/frontend-helpers.test.ts`):
+   - `parseNoteQuickAdd` + `handleAddNote`: baris 2+ diawali `- ` / `* ` diekstrak menjadi subtasks (sisa baris tetap jadi `notes`).
+   - `delete_project` (`DELETE /users/@me/lists/{tasklist}`, online-only, pegang `sync_lock()`, tolak daftar utama Google dengan pesan jelas) + tombol **Hapus kategori** dengan konfirmasi 2-klik (*"Yakin hapus (+ N item)?"*) di popover klik kanan kategori.
 
 ### Langkah Manual Sebelum Fase 8
 * Ubah Google Cloud OAuth Consent Screen ke ***In production*** (pemakaian pribadi) agar token tidak lagi kedaluwarsa setiap 7 hari.
