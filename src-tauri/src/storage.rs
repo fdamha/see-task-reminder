@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -114,11 +115,120 @@ fn remove_pending_offline_create(queue: &mut Vec<OfflineOp>, task_id: &str) -> b
         matches!(op, OfflineOp::CreateTask { temp_id, .. } if temp_id == task_id)
     }) {
         queue.remove(pos);
-        // Drop offline subtasks queued under this cancelled parent.
+        // Drop offline subtasks and queued edits targeting this cancelled parent.
         drop_queued_child_creates(queue, task_id);
+        queue.retain(|op| {
+            !matches!(op, OfflineOp::UpdateTask { task_id: existing, .. } if existing == task_id)
+        });
         true
     } else {
         false
+    }
+}
+
+pub fn apply_task_update(
+    tasks: &mut [TaskItem],
+    task_id: &str,
+    title: &Option<String>,
+    notes: &Option<String>,
+    due: &Option<Option<String>>,
+) -> bool {
+    if let Some(task) = tasks.iter_mut().find(|t| t.id == task_id) {
+        if let Some(new_title) = title {
+            let trimmed = new_title.trim();
+            if !trimmed.is_empty() {
+                task.title = trimmed.to_string();
+            }
+        }
+        if let Some(new_notes) = notes {
+            let trimmed = new_notes.trim();
+            task.notes = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
+        }
+        if let Some(new_due) = due {
+            task.due_date = new_due
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+        }
+        true
+    } else {
+        false
+    }
+}
+
+pub fn enqueue_update(
+    queue: &mut Vec<OfflineOp>,
+    project_id: String,
+    task_id: String,
+    title: Option<String>,
+    notes: Option<String>,
+    due: Option<Option<String>>,
+) {
+    queue.push(OfflineOp::UpdateTask {
+        project_id,
+        task_id,
+        title,
+        notes,
+        due,
+    });
+}
+
+pub fn remap_offline_op_ids(op: &OfflineOp, id_remap: &HashMap<String, String>) -> OfflineOp {
+    match op.clone() {
+        OfflineOp::CreateTask {
+            temp_id,
+            project_id,
+            title,
+            due_date,
+            notes,
+            parent_id,
+        } => OfflineOp::CreateTask {
+            temp_id,
+            project_id,
+            title,
+            due_date,
+            notes,
+            parent_id: parent_id.map(|pid| id_remap.get(&pid).cloned().unwrap_or(pid)),
+        },
+        OfflineOp::CompleteTask {
+            project_id,
+            task_id,
+        } => OfflineOp::CompleteTask {
+            project_id,
+            task_id: id_remap.get(&task_id).cloned().unwrap_or(task_id),
+        },
+        OfflineOp::UncompleteTask {
+            project_id,
+            task_id,
+        } => OfflineOp::UncompleteTask {
+            project_id,
+            task_id: id_remap.get(&task_id).cloned().unwrap_or(task_id),
+        },
+        OfflineOp::DeleteTask {
+            project_id,
+            task_id,
+        } => OfflineOp::DeleteTask {
+            project_id,
+            task_id: id_remap.get(&task_id).cloned().unwrap_or(task_id),
+        },
+        OfflineOp::UpdateTask {
+            project_id,
+            task_id,
+            title,
+            notes,
+            due,
+        } => OfflineOp::UpdateTask {
+            project_id,
+            task_id: id_remap.get(&task_id).cloned().unwrap_or(task_id),
+            title,
+            notes,
+            due,
+        },
     }
 }
 
@@ -194,6 +304,7 @@ pub fn enqueue_delete(queue: &mut Vec<OfflineOp>, project_id: String, task_id: S
             op,
             OfflineOp::CompleteTask { task_id: existing, .. }
                 | OfflineOp::UncompleteTask { task_id: existing, .. }
+                | OfflineOp::UpdateTask { task_id: existing, .. }
                 if existing == &task_id
         )
     });
@@ -266,6 +377,15 @@ pub fn apply_pending_offline_ops(tasks: &mut Vec<TaskItem>, queue: &[OfflineOp])
             }
             OfflineOp::DeleteTask { task_id, .. } => {
                 remove_task_and_children(tasks, task_id);
+            }
+            OfflineOp::UpdateTask {
+                task_id,
+                title,
+                notes,
+                due,
+                ..
+            } => {
+                apply_task_update(tasks, task_id, title, notes, due);
             }
         }
     }
@@ -881,5 +1001,148 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_task_offline_op_roundtrip_distinguishes_absent_null_and_value_due() {
+        let dir = make_temp_dir("update_task_roundtrip");
+        let cache = AppCache {
+            offline_queue: vec![
+                OfflineOp::UpdateTask {
+                    project_id: "p1".to_string(),
+                    task_id: "t1".to_string(),
+                    title: Some("Judul baru".to_string()),
+                    notes: None,
+                    due: None,
+                },
+                OfflineOp::UpdateTask {
+                    project_id: "p1".to_string(),
+                    task_id: "t2".to_string(),
+                    title: None,
+                    notes: Some(String::new()),
+                    due: Some(None),
+                },
+                OfflineOp::UpdateTask {
+                    project_id: "p1".to_string(),
+                    task_id: "t3".to_string(),
+                    title: None,
+                    notes: None,
+                    due: Some(Some("2026-12-07".to_string())),
+                },
+            ],
+            ..AppCache::default()
+        };
+
+        save_cache_to_dir(&dir, &cache).expect("save cache with update ops");
+        let loaded = load_cache_from_dir(&dir).expect("reload cache");
+        assert_eq!(loaded.offline_queue, cache.offline_queue);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remap_offline_op_ids_remaps_update_task_id() {
+        let mut remap = HashMap::new();
+        remap.insert("offline-1".to_string(), "remote-100".to_string());
+
+        let op = OfflineOp::UpdateTask {
+            project_id: "p1".to_string(),
+            task_id: "offline-1".to_string(),
+            title: Some("Edit offline".to_string()),
+            notes: Some("Isi baru".to_string()),
+            due: Some(Some("2026-12-01".to_string())),
+        };
+        let remapped = remap_offline_op_ids(&op, &remap);
+        assert_eq!(
+            remapped,
+            OfflineOp::UpdateTask {
+                project_id: "p1".to_string(),
+                task_id: "remote-100".to_string(),
+                title: Some("Edit offline".to_string()),
+                notes: Some("Isi baru".to_string()),
+                due: Some(Some("2026-12-01".to_string())),
+            }
+        );
+    }
+
+    #[test]
+    fn enqueue_delete_and_cancel_offline_create_drop_queued_updates() {
+        let mut queue = Vec::new();
+        enqueue_create(
+            &mut queue,
+            "offline-1".to_string(),
+            "p1".to_string(),
+            "Draft".to_string(),
+            None,
+            None,
+            None,
+        );
+        enqueue_update(
+            &mut queue,
+            "p1".to_string(),
+            "offline-1".to_string(),
+            Some("Draft revisi".to_string()),
+            None,
+            None,
+        );
+        enqueue_update(
+            &mut queue,
+            "p1".to_string(),
+            "remote-2".to_string(),
+            Some("Remote revisi".to_string()),
+            None,
+            None,
+        );
+
+        enqueue_delete(&mut queue, "p1".to_string(), "offline-1".to_string());
+        assert_eq!(queue.len(), 1);
+        assert!(matches!(
+            &queue[0],
+            OfflineOp::UpdateTask { task_id, .. } if task_id == "remote-2"
+        ));
+
+        enqueue_delete(&mut queue, "p1".to_string(), "remote-2".to_string());
+        assert_eq!(
+            queue,
+            vec![OfflineOp::DeleteTask {
+                project_id: "p1".to_string(),
+                task_id: "remote-2".to_string(),
+            }]
+        );
+    }
+
+    #[test]
+    fn apply_pending_offline_ops_applies_update_task_clearing_notes_and_due() {
+        let mut tasks = vec![TaskItem {
+            id: "t-1".to_string(),
+            project_id: "p1".to_string(),
+            title: "Catatan lama".to_string(),
+            notes: Some("Isi catatan".to_string()),
+            due_date: Some("2026-11-30".to_string()),
+            parent_id: None,
+            completed: false,
+            completed_at: None,
+        }];
+        let queue = vec![
+            OfflineOp::UpdateTask {
+                project_id: "p1".to_string(),
+                task_id: "t-1".to_string(),
+                title: Some("Jadi To-Do".to_string()),
+                notes: Some(String::new()),
+                due: None,
+            },
+            OfflineOp::UpdateTask {
+                project_id: "p1".to_string(),
+                task_id: "t-1".to_string(),
+                title: None,
+                notes: None,
+                due: Some(None),
+            },
+        ];
+
+        apply_pending_offline_ops(&mut tasks, &queue);
+        assert_eq!(tasks[0].title, "Jadi To-Do");
+        assert_eq!(tasks[0].notes, None);
+        assert_eq!(tasks[0].due_date, None);
     }
 }

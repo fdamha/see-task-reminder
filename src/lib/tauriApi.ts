@@ -1,6 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { AppCache, AuthStatus, TaskItem, WriteResult } from "../types";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+import type {
+  AppCache,
+  AuthStatus,
+  TaskItem,
+  UpdateTaskPatch,
+  WriteResult,
+} from "../types";
 
 export function ping(): Promise<string> {
   return invoke<string>("ping");
@@ -284,6 +291,10 @@ export function isNetworkError(err: unknown): boolean {
   return String(err).startsWith("NETWORK_ERROR:");
 }
 
+export function isNotFoundError(err: unknown): boolean {
+  return String(err).startsWith("NOT_FOUND:");
+}
+
 export type SyncSource = "manual" | "background" | "periodic";
 
 export function coalescePendingSync(
@@ -403,4 +414,136 @@ export function setProjectColor(
   color: string | null
 ): Promise<AppCache> {
   return invoke<AppCache>("set_project_color", { projectId, color });
+}
+
+export function updateTask(
+  projectId: string,
+  taskId: string,
+  patch: UpdateTaskPatch
+): Promise<WriteResult> {
+  return invoke<WriteResult>("update_task", { projectId, taskId, patch });
+}
+
+export function openExternalUrl(url: string): Promise<void> {
+  return openUrl(url);
+}
+
+export function revealFileInExplorer(path: string): Promise<void> {
+  return revealItemInDir(path);
+}
+
+export function parseNoteInlineEdit(raw: string): {
+  title: string;
+  notes: string;
+} {
+  const lines = raw.replace(/\r\n/g, "\n").split("\n");
+  const title = (lines[0] ?? "").trim();
+  const notes = lines.slice(1).join("\n").trim();
+  return { title, notes };
+}
+
+export type SnoozeChoice = "today" | "tomorrow" | "next-monday" | "none";
+
+function formatDateYmd(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+export function computeSnoozeDueDate(
+  choice: SnoozeChoice,
+  now: Date = new Date()
+): string | null {
+  if (choice === "none") {
+    return null;
+  }
+  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (choice === "tomorrow") {
+    target.setDate(target.getDate() + 1);
+  } else if (choice === "next-monday") {
+    const day = target.getDay();
+    const daysUntilMonday = day === 1 ? 7 : (8 - day) % 7;
+    target.setDate(target.getDate() + daysUntilMonday);
+  }
+  return formatDateYmd(target);
+}
+
+export type TextLinkToken =
+  | { type: "text"; text: string }
+  | { type: "url"; text: string; target: string }
+  | { type: "path"; text: string; target: string };
+
+const LINK_OR_PATH_REGEX =
+  /"((?:[A-Za-z]:\\|\\\\[^\\/\s"<>|*?]+\\)[^"\r\n]+)"|(https?:\/\/[^\s<>"]+)|((?:[A-Za-z]:\\|\\\\[^\\/\s"<>|*?]+\\)[^\s"<>|*?]+)/g;
+const TRAILING_PUNCT_REGEX = /[.,;:!?)\]}"']+$/;
+
+export function parseTextLinks(text: string): TextLinkToken[] {
+  if (!text) {
+    return [];
+  }
+  const tokens: TextLinkToken[] = [];
+  const pushText = (chunk: string) => {
+    if (!chunk) {
+      return;
+    }
+    const last = tokens[tokens.length - 1];
+    if (last && last.type === "text") {
+      last.text += chunk;
+    } else {
+      tokens.push({ type: "text", text: chunk });
+    }
+  };
+
+  let cursor = 0;
+  LINK_OR_PATH_REGEX.lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = LINK_OR_PATH_REGEX.exec(text)) !== null) {
+    const start = match.index;
+    const full = match[0];
+    const quotedPath = match[1];
+    const rawUrl = match[2];
+    const unquotedPath = match[3];
+
+    if (start > cursor) {
+      pushText(text.slice(cursor, start));
+    }
+
+    if (quotedPath !== undefined) {
+      const target = quotedPath.trim();
+      if (target.length > 0) {
+        tokens.push({ type: "path", text: full, target });
+      } else {
+        pushText(full);
+      }
+    } else if (rawUrl !== undefined) {
+      const stripped = rawUrl.replace(TRAILING_PUNCT_REGEX, "");
+      const trailing = rawUrl.slice(stripped.length);
+      const protocolEnd = stripped.indexOf("://") + 3;
+      if (stripped.length > protocolEnd) {
+        tokens.push({ type: "url", text: stripped, target: stripped });
+        pushText(trailing);
+      } else {
+        pushText(full);
+      }
+    } else if (unquotedPath !== undefined) {
+      const prevChar = start > 0 ? text[start - 1] : "";
+      const stripped = unquotedPath.replace(TRAILING_PUNCT_REGEX, "");
+      const trailing = unquotedPath.slice(stripped.length);
+      if (/[A-Za-z0-9]/.test(prevChar) || stripped.length < 4) {
+        pushText(full);
+      } else {
+        tokens.push({ type: "path", text: stripped, target: stripped });
+        pushText(trailing);
+      }
+    }
+
+    cursor = start + full.length;
+  }
+
+  if (cursor < text.length) {
+    pushText(text.slice(cursor));
+  }
+  return tokens;
 }

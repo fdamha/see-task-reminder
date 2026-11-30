@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  computeSnoozeDueDate,
   countActiveTasks,
   daysUntilAutoDelete,
   hasActiveDraftOrTyping,
+  parseNoteInlineEdit,
   parseNoteQuickAdd,
+  parseTextLinks,
   parseTodoQuickAdd,
   resolveEscapeAction,
   resolveProjectColorId,
@@ -325,5 +328,130 @@ describe("resolveEscapeAction", () => {
       }),
       "close-panel"
     );
+  });
+});
+
+describe("parseNoteInlineEdit", () => {
+  it("splits line 1 as full title without truncating and remaining lines as notes", () => {
+    assert.deepEqual(
+      parseNoteInlineEdit(
+        "Judul panjang lebih dari lima kata utuh\r\nBaris catatan 1\r\nBaris catatan 2"
+      ),
+      {
+        title: "Judul panjang lebih dari lima kata utuh",
+        notes: "Baris catatan 1\nBaris catatan 2",
+      }
+    );
+  });
+
+  it("returns empty notes when single-line so Note converts to To-Do", () => {
+    assert.deepEqual(parseNoteInlineEdit("  Hanya judul sekarang  "), {
+      title: "Hanya judul sekarang",
+      notes: "",
+    });
+    assert.deepEqual(parseNoteInlineEdit("Judul\n   \n  "), {
+      title: "Judul",
+      notes: "",
+    });
+    assert.deepEqual(parseNoteInlineEdit("   "), { title: "", notes: "" });
+  });
+});
+
+describe("computeSnoozeDueDate", () => {
+  it("computes today, tomorrow, next-monday, and none accurately", () => {
+    // 2026-11-30 is Monday
+    const monday = new Date(2026, 10, 30, 10, 0, 0);
+    assert.equal(computeSnoozeDueDate("today", monday), "2026-11-30");
+    assert.equal(computeSnoozeDueDate("tomorrow", monday), "2026-12-01");
+    assert.equal(computeSnoozeDueDate("next-monday", monday), "2026-12-07");
+    assert.equal(computeSnoozeDueDate("none", monday), null);
+
+    // 2026-11-29 is Sunday -> next Monday is 2026-11-30
+    const sunday = new Date(2026, 10, 29, 23, 30, 0);
+    assert.equal(computeSnoozeDueDate("next-monday", sunday), "2026-11-30");
+
+    // 2026-12-03 is Thursday -> next Monday is 2026-12-07
+    const thursday = new Date(2026, 11, 3, 9, 0, 0);
+    assert.equal(computeSnoozeDueDate("next-monday", thursday), "2026-12-07");
+
+    // 2026-12-05 is Saturday -> next Monday is 2026-12-07
+    const saturday = new Date(2026, 11, 5, 9, 0, 0);
+    assert.equal(computeSnoozeDueDate("next-monday", saturday), "2026-12-07");
+  });
+});
+
+describe("parseTextLinks", () => {
+  it("extracts http/https URLs and strips trailing punctuation", () => {
+    const input =
+      "Lihat (https://example.com/spec?v=2), lalu http://localhost:3000/docs! Dan 'https://foo.bar/x'.";
+    const tokens = parseTextLinks(input);
+    assert.equal(
+      tokens.map((t) => t.text).join(""),
+      input
+    );
+    const urls = tokens.filter((t) => t.type === "url");
+    assert.deepEqual(urls, [
+      {
+        type: "url",
+        text: "https://example.com/spec?v=2",
+        target: "https://example.com/spec?v=2",
+      },
+      {
+        type: "url",
+        text: "http://localhost:3000/docs",
+        target: "http://localhost:3000/docs",
+      },
+      {
+        type: "url",
+        text: "https://foo.bar/x",
+        target: "https://foo.bar/x",
+      },
+    ]);
+  });
+
+  it("extracts drive and UNC file paths, allowing spaces only when quoted", () => {
+    const input =
+      'File C:\\Projects\\denah.dwg, \\\\server\\cad\\ref.pdf, "C:\\My Folder\\file.dwg", dan "\\\\server\\share\\my file.pdf".';
+    const tokens = parseTextLinks(input);
+    assert.equal(
+      tokens.map((t) => t.text).join(""),
+      input
+    );
+    const paths = tokens.filter((t) => t.type === "path");
+    assert.deepEqual(paths, [
+      {
+        type: "path",
+        text: "C:\\Projects\\denah.dwg",
+        target: "C:\\Projects\\denah.dwg",
+      },
+      {
+        type: "path",
+        text: "\\\\server\\cad\\ref.pdf",
+        target: "\\\\server\\cad\\ref.pdf",
+      },
+      {
+        type: "path",
+        text: '"C:\\My Folder\\file.dwg"',
+        target: "C:\\My Folder\\file.dwg",
+      },
+      {
+        type: "path",
+        text: '"\\\\server\\share\\my file.pdf"',
+        target: "\\\\server\\share\\my file.pdf",
+      },
+    ]);
+  });
+
+  it("stops unquoted paths at whitespace and ignores alphanumeric prefixes", () => {
+    const input = "Unquoted C:\\My Folder\\file.dwg dan fooC:\\skip\\me";
+    const tokens = parseTextLinks(input);
+    assert.equal(
+      tokens.map((t) => t.text).join(""),
+      input
+    );
+    const paths = tokens.filter((t) => t.type === "path");
+    assert.deepEqual(paths, [
+      { type: "path", text: "C:\\My", target: "C:\\My" },
+    ]);
   });
 });

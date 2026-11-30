@@ -1,14 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   daysUntilAutoDelete,
   getLocalDateString,
+  parseNoteInlineEdit,
+  parseTextLinks,
   prefersReducedMotion,
   PROJECT_COLOR_HEX,
   PROJECT_COLOR_IDS,
   resolveProjectColorId,
+  type EditingDraft,
   type ProjectColorId,
+  type SnoozeChoice,
 } from "../lib/tauriApi";
-import type { Project, TaskItem } from "../types";
+import type { Project, TaskItem, UpdateTaskPatch } from "../types";
 
 interface ProjectListProps {
   projects: Project[];
@@ -19,10 +23,20 @@ interface ProjectListProps {
   recentAddedTaskId?: string | null;
   flushPendingCompletesSignal?: number;
   closeOverlaysSignal?: number;
+  editingDraft: EditingDraft | null;
+  onEditingDraftChange: (draft: EditingDraft | null) => void;
   onSelectCategory: (categoryId: string) => void;
   onSetProjectColor: (projectId: string, color: string | null) => void;
   onCompleteTask: (taskId: string) => void | Promise<void>;
   onUncompleteTask: (taskId: string) => void | Promise<void>;
+  onUpdateTask: (
+    projectId: string,
+    taskId: string,
+    patch: UpdateTaskPatch
+  ) => Promise<boolean>;
+  onSnoozeTask: (task: TaskItem, choice: SnoozeChoice) => void | Promise<void>;
+  onOpenUrl: (url: string) => void;
+  onRevealPath: (path: string) => void;
   onCreateSubtask: (
     projectId: string,
     parentTaskId: string,
@@ -52,6 +66,20 @@ const ALL_CATEGORY_FILL = "#d9e3ac";
 const COMPLETED_CATEGORY_FILL = "#cfd4dc";
 const COMPLETE_UNDO_DELAY_MS = 3000;
 const STAGGER_RESET_MS = 460;
+
+const SNOOZE_OPTIONS: { choice: SnoozeChoice; label: string }[] = [
+  { choice: "today", label: "Hari ini" },
+  { choice: "tomorrow", label: "Besok" },
+  { choice: "next-monday", label: "Senin depan" },
+  { choice: "none", label: "Tanpa tanggal" },
+];
+
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    Boolean(target.closest("a, button, input, textarea"))
+  );
+}
 
 const SHORT_MONTHS = [
   "Jan",
@@ -151,10 +179,16 @@ export function ProjectList({
   recentAddedTaskId = null,
   flushPendingCompletesSignal = 0,
   closeOverlaysSignal = 0,
+  editingDraft,
+  onEditingDraftChange,
   onSelectCategory,
   onSetProjectColor,
   onCompleteTask,
   onUncompleteTask,
+  onUpdateTask,
+  onSnoozeTask,
+  onOpenUrl,
+  onRevealPath,
   onCreateSubtask,
   onToggleSubtask,
   onDeleteSubtask,
@@ -194,6 +228,36 @@ export function ProjectList({
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const colorPopoverRef = useRef<HTMLDivElement | null>(null);
   const inlineSubtaskInputRef = useRef<HTMLInputElement | null>(null);
+  const editInputRef = useRef<HTMLInputElement | null>(null);
+  const editTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const categoryScrollRef = useRef<HTMLDivElement | null>(null);
+  const isSavingEditRef = useRef<boolean>(false);
+  const editingDraftRef = useRef<EditingDraft | null>(editingDraft);
+  editingDraftRef.current = editingDraft;
+  const editingTaskId = editingDraft?.taskId ?? null;
+
+  useEffect(() => {
+    if (!editingTaskId) {
+      return;
+    }
+    window.requestAnimationFrame(() => {
+      const textarea = editTextareaRef.current;
+      if (textarea) {
+        textarea.style.height = "auto";
+        textarea.style.height = `${Math.max(54, Math.min(textarea.scrollHeight, 180))}px`;
+        textarea.focus();
+        const len = textarea.value.length;
+        textarea.setSelectionRange(len, len);
+        return;
+      }
+      const input = editInputRef.current;
+      if (input) {
+        input.focus();
+        const len = input.value.length;
+        input.setSelectionRange(len, len);
+      }
+    });
+  }, [editingTaskId]);
 
   useEffect(() => {
     if (inlineSubtaskTargetId) {
@@ -418,11 +482,106 @@ export function ProjectList({
   ) => {
     event.preventDefault();
     setColorPopover(null);
-    const menuWidth = 176;
-    const menuHeight = 148;
+    const menuWidth = 188;
+    const menuHeight = 256;
     const x = Math.max(8, Math.min(event.clientX, window.innerWidth - menuWidth));
     const y = Math.max(8, Math.min(event.clientY, window.innerHeight - menuHeight));
     setContextMenu({ taskId, x, y });
+  };
+
+  const startInlineEdit = (task: TaskItem) => {
+    setIsStaggerActive(false);
+    setContextMenu(null);
+    const trimmedNotes = task.notes?.trim();
+    const initialText = trimmedNotes
+      ? `${task.title}\n${trimmedNotes}`
+      : task.title;
+    onEditingDraftChange({ taskId: task.id, text: initialText });
+  };
+
+  const commitInlineEdit = async (task: TaskItem, isNote: boolean) => {
+    if (isSavingEditRef.current) {
+      return;
+    }
+    const draft = editingDraftRef.current;
+    if (!draft || draft.taskId !== task.id) {
+      return;
+    }
+
+    let patch: UpdateTaskPatch | null = null;
+    if (isNote) {
+      const { title, notes } = parseNoteInlineEdit(draft.text);
+      const prevNotes = task.notes?.trim() ?? "";
+      if (title) {
+        const nextPatch: UpdateTaskPatch = {};
+        if (title !== task.title) {
+          nextPatch.title = title;
+        }
+        if (notes !== prevNotes) {
+          nextPatch.notes = notes;
+        }
+        if (nextPatch.title !== undefined || nextPatch.notes !== undefined) {
+          patch = nextPatch;
+        }
+      }
+    } else {
+      const title = draft.text.trim();
+      if (title && title !== task.title) {
+        patch = { title };
+      }
+    }
+
+    onEditingDraftChange(null);
+    if (!patch) {
+      return;
+    }
+
+    isSavingEditRef.current = true;
+    try {
+      await onUpdateTask(task.projectId, task.id, patch);
+    } finally {
+      isSavingEditRef.current = false;
+    }
+  };
+
+  const renderLinkedText = (text: string) => {
+    const tokens = parseTextLinks(text);
+    return tokens.map((token, idx) => {
+      if (token.type === "url") {
+        return (
+          <a
+            key={idx}
+            href={token.target}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onOpenUrl(token.target);
+            }}
+            title={`Buka tautan: ${token.target}`}
+            className="break-all rounded-xs font-medium text-[#0f2942] underline decoration-[#0f2942]/65 underline-offset-2 hover:decoration-[#0f2942] focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+          >
+            {token.text}
+          </a>
+        );
+      }
+      if (token.type === "path") {
+        return (
+          <button
+            key={idx}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onRevealPath(token.target);
+            }}
+            title={`Tampilkan di Explorer: ${token.target}`}
+            className="inline break-all rounded-xs text-left font-medium text-[#0f2942] underline decoration-[#0f2942]/65 underline-offset-2 hover:decoration-[#0f2942] focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+          >
+            {token.text}
+          </button>
+        );
+      }
+      return <Fragment key={idx}>{token.text}</Fragment>;
+    });
   };
 
   const openProjectColorPopover = (
@@ -475,74 +634,113 @@ export function ProjectList({
     }
     return (
       <div className="mt-1.5 space-y-1 border-t border-[#1e1f22]/10 pt-1.5">
-        {subtasks.map((sub) => (
-          <div
-            key={sub.id}
-            className="group/sub flex items-center justify-between gap-1"
-          >
-            <button
-              type="button"
-              onClick={() => {
-                setIsStaggerActive(false);
-                void onToggleSubtask(sub);
-              }}
-              aria-pressed={sub.completed}
-              aria-label={
-                sub.completed
-                  ? `Batalkan selesai subtask ${sub.title}`
-                  : `Tandai selesai subtask ${sub.title}`
-              }
-              className="flex min-w-0 flex-1 items-center gap-1.5 rounded text-left text-[10.5px] leading-tight focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+        {subtasks.map((sub) => {
+          const isEditingSub = editingDraft?.taskId === sub.id;
+          return (
+            <div
+              key={sub.id}
+              className="group/sub flex items-center justify-between gap-1"
             >
-              <span
-                className="flex h-3 w-3 shrink-0 items-center justify-center rounded-full"
-                style={{
-                  backgroundColor: sub.completed
-                    ? "#1e1f22"
-                    : "rgba(30, 31, 34, 0.18)",
-                }}
-              >
-                {sub.completed && (
-                  <svg
-                    className="h-2 w-2 text-white"
-                    viewBox="0 0 16 16"
-                    fill="currentColor"
-                    aria-hidden="true"
+              <div className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[10.5px] leading-tight">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsStaggerActive(false);
+                    void onToggleSubtask(sub);
+                  }}
+                  aria-pressed={sub.completed}
+                  aria-label={
+                    sub.completed
+                      ? `Batalkan selesai subtask ${sub.title}`
+                      : `Tandai selesai subtask ${sub.title}`
+                  }
+                  className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+                >
+                  <span
+                    className="flex h-3 w-3 items-center justify-center rounded-full"
+                    style={{
+                      backgroundColor: sub.completed
+                        ? "#1e1f22"
+                        : "rgba(30, 31, 34, 0.18)",
+                    }}
                   >
-                    <path d="M6.2 12.2L2 8l1.4-1.4 2.8 2.8 6.4-6.4L14 4.4l-7.8 7.8z" />
-                  </svg>
-                )}
-              </span>
-              <span
-                className={`truncate ${
-                  sub.completed ? "line-through opacity-75" : ""
-                }`}
-              >
-                {sub.title}
-              </span>
-            </button>
+                    {sub.completed && (
+                      <svg
+                        className="h-2 w-2 text-white"
+                        viewBox="0 0 16 16"
+                        fill="currentColor"
+                        aria-hidden="true"
+                      >
+                        <path d="M6.2 12.2L2 8l1.4-1.4 2.8 2.8 6.4-6.4L14 4.4l-7.8 7.8z" />
+                      </svg>
+                    )}
+                  </span>
+                </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setIsStaggerActive(false);
-                void onDeleteSubtask(sub);
-              }}
-              aria-label={`Hapus subtask ${sub.title}`}
-              title="Hapus subtask"
-              className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-[#1e1f22]/15 text-[#1e1f22] opacity-0 transition hover:bg-[#991b1b] hover:text-white group-hover/sub:opacity-100 group-focus-within/sub:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
-            >
-              <svg
-                className="h-2 w-2"
-                viewBox="0 0 16 16"
-                fill="currentColor"
-                aria-hidden="true"
+                {isEditingSub ? (
+                  <div className="min-w-0 flex-1">
+                    <label htmlFor={`edit-sub-${sub.id}`} className="sr-only">
+                      Edit subtask {sub.title}
+                    </label>
+                    <input
+                      id={`edit-sub-${sub.id}`}
+                      ref={editInputRef}
+                      type="text"
+                      value={editingDraft.text}
+                      onChange={(e) =>
+                        onEditingDraftChange({
+                          taskId: sub.id,
+                          text: e.target.value,
+                        })
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          void commitInlineEdit(sub, false);
+                        }
+                      }}
+                      onBlur={() => void commitInlineEdit(sub, false)}
+                      className="w-full select-text rounded bg-[#1e1f22]/12 px-1.5 py-0.5 text-[10.5px] text-[#1e1f22] outline-none focus-visible:ring-1 focus-visible:ring-[#1e1f22]"
+                    />
+                  </div>
+                ) : (
+                  <span
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      startInlineEdit(sub);
+                    }}
+                    title="Klik dua kali untuk edit"
+                    className={`min-w-0 flex-1 truncate ${
+                      sub.completed ? "line-through opacity-75" : ""
+                    }`}
+                  >
+                    {sub.title}
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsStaggerActive(false);
+                  void onDeleteSubtask(sub);
+                }}
+                aria-label={`Hapus subtask ${sub.title}`}
+                title="Hapus subtask"
+                className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-[#1e1f22]/15 text-[#1e1f22] opacity-0 transition hover:bg-[#991b1b] hover:text-white group-hover/sub:opacity-100 group-focus-within/sub:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
               >
-                <path d="M4.2 2.8L8 6.6l3.8-3.8 1.4 1.4L9.4 8l3.8 3.8-1.4 1.4L8 9.4l-3.8 3.8-1.4-1.4L6.6 8 2.8 4.2l1.4-1.4z" />
-              </svg>
-            </button>
-          </div>
-        ))}
+                <svg
+                  className="h-2 w-2"
+                  viewBox="0 0 16 16"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <path d="M4.2 2.8L8 6.6l3.8-3.8 1.4 1.4L9.4 8l3.8 3.8-1.4 1.4L8 9.4l-3.8 3.8-1.4-1.4L6.6 8 2.8 4.2l1.4-1.4z" />
+                </svg>
+              </button>
+            </div>
+          );
+        })}
 
         {isAddingHere && (
           <div>
@@ -587,6 +785,22 @@ export function ProjectList({
     : null;
   const isScrollableCategories = projects.length > 3;
 
+  useEffect(() => {
+    const el = categoryScrollRef.current;
+    if (!el || !isScrollableCategories) {
+      return;
+    }
+    const handleWheel = (event: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth || event.deltaY === 0) {
+        return;
+      }
+      event.preventDefault();
+      el.scrollLeft += event.deltaY;
+    };
+    el.addEventListener("wheel", handleWheel, { passive: false });
+    return () => el.removeEventListener("wheel", handleWheel);
+  }, [isScrollableCategories]);
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-1.5">
       <nav
@@ -594,6 +808,7 @@ export function ProjectList({
         className="flex shrink-0 items-stretch gap-1.5"
       >
         <div
+          ref={categoryScrollRef}
           className={`flex min-w-0 flex-1 items-stretch gap-1.5 ${
             isScrollableCategories ? "category-scroll overflow-x-auto pb-0.5" : ""
           }`}
@@ -760,10 +975,16 @@ export function ProjectList({
             ) : null;
 
             if (hasNotes) {
+              const isEditingNote = editingDraft?.taskId === task.id;
               return (
                 <article
                   key={task.id}
                   onContextMenu={(e) => openCardContextMenu(e, task.id)}
+                  onDoubleClick={(e) => {
+                    if (!isPendingComplete && !isInteractiveTarget(e.target)) {
+                      startInlineEdit(task);
+                    }
+                  }}
                   style={{
                     backgroundColor: bgColor,
                     animationDelay: shouldAnimate ? `${delayMs}ms` : undefined,
@@ -806,6 +1027,18 @@ export function ProjectList({
                       <span className="truncate text-[9.5px] font-bold uppercase tracking-wider text-[#1e1f22]/75">
                         {projectLabel}
                       </span>
+
+                      {dueBadge && (
+                        <span
+                          className={`shrink-0 rounded-full px-1.5 py-0.5 text-[8.5px] font-bold ${
+                            dueBadge.urgency === "overdue"
+                              ? "bg-[#991b1b] text-white"
+                              : "bg-[#1e1f22]/15 text-[#1e1f22]"
+                          }`}
+                        >
+                          {dueBadge.label}
+                        </span>
+                      )}
 
                       {daysLeft !== null && (
                         <span className="shrink-0 rounded-full bg-[#1e1f22]/15 px-1.5 py-0.5 text-[8.5px] font-bold">
@@ -853,29 +1086,72 @@ export function ProjectList({
                     </div>
                   </div>
 
-                  <h3
-                    className={`mb-0.5 text-[12.5px] font-bold leading-snug text-[#1e1f22] ${
-                      task.completed ? "line-through" : ""
-                    }`}
-                  >
-                    {task.title}
-                  </h3>
-                  <p
-                    className={`select-text whitespace-pre-line text-[11px] font-normal leading-snug text-[#1e1f22]/90 ${
-                      task.completed ? "line-through opacity-75" : ""
-                    }`}
-                  >
-                    {task.notes}
-                  </p>
+                  {isEditingNote ? (
+                    <div>
+                      <label htmlFor={`edit-note-${task.id}`} className="sr-only">
+                        Edit catatan {task.title}
+                      </label>
+                      <textarea
+                        id={`edit-note-${task.id}`}
+                        ref={editTextareaRef}
+                        rows={3}
+                        value={editingDraft.text}
+                        onChange={(e) => {
+                          const el = e.currentTarget;
+                          el.style.height = "auto";
+                          el.style.height = `${Math.max(54, Math.min(el.scrollHeight, 180))}px`;
+                          onEditingDraftChange({
+                            taskId: task.id,
+                            text: e.target.value,
+                          });
+                        }}
+                        onKeyDown={(e) => {
+                          if (
+                            e.key === "Enter" &&
+                            !e.shiftKey &&
+                            !e.nativeEvent.isComposing
+                          ) {
+                            e.preventDefault();
+                            void commitInlineEdit(task, true);
+                          }
+                        }}
+                        onBlur={() => void commitInlineEdit(task, true)}
+                        className="w-full resize-none select-text rounded-lg bg-[#1e1f22]/12 px-2 py-1.5 text-[11.5px] leading-snug text-[#1e1f22] outline-none focus-visible:ring-1 focus-visible:ring-[#1e1f22]"
+                      />
+                    </div>
+                  ) : (
+                    <>
+                      <h3
+                        className={`mb-0.5 text-[12.5px] font-bold leading-snug text-[#1e1f22] ${
+                          task.completed ? "line-through" : ""
+                        }`}
+                      >
+                        {task.title}
+                      </h3>
+                      <p
+                        className={`select-text whitespace-pre-line text-[11px] font-normal leading-snug text-[#1e1f22]/90 ${
+                          task.completed ? "line-through opacity-75" : ""
+                        }`}
+                      >
+                        {renderLinkedText(task.notes ?? "")}
+                      </p>
+                    </>
+                  )}
                   {renderSubtasks(task)}
                 </article>
               );
             }
 
+            const isEditingTodo = editingDraft?.taskId === task.id;
             return (
               <div
                 key={task.id}
                 onContextMenu={(e) => openCardContextMenu(e, task.id)}
+                onDoubleClick={(e) => {
+                  if (!isPendingComplete && !isInteractiveTarget(e.target)) {
+                    startInlineEdit(task);
+                  }
+                }}
                 style={{
                   backgroundColor: bgColor,
                   animationDelay: shouldAnimate ? `${delayMs}ms` : undefined,
@@ -886,24 +1162,22 @@ export function ProjectList({
               >
                 {undoOverlay}
                 <div className="flex items-start justify-between gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => handleToggleTopLevel(task)}
-                    aria-pressed={task.completed}
-                    aria-label={
-                      task.completed
-                        ? `Kembalikan ke aktif ${task.title}`
-                        : `Tandai selesai ${task.title}`
-                    }
-                    className="flex min-w-0 flex-1 items-start gap-2 rounded text-left focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
-                  >
-                    <span
+                  <div className="flex min-w-0 flex-1 items-start gap-2 text-left">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleTopLevel(task)}
+                      aria-pressed={task.completed}
+                      aria-label={
+                        task.completed
+                          ? `Kembalikan ke aktif ${task.title}`
+                          : `Tandai selesai ${task.title}`
+                      }
                       style={{
                         backgroundColor: task.completed
                           ? "#1e1f22"
                           : "rgba(30, 31, 34, 0.2)",
                       }}
-                      className="mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full transition"
+                      className="mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full transition focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
                     >
                       {task.completed && (
                         <svg
@@ -915,15 +1189,50 @@ export function ProjectList({
                           <path d="M6.2 12.2L2 8l1.4-1.4 2.8 2.8 6.4-6.4L14 4.4l-7.8 7.8z" />
                         </svg>
                       )}
-                    </span>
-                    <span
-                      className={`text-[11.5px] font-semibold leading-tight text-[#1e1f22] ${
-                        task.completed ? "line-through" : ""
-                      }`}
-                    >
-                      {task.title}
-                    </span>
-                  </button>
+                    </button>
+
+                    {isEditingTodo ? (
+                      <div className="min-w-0 flex-1">
+                        <label
+                          htmlFor={`edit-todo-${task.id}`}
+                          className="sr-only"
+                        >
+                          Edit tugas {task.title}
+                        </label>
+                        <input
+                          id={`edit-todo-${task.id}`}
+                          ref={editInputRef}
+                          type="text"
+                          value={editingDraft.text}
+                          onChange={(e) =>
+                            onEditingDraftChange({
+                              taskId: task.id,
+                              text: e.target.value,
+                            })
+                          }
+                          onKeyDown={(e) => {
+                            if (
+                              e.key === "Enter" &&
+                              !e.nativeEvent.isComposing
+                            ) {
+                              e.preventDefault();
+                              void commitInlineEdit(task, false);
+                            }
+                          }}
+                          onBlur={() => void commitInlineEdit(task, false)}
+                          className="w-full select-text rounded bg-[#1e1f22]/12 px-1.5 py-0.5 text-[11.5px] font-semibold leading-tight text-[#1e1f22] outline-none focus-visible:ring-1 focus-visible:ring-[#1e1f22]"
+                        />
+                      </div>
+                    ) : (
+                      <span
+                        className={`min-w-0 flex-1 text-[11.5px] font-semibold leading-tight text-[#1e1f22] ${
+                          task.completed ? "line-through" : ""
+                        }`}
+                      >
+                        {task.title}
+                      </span>
+                    )}
+                  </div>
 
                   <button
                     type="button"
@@ -1020,6 +1329,27 @@ export function ProjectList({
             type="button"
             role="menuitem"
             onClick={() => {
+              startInlineEdit(contextTask);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-[#353840] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+          >
+            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#a7e3d6] text-[#1e1f22]">
+              <svg
+                className="h-2.5 w-2.5"
+                viewBox="0 0 16 16"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path d="M11.6 1.8l2.6 2.6-8.4 8.4-3.3.7.7-3.3 8.4-8.4z" />
+              </svg>
+            </span>
+            <span>Edit</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
               setInlineSubtaskTargetId(contextTask.id);
               setInlineSubtaskText("");
               setContextMenu(null);
@@ -1038,6 +1368,32 @@ export function ProjectList({
             </span>
             <span>Tambah Subtask</span>
           </button>
+
+          <div
+            role="group"
+            aria-label="Snooze jadwal"
+            className="my-1 border-y border-white/10 py-1.5"
+          >
+            <div className="mb-1 px-2 text-[10px] font-semibold text-[#b4b8c2]">
+              Snooze
+            </div>
+            <div className="grid grid-cols-2 gap-1 px-1">
+              {SNOOZE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.choice}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    void onSnoozeTask(contextTask, opt.choice);
+                    setContextMenu(null);
+                  }}
+                  className="rounded-lg bg-[#353840]/70 px-2 py-1 text-left text-[10.5px] font-medium text-[#ecece8] transition hover:bg-[#444854] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
 
           <button
             type="button"

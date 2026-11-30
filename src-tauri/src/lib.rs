@@ -47,6 +47,7 @@ pub fn run() {
             google_auth::get_auth_status,
             google_api::sync_google_data,
             google_api::create_task,
+            google_api::update_task,
             google_api::complete_task,
             google_api::uncomplete_task,
             google_api::delete_task,

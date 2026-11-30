@@ -38,7 +38,21 @@ export type OfflineOp =
       type: "deleteTask";
       projectId: string;
       taskId: string;
+    }
+  | {
+      type: "updateTask";
+      projectId: string;
+      taskId: string;
+      title?: string;
+      notes?: string;
+      due?: string | null;
     };
+
+export interface UpdateTaskPatch {
+  title?: string;
+  notes?: string;
+  due?: string | null;
+}
 
 export interface AppCache {
   projects: Project[];

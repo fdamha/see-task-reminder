@@ -6,6 +6,7 @@ import {
   coalescePendingSync,
   collapseSidebar,
   completeTask,
+  computeSnoozeDueDate,
   countActiveTasks,
   createTask,
   deleteTask,
@@ -19,6 +20,7 @@ import {
   hasActiveDraftOrTyping,
   isAuthExpiredError,
   isNetworkError,
+  isNotFoundError,
   loadCache,
   onFocusModeChanged,
   onPowerAutoPopup,
@@ -27,11 +29,13 @@ import {
   onSidebarStateChanged,
   onTrayReloginGoogle,
   onTraySyncNow,
+  openExternalUrl,
   parseNoteQuickAdd,
   parseTodoQuickAdd,
   prefersReducedMotion,
   reloginGoogle,
   resolveEscapeAction,
+  revealFileInExplorer,
   setPinned,
   setProjectColor,
   shouldPauseAutoClose,
@@ -40,13 +44,15 @@ import {
   transitionMorphPhase,
   TYPING_GRACE_MS,
   uncompleteTask,
+  updateTask,
   type ComposeMode,
   type EditingDraft,
   type MorphEvent,
   type MorphPhase,
+  type SnoozeChoice,
   type SyncSource,
 } from "./lib/tauriApi";
-import type { AppCache, TaskItem } from "./types";
+import type { AppCache, TaskItem, UpdateTaskPatch } from "./types";
 import "./App.css";
 
 const HOVER_EXPAND_DELAY_MS = 300;
@@ -243,7 +249,8 @@ function App() {
       if (
         syncInFlightRef.current ||
         pendingDeleteRef.current !== null ||
-        hasPendingCompleteRef.current
+        hasPendingCompleteRef.current ||
+        editingDraftRef.current !== null
       ) {
         pendingSyncRef.current = coalescePendingSync(
           activeSyncSourceRef.current,
@@ -259,7 +266,11 @@ function App() {
       let source: SyncSource | null = initialSource;
       try {
         while (source !== null) {
-          if (pendingDeleteRef.current !== null || hasPendingCompleteRef.current) {
+          if (
+            pendingDeleteRef.current !== null ||
+            hasPendingCompleteRef.current ||
+            editingDraftRef.current !== null
+          ) {
             pendingSyncRef.current = coalescePendingSync(
               null,
               pendingSyncRef.current,
@@ -358,12 +369,28 @@ function App() {
       queued &&
       pendingDeleteRef.current === null &&
       !hasPendingCompleteRef.current &&
+      editingDraftRef.current === null &&
       isMountedRef.current
     ) {
       pendingSyncRef.current = null;
       void runSync(queued);
     }
   }, [runSync]);
+
+  const flushPendingSyncRef = useRef(flushPendingSync);
+  flushPendingSyncRef.current = flushPendingSync;
+
+  const handleEditingDraftChange = useCallback(
+    (next: EditingDraft | null) => {
+      const wasEditing = editingDraftRef.current !== null;
+      editingDraftRef.current = next;
+      setEditingDraft(next);
+      if (wasEditing && next === null) {
+        flushPendingSync();
+      }
+    },
+    [flushPendingSync]
+  );
 
   const loadInitial = useCallback(async () => {
     setIsLoading(true);
@@ -672,6 +699,71 @@ function App() {
       }
     },
     [applyWriteResult, handleApiError]
+  );
+
+  const handleUpdateTask = useCallback(
+    async (
+      projectId: string,
+      taskId: string,
+      patch: UpdateTaskPatch
+    ): Promise<boolean> => {
+      setErrorMessage(null);
+      try {
+        const result = await updateTask(projectId, taskId, patch);
+        const wasPendingOfflineCreate =
+          cacheRef.current?.offlineQueue.some(
+            (op) => op.type === "createTask" && op.tempId === taskId
+          ) ?? false;
+        applyWriteResult(result, { skipOnlineReset: wasPendingOfflineCreate });
+        return true;
+      } catch (err) {
+        if (isNotFoundError(err)) {
+          loadCache().then(applyCache).catch(() => {});
+          showToast("Item sudah dihapus di Google Tasks");
+          return false;
+        }
+        handleApiError("Gagal memperbarui item", err);
+        return false;
+      } finally {
+        flushPendingSync();
+      }
+    },
+    [applyCache, applyWriteResult, flushPendingSync, handleApiError, showToast]
+  );
+
+  const handleSnoozeTask = useCallback(
+    async (task: TaskItem, choice: SnoozeChoice) => {
+      const due = computeSnoozeDueDate(choice);
+      const ok = await handleUpdateTask(task.projectId, task.id, { due });
+      if (ok) {
+        const labels: Record<SnoozeChoice, string> = {
+          today: "Dijadwalkan hari ini",
+          tomorrow: "Dijadwalkan besok",
+          "next-monday": "Dijadwalkan Senin depan",
+          none: "Tanggal dihapus",
+        };
+        showToast(labels[choice]);
+      }
+    },
+    [handleUpdateTask, showToast]
+  );
+
+  const handleOpenExternalUrl = useCallback(
+    (url: string) => {
+      openExternalUrl(url).catch(() => {
+        showToast("Gagal membuka tautan");
+      });
+    },
+    [showToast]
+  );
+
+  const handleRevealFilePath = useCallback(
+    (path: string) => {
+      revealFileInExplorer(path).catch(() => {
+        showToast("Path tidak ditemukan di Explorer");
+      });
+    },
+    [showToast]
   );
 
   const handleClearCompleted = useCallback(async () => {
@@ -1312,6 +1404,7 @@ function App() {
         if (editingDraftRef.current !== null) {
           editingDraftRef.current = null;
           setEditingDraft(null);
+          flushPendingSyncRef.current();
         }
         setCloseOverlaysSignal((n) => n + 1);
         return;
@@ -1491,6 +1584,12 @@ function App() {
             onToggleSubtask={handleToggleSubtask}
             onDeleteSubtask={handleDeleteSubtask}
             onRequestDeleteTask={handleRequestDeleteTask}
+            onUpdateTask={handleUpdateTask}
+            onSnoozeTask={handleSnoozeTask}
+            onOpenUrl={handleOpenExternalUrl}
+            onRevealPath={handleRevealFilePath}
+            editingDraft={editingDraft}
+            onEditingDraftChange={handleEditingDraftChange}
             onClearCompleted={handleClearCompleted}
             onCopyText={handleCopyText}
             onPendingCompleteChange={handlePendingCompleteChange}

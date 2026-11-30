@@ -135,6 +135,44 @@ struct UncompleteTaskPayload<'a> {
     completed: Option<&'a str>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateTaskPatch {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::deserialize_double_option")]
+    pub due: Option<Option<String>>,
+}
+
+#[derive(Debug, Serialize)]
+struct UpdateTaskPayload<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notes: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    due: Option<Option<String>>,
+}
+
+fn build_update_task_payload<'a>(
+    title: Option<&'a str>,
+    notes: Option<&'a str>,
+    due: Option<Option<&'a str>>,
+) -> UpdateTaskPayload<'a> {
+    let formatted_due = due.map(|opt| {
+        opt.map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(format_google_due_date)
+    });
+    UpdateTaskPayload {
+        title,
+        notes,
+        due: formatted_due,
+    }
+}
+
 fn http_client() -> &'static reqwest::Client {
     HTTP_CLIENT.get_or_init(|| {
         reqwest::Client::builder()
@@ -515,6 +553,42 @@ pub(crate) async fn delete_task_remote(
     Ok(())
 }
 
+pub(crate) async fn update_task_remote(
+    token: &str,
+    project_id: &str,
+    task_id: &str,
+    title: Option<&str>,
+    notes: Option<&str>,
+    due: Option<Option<&str>>,
+) -> Result<TaskItem, ApiError> {
+    let url = tasks_list_url(project_id, Some(task_id))?;
+    let payload = build_update_task_payload(title, notes, due);
+
+    let response = http_client()
+        .patch(url)
+        .bearer_auth(token)
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| ApiError::Network(format!("Gagal memperbarui tugas di Google Tasks: {e}")))?;
+
+    let status = response.status();
+    let body = response
+        .text()
+        .await
+        .map_err(|e| ApiError::Network(format!("Gagal membaca respons pembaruan tugas: {e}")))?;
+
+    if !status.is_success() {
+        return Err(classify_http_error(status, &body));
+    }
+
+    let updated: GoogleTask = serde_json::from_str(&body)
+        .map_err(|_| ApiError::Other("Respons pembaruan tugas Google tidak valid.".to_string()))?;
+
+    map_google_task(project_id, updated)
+        .ok_or_else(|| ApiError::Other("Respons pembaruan tugas Google tidak memiliki ID.".to_string()))
+}
+
 async fn with_auth_retry<T, F, Fut>(op: F) -> Result<T, ApiError>
 where
     F: Fn(String) -> Fut,
@@ -543,47 +617,6 @@ where
     }
 }
 
-fn remap_offline_op_ids(op: &OfflineOp, id_remap: &HashMap<String, String>) -> OfflineOp {
-    match op.clone() {
-        OfflineOp::CreateTask {
-            temp_id,
-            project_id,
-            title,
-            due_date,
-            notes,
-            parent_id,
-        } => OfflineOp::CreateTask {
-            temp_id,
-            project_id,
-            title,
-            due_date,
-            notes,
-            parent_id: parent_id.map(|pid| id_remap.get(&pid).cloned().unwrap_or(pid)),
-        },
-        OfflineOp::CompleteTask {
-            project_id,
-            task_id,
-        } => OfflineOp::CompleteTask {
-            project_id,
-            task_id: id_remap.get(&task_id).cloned().unwrap_or(task_id),
-        },
-        OfflineOp::UncompleteTask {
-            project_id,
-            task_id,
-        } => OfflineOp::UncompleteTask {
-            project_id,
-            task_id: id_remap.get(&task_id).cloned().unwrap_or(task_id),
-        },
-        OfflineOp::DeleteTask {
-            project_id,
-            task_id,
-        } => OfflineOp::DeleteTask {
-            project_id,
-            task_id: id_remap.get(&task_id).cloned().unwrap_or(task_id),
-        },
-    }
-}
-
 async fn flush_offline_queue_with<F, Fut>(dir: &Path, mut execute: F) -> Result<(), ApiError>
 where
     F: FnMut(OfflineOp) -> Fut,
@@ -600,7 +633,7 @@ where
             return Ok(());
         };
 
-        let effective_op = remap_offline_op_ids(&op, &id_remap);
+        let effective_op = storage::remap_offline_op_ids(&op, &id_remap);
 
         match execute(effective_op).await {
             Ok(created_task) => {
@@ -637,6 +670,7 @@ where
                                 OfflineOp::CompleteTask { task_id, .. }
                                 | OfflineOp::UncompleteTask { task_id, .. }
                                 | OfflineOp::DeleteTask { task_id, .. }
+                                | OfflineOp::UpdateTask { task_id, .. }
                                     if task_id == temp_id =>
                                 {
                                     *task_id = real_id.clone();
@@ -658,6 +692,9 @@ where
                         }
                         OfflineOp::DeleteTask { task_id, .. } => {
                             storage::drop_queued_child_creates(&mut cache.offline_queue, task_id);
+                        }
+                        OfflineOp::UpdateTask { task_id, .. } => {
+                            storage::remove_task_and_children(&mut cache.tasks, task_id);
                         }
                         _ => {}
                     }
@@ -905,6 +942,22 @@ pub async fn sync_google_data() -> Result<AppCache, String> {
                     } => delete_task_remote(&token, &project_id, &task_id)
                         .await
                         .map(|()| None),
+                    OfflineOp::UpdateTask {
+                        project_id,
+                        task_id,
+                        title,
+                        notes,
+                        due,
+                    } => update_task_remote(
+                        &token,
+                        &project_id,
+                        &task_id,
+                        title.as_deref(),
+                        notes.as_deref(),
+                        due.as_ref().map(|d| d.as_deref()),
+                    )
+                    .await
+                    .map(|_| None),
                 }
             }
         })
@@ -1098,6 +1151,170 @@ pub async fn create_task(
                         d.as_deref(),
                         n.as_deref(),
                         p.as_deref(),
+                    )
+                    .await
+                }
+            })
+            .await
+        },
+    )
+    .await
+}
+
+async fn update_task_in_dir_with<F, Fut>(
+    dir: &Path,
+    project_id: String,
+    task_id: String,
+    patch: UpdateTaskPatch,
+    update_remote: F,
+) -> Result<WriteResult, String>
+where
+    F: FnOnce(
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<Option<String>>,
+    ) -> Fut,
+    Fut: Future<Output = Result<TaskItem, ApiError>>,
+{
+    let normalized_title = match patch.title {
+        Some(t) => {
+            let trimmed = t.trim().to_string();
+            if trimmed.is_empty() {
+                return Err("Judul tugas tidak boleh kosong.".to_string());
+            }
+            Some(trimmed)
+        }
+        None => None,
+    };
+    let normalized_notes = patch.notes.map(|n| n.trim().to_string());
+    let normalized_due = patch.due.map(|opt| non_empty_trimmed(opt.as_deref()));
+
+    if normalized_title.is_none() && normalized_notes.is_none() && normalized_due.is_none() {
+        let cache = storage::load_cache_from_dir(dir)?;
+        return Ok(WriteResult {
+            cache,
+            queued_offline: false,
+        });
+    }
+
+    // Queue edits on unsynced offline-* tasks locally so FIFO flush remaps task_id.
+    let current = storage::load_cache_from_dir(dir)?;
+    if storage::has_pending_offline_create(&current.offline_queue, &task_id) {
+        let cache = storage::update_cache_in_dir(dir, |cache| {
+            storage::apply_task_update(
+                &mut cache.tasks,
+                &task_id,
+                &normalized_title,
+                &normalized_notes,
+                &normalized_due,
+            );
+            storage::enqueue_update(
+                &mut cache.offline_queue,
+                project_id,
+                task_id,
+                normalized_title,
+                normalized_notes,
+                normalized_due,
+            );
+        })?;
+        return Ok(WriteResult {
+            cache,
+            queued_offline: true,
+        });
+    }
+
+    match update_remote(
+        project_id.clone(),
+        task_id.clone(),
+        normalized_title.clone(),
+        normalized_notes.clone(),
+        normalized_due.clone(),
+    )
+    .await
+    {
+        Ok(updated) => {
+            let cache = storage::update_cache_in_dir(dir, |cache| {
+                if let Some(existing) = cache.tasks.iter_mut().find(|t| t.id == task_id) {
+                    *existing = updated;
+                } else {
+                    cache.tasks.push(updated);
+                }
+                cache.auth_expired = false;
+            })?;
+            Ok(WriteResult {
+                cache,
+                queued_offline: false,
+            })
+        }
+        Err(ApiError::NotFound(_)) => {
+            let _ = storage::update_cache_in_dir(dir, |cache| {
+                storage::drop_queued_child_creates(&mut cache.offline_queue, &task_id);
+                storage::remove_task_and_children(&mut cache.tasks, &task_id);
+                cache.auth_expired = false;
+            })?;
+            Err("NOT_FOUND: Item sudah dihapus di Google Tasks.".to_string())
+        }
+        Err(ref err @ (ApiError::Network(_) | ApiError::AuthExpired(_))) => {
+            let is_network = matches!(err, ApiError::Network(_));
+            let cache = storage::update_cache_in_dir(dir, |cache| {
+                if !is_network {
+                    cache.auth_expired = true;
+                }
+                storage::apply_task_update(
+                    &mut cache.tasks,
+                    &task_id,
+                    &normalized_title,
+                    &normalized_notes,
+                    &normalized_due,
+                );
+                storage::enqueue_update(
+                    &mut cache.offline_queue,
+                    project_id,
+                    task_id,
+                    normalized_title,
+                    normalized_notes,
+                    normalized_due,
+                );
+            })?;
+            Ok(WriteResult {
+                cache,
+                queued_offline: is_network,
+            })
+        }
+        Err(err) => Err(err.to_string()),
+    }
+}
+
+#[tauri::command]
+pub async fn update_task(
+    project_id: String,
+    task_id: String,
+    patch: UpdateTaskPatch,
+) -> Result<WriteResult, String> {
+    let _sync_guard = sync_lock().lock().await;
+    let dir = storage::app_data_dir()?;
+    update_task_in_dir_with(
+        &dir,
+        project_id,
+        task_id,
+        patch,
+        |pid, tid, title, notes, due| async move {
+            with_auth_retry(move |token| {
+                let pid = pid.clone();
+                let tid = tid.clone();
+                let title = title.clone();
+                let notes = notes.clone();
+                let due = due.clone();
+                async move {
+                    update_task_remote(
+                        &token,
+                        &pid,
+                        &tid,
+                        title.as_deref(),
+                        notes.as_deref(),
+                        due.as_ref().map(|d| d.as_deref()),
                     )
                     .await
                 }
@@ -2265,6 +2482,241 @@ mod tests {
                 ..
             } if title == "Subtask cepat" && pid == "offline-parent-1"
         ));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_task_payload_serializes_only_provided_fields_and_never_status() {
+        let title_only = build_update_task_payload(Some("Judul baru"), None, None);
+        let val: serde_json::Value =
+            serde_json::to_value(&title_only).expect("serialize title-only patch");
+        assert_eq!(val, serde_json::json!({ "title": "Judul baru" }));
+        assert!(val.get("status").is_none());
+
+        let clear_notes_and_due = build_update_task_payload(None, Some(""), Some(None));
+        let val: serde_json::Value =
+            serde_json::to_value(&clear_notes_and_due).expect("serialize clear patch");
+        assert_eq!(val, serde_json::json!({ "notes": "", "due": null }));
+        assert!(val.get("status").is_none());
+
+        let snooze = build_update_task_payload(None, None, Some(Some("2026-12-07")));
+        let val: serde_json::Value =
+            serde_json::to_value(&snooze).expect("serialize snooze patch");
+        assert_eq!(val, serde_json::json!({ "due": "2026-12-07T00:00:00.000Z" }));
+        assert!(val.get("status").is_none());
+    }
+
+    #[test]
+    fn flush_offline_queue_remaps_create_to_update_and_skips_update_404() {
+        let dir = make_temp_dir("flush_update_remap_404");
+        let cache = AppCache {
+            tasks: vec![
+                TaskItem {
+                    id: "offline-1".to_string(),
+                    project_id: "list-1".to_string(),
+                    title: "Draft".to_string(),
+                    notes: None,
+                    due_date: None,
+                    parent_id: None,
+                    completed: false,
+                    completed_at: None,
+                },
+                TaskItem {
+                    id: "remote-gone".to_string(),
+                    project_id: "list-1".to_string(),
+                    title: "Hilang".to_string(),
+                    notes: None,
+                    due_date: None,
+                    parent_id: None,
+                    completed: false,
+                    completed_at: None,
+                },
+            ],
+            offline_queue: vec![
+                OfflineOp::CreateTask {
+                    temp_id: "offline-1".to_string(),
+                    project_id: "list-1".to_string(),
+                    title: "Draft".to_string(),
+                    due_date: None,
+                    notes: None,
+                    parent_id: None,
+                },
+                OfflineOp::UpdateTask {
+                    project_id: "list-1".to_string(),
+                    task_id: "offline-1".to_string(),
+                    title: Some("Draft final".to_string()),
+                    notes: Some("Catatan baru".to_string()),
+                    due: None,
+                },
+                OfflineOp::UpdateTask {
+                    project_id: "list-1".to_string(),
+                    task_id: "remote-gone".to_string(),
+                    title: Some("Tidak ada".to_string()),
+                    notes: None,
+                    due: None,
+                },
+            ],
+            ..AppCache::default()
+        };
+        storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
+
+        let mut executed: Vec<OfflineOp> = Vec::new();
+        tauri::async_runtime::block_on(flush_offline_queue_with(&dir, |op| {
+            executed.push(op.clone());
+            async move {
+                match op {
+                    OfflineOp::CreateTask {
+                        project_id, title, ..
+                    } => Ok(Some(TaskItem {
+                        id: "remote-1".to_string(),
+                        project_id,
+                        title,
+                        notes: None,
+                        due_date: None,
+                        parent_id: None,
+                        completed: false,
+                        completed_at: None,
+                    })),
+                    OfflineOp::UpdateTask { task_id, .. } if task_id == "remote-gone" => {
+                        Err(ApiError::NotFound("Not Found".to_string()))
+                    }
+                    OfflineOp::UpdateTask { .. } => Ok(None),
+                    _ => Ok(None),
+                }
+            }
+        }))
+        .expect("flush should succeed and skip 404");
+
+        assert_eq!(executed.len(), 3);
+        assert!(matches!(
+            &executed[1],
+            OfflineOp::UpdateTask { task_id, title: Some(t), .. }
+                if task_id == "remote-1" && t == "Draft final"
+        ));
+
+        let final_cache = storage::load_cache_from_dir(&dir).expect("reload cache");
+        assert!(final_cache.offline_queue.is_empty());
+        assert!(!final_cache.tasks.iter().any(|t| t.id == "remote-gone"));
+        assert!(final_cache.tasks.iter().any(|t| t.id == "remote-1"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_task_online_404_removes_locally_and_returns_not_found() {
+        let dir = make_temp_dir("update_online_404");
+        let cache = AppCache {
+            tasks: vec![TaskItem {
+                id: "remote-404".to_string(),
+                project_id: "list-1".to_string(),
+                title: "Sudah dihapus di HP".to_string(),
+                notes: None,
+                due_date: None,
+                parent_id: None,
+                completed: false,
+                completed_at: None,
+            }],
+            ..AppCache::default()
+        };
+        storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
+
+        let err = tauri::async_runtime::block_on(update_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            "remote-404".to_string(),
+            UpdateTaskPatch {
+                title: Some("Edit terlambat".to_string()),
+                notes: None,
+                due: None,
+            },
+            |_, _, _, _, _| async { Err(ApiError::NotFound("Task not found".to_string())) },
+        ))
+        .expect_err("expected NOT_FOUND error");
+
+        assert!(err.starts_with("NOT_FOUND:"));
+        let reloaded = storage::load_cache_from_dir(&dir).expect("reload cache");
+        assert!(reloaded.tasks.is_empty());
+        assert!(reloaded.offline_queue.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_task_offline_temp_id_and_network_error_queue_locally() {
+        let dir = make_temp_dir("update_offline_queue");
+        let mut cache = AppCache::default();
+        storage::enqueue_create(
+            &mut cache.offline_queue,
+            "offline-1".to_string(),
+            "list-1".to_string(),
+            "Draft offline".to_string(),
+            None,
+            None,
+            None,
+        );
+        cache.tasks.push(TaskItem {
+            id: "offline-1".to_string(),
+            project_id: "list-1".to_string(),
+            title: "Draft offline".to_string(),
+            notes: None,
+            due_date: None,
+            parent_id: None,
+            completed: false,
+            completed_at: None,
+        });
+        cache.tasks.push(TaskItem {
+            id: "remote-1".to_string(),
+            project_id: "list-1".to_string(),
+            title: "Remote task".to_string(),
+            notes: Some("Catatan".to_string()),
+            due_date: None,
+            parent_id: None,
+            completed: false,
+            completed_at: None,
+        });
+        storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
+
+        let mut remote_called = false;
+        let res_temp = tauri::async_runtime::block_on(update_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            "offline-1".to_string(),
+            UpdateTaskPatch {
+                title: Some("Draft offline edit".to_string()),
+                notes: None,
+                due: Some(Some("2026-12-01".to_string())),
+            },
+            |_, _, _, _, _| {
+                remote_called = true;
+                async { Err(ApiError::Other("should not call remote".to_string())) }
+            },
+        ))
+        .expect("offline temp update");
+
+        assert!(!remote_called);
+        assert!(res_temp.queued_offline);
+        let t_off = res_temp.cache.tasks.iter().find(|t| t.id == "offline-1").unwrap();
+        assert_eq!(t_off.title, "Draft offline edit");
+        assert_eq!(t_off.due_date.as_deref(), Some("2026-12-01"));
+
+        let res_net = tauri::async_runtime::block_on(update_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            "remote-1".to_string(),
+            UpdateTaskPatch {
+                title: None,
+                notes: Some(String::new()),
+                due: None,
+            },
+            |_, _, _, _, _| async { Err(ApiError::Network("offline".to_string())) },
+        ))
+        .expect("network fallback update");
+
+        assert!(res_net.queued_offline);
+        let t_rem = res_net.cache.tasks.iter().find(|t| t.id == "remote-1").unwrap();
+        assert_eq!(t_rem.notes, None);
+        assert_eq!(res_net.cache.offline_queue.len(), 3);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
