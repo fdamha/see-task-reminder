@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{
@@ -41,6 +41,30 @@ const TRAY_SYNC_ID: &str = "tray_sync_now";
 const TRAY_RELOGIN_ID: &str = "tray_relogin_google";
 const TRAY_QUIT_ID: &str = "tray_quit";
 
+fn debug_tray_log(msg: &str) {
+    use std::io::Write;
+    static LOG_LOCK: Mutex<()> = Mutex::new(());
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    let elapsed = START.get_or_init(Instant::now).elapsed().as_millis();
+    let Some(base) = std::env::var_os("APPDATA") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(base).join("SeeTaskReminder");
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("tray-debug.log");
+    let _guard = LOG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(
+            f,
+            "[DEBUG-tray +{:>7}ms tid={:?}] {}",
+            elapsed,
+            std::thread::current().id(),
+            msg
+        );
+        let _ = f.flush();
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum ManualFocusMode {
     #[default]
@@ -58,6 +82,7 @@ pub struct WindowCtrlState {
     is_open: AtomicBool,
     is_quick_capture: AtomicBool,
     is_pinned: AtomicBool,
+    main_hwnd: AtomicIsize,
     last_blur_collapse: Mutex<Option<Instant>>,
     poll_wakeup: (Mutex<()>, Condvar),
     focus_mode_manual: AtomicBool,
@@ -73,6 +98,7 @@ impl Default for WindowCtrlState {
             is_open: AtomicBool::new(false),
             is_quick_capture: AtomicBool::new(false),
             is_pinned: AtomicBool::new(false),
+            main_hwnd: AtomicIsize::new(0),
             last_blur_collapse: Mutex::new(None),
             poll_wakeup: (Mutex::new(()), Condvar::new()),
             focus_mode_manual: AtomicBool::new(false),
@@ -119,6 +145,14 @@ impl WindowCtrlState {
         self.is_pinned.store(pinned, Ordering::SeqCst);
         self.notify_poll_state();
         pinned
+    }
+
+    fn set_main_hwnd(&self, hwnd: isize) {
+        self.main_hwnd.store(hwnd, Ordering::SeqCst);
+    }
+
+    fn main_hwnd(&self) -> isize {
+        self.main_hwnd.load(Ordering::SeqCst)
     }
 
     fn should_collapse_on_blur(&self) -> bool {
@@ -318,6 +352,17 @@ fn normalized_scale(scale_factor: f64) -> f64 {
     }
 }
 
+fn notch_y_clamped_to_work_area(work_area: WorkArea, height: u32, notch_y_ratio: f64) -> i32 {
+    let ratio = crate::storage::clamp_notch_y_ratio(notch_y_ratio);
+    let min_center = work_area.y as f64 + work_area.height as f64 * NOTCH_EDGE_MARGIN_RATIO;
+    let max_center = work_area.y as f64 + work_area.height as f64 * (1.0 - NOTCH_EDGE_MARGIN_RATIO);
+    let center_y = min_center + ratio * (max_center - min_center);
+    let desired_y = (center_y - height as f64 / 2.0).round() as i32;
+    let min_y = work_area.y;
+    let max_y = work_area.y + work_area.height.saturating_sub(height) as i32;
+    desired_y.clamp(min_y, max_y)
+}
+
 pub fn compute_collapsed_rect(
     work_area: WorkArea,
     scale_factor: f64,
@@ -329,15 +374,7 @@ pub fn compute_collapsed_rect(
     let width = ((COLLAPSED_WIDTH_LOGICAL * scale).round() as u32).clamp(1, max_w);
     let height = ((COLLAPSED_HEIGHT_LOGICAL * scale).round() as u32).clamp(1, max_h);
     let x = work_area.x + work_area.width.saturating_sub(width) as i32;
-
-    let ratio = crate::storage::clamp_notch_y_ratio(notch_y_ratio);
-    let min_center = work_area.y as f64 + work_area.height as f64 * NOTCH_EDGE_MARGIN_RATIO;
-    let max_center = work_area.y as f64 + work_area.height as f64 * (1.0 - NOTCH_EDGE_MARGIN_RATIO);
-    let center_y = min_center + ratio * (max_center - min_center);
-    let desired_y = (center_y - height as f64 / 2.0).round() as i32;
-    let min_y = work_area.y;
-    let max_y = work_area.y + work_area.height.saturating_sub(height) as i32;
-    let y = desired_y.clamp(min_y, max_y);
+    let y = notch_y_clamped_to_work_area(work_area, height, notch_y_ratio);
 
     PhysicalRect {
         x,
@@ -361,6 +398,7 @@ pub fn compute_expanded_rect(
     work_area: WorkArea,
     scale_factor: f64,
     desired_logical_height: Option<f64>,
+    notch_y_ratio: f64,
 ) -> PhysicalRect {
     let scale = normalized_scale(scale_factor);
     let max_w = work_area.width.max(1);
@@ -377,7 +415,7 @@ pub fn compute_expanded_rect(
     let height = raw_h.clamp(min_h, upper_h).min(max_h).max(1);
 
     let x = work_area.x + work_area.width.saturating_sub(width) as i32;
-    let y = work_area.y + (work_area.height.saturating_sub(height) / 2) as i32;
+    let y = notch_y_clamped_to_work_area(work_area, height, notch_y_ratio);
 
     PhysicalRect {
         x,
@@ -390,7 +428,7 @@ pub fn compute_expanded_rect(
 #[cfg(test)]
 pub fn compute_dock_rect(work_area: WorkArea, scale_factor: f64, expanded: bool) -> PhysicalRect {
     if expanded {
-        compute_expanded_rect(work_area, scale_factor, None)
+        compute_expanded_rect(work_area, scale_factor, None, DEFAULT_NOTCH_Y_RATIO)
     } else {
         compute_collapsed_rect(work_area, scale_factor, DEFAULT_NOTCH_Y_RATIO)
     }
@@ -428,7 +466,7 @@ fn apply_dock_geometry(
     let (work_area, monitor_scale) = primary_work_area(window)?;
     let scale = scale_override.unwrap_or(monitor_scale);
     let rect = if expanded {
-        compute_expanded_rect(work_area, scale, desired_logical_height)
+        compute_expanded_rect(work_area, scale, desired_logical_height, notch_y_ratio)
     } else {
         compute_collapsed_rect(work_area, scale, notch_y_ratio)
     };
@@ -523,10 +561,14 @@ fn set_sidebar_open_inner(
     focus_on_open: bool,
     restore_focus_on_close: bool,
 ) -> Result<bool, String> {
+    debug_tray_log(&format!(
+        "set_sidebar_open_inner(open={open}, focus_on_open={focus_on_open}, restore={restore_focus_on_close}) enter"
+    ));
     let window = app
         .get_webview_window(MAIN_WINDOW_LABEL)
         .ok_or_else(|| "main window not found".to_string())?;
     let state = app.state::<WindowCtrlState>();
+    debug_tray_log("set_sidebar_open_inner before apply_dock_geometry");
     apply_dock_geometry(
         &window,
         open,
@@ -534,24 +576,29 @@ fn set_sidebar_open_inner(
         state.notch_y_ratio(),
         state.expanded_height_logical(),
     )?;
+    debug_tray_log("set_sidebar_open_inner after apply_dock_geometry");
     let was_quick_capture = state.swap_quick_capture(false);
     let prev = state.swap_open(open);
 
     if open {
         if focus_on_open {
+            debug_tray_log("set_sidebar_open_inner before unminimize/show/set_focus");
             let _ = window.unminimize();
             let _ = window.show();
             let _ = window.set_focus();
+            debug_tray_log("set_sidebar_open_inner after set_focus");
         } else {
             // Avoid Win32 SW_SHOW activation so Peek and wake popups never steal focus from CAD/3D apps.
             #[cfg(target_os = "windows")]
             if let Ok(hwnd) = window.hwnd() {
+                debug_tray_log("set_sidebar_open_inner before ShowWindow(SW_SHOWNOACTIVATE)");
                 unsafe {
                     windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(
                         hwnd.0 as _,
                         windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE,
                     );
                 }
+                debug_tray_log("set_sidebar_open_inner after ShowWindow(SW_SHOWNOACTIVATE)");
             }
             #[cfg(not(target_os = "windows"))]
             {
@@ -569,7 +616,9 @@ fn set_sidebar_open_inner(
         #[cfg(target_os = "windows")]
         if restore_focus_on_close {
             if let Ok(hwnd) = window.hwnd() {
+                debug_tray_log("set_sidebar_open_inner before restore_previous_foreground");
                 win32::restore_previous_foreground(hwnd.0 as isize);
+                debug_tray_log("set_sidebar_open_inner after restore_previous_foreground");
             }
         }
         #[cfg(not(target_os = "windows"))]
@@ -577,12 +626,16 @@ fn set_sidebar_open_inner(
     }
 
     if was_quick_capture {
+        debug_tray_log("set_sidebar_open_inner before emit QUICK_CAPTURE_CLOSED");
         let _ = app.emit(EVENT_QUICK_CAPTURE_CLOSED, ());
     }
     if prev != open {
+        debug_tray_log("set_sidebar_open_inner before emit SIDEBAR_STATE_CHANGED");
         let _ = app.emit(EVENT_SIDEBAR_STATE_CHANGED, open);
+        debug_tray_log("set_sidebar_open_inner after emit SIDEBAR_STATE_CHANGED");
     }
 
+    debug_tray_log("set_sidebar_open_inner exit");
     Ok(open)
 }
 
@@ -656,23 +709,49 @@ fn collapse_if_unpinned_or_qc(app: &AppHandle) {
     }
 }
 
+// Tauri's run_on_main_thread executes inline when already on the main thread; bounce via async_runtime
+// so Win32 WndProc/WM_KILLFOCUS returns immediately before window/menu/focus changes run.
+fn dispatch_on_main_thread<F>(app: &AppHandle, f: F)
+where
+    F: FnOnce(&AppHandle) + Send + 'static,
+{
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let app_inner = app.clone();
+        let _ = app.run_on_main_thread(move || f(&app_inner));
+    });
+}
+
 fn schedule_blur_collapse(app: &AppHandle) {
     let state = app.state::<WindowCtrlState>();
-    if !state.should_collapse_on_blur() {
+    let should = state.should_collapse_on_blur();
+    debug_tray_log(&format!(
+        "schedule_blur_collapse should={should} is_open={} is_pinned={} is_qc={}",
+        state.is_open(),
+        state.is_pinned(),
+        state.is_quick_capture()
+    ));
+    if !should {
         return;
     }
     // Record immediately so a tray left-click that triggered this blur won't bounce-reopen.
     state.record_blur_collapse();
-    let app_for_main = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        collapse_if_unpinned_or_qc(&app_for_main);
+    dispatch_on_main_thread(app, |app_for_main| {
+        debug_tray_log("run_on_main_thread(blur_collapse) start");
+        collapse_if_unpinned_or_qc(app_for_main);
+        debug_tray_log("run_on_main_thread(blur_collapse) end");
     });
+    debug_tray_log("schedule_blur_collapse dispatched");
 }
 
 pub fn toggle_sidebar_inner(app: &AppHandle) -> Result<bool, String> {
     let state = app.state::<WindowCtrlState>();
     let is_open = state.is_open();
-    if !is_open && state.collapsed_by_blur_recently() {
+    let recent_blur = state.collapsed_by_blur_recently();
+    debug_tray_log(&format!(
+        "toggle_sidebar_inner is_open={is_open} recent_blur={recent_blur}"
+    ));
+    if !is_open && recent_blur {
         return Ok(false);
     }
     let next = !is_open;
@@ -680,20 +759,28 @@ pub fn toggle_sidebar_inner(app: &AppHandle) -> Result<bool, String> {
 }
 
 pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
+    debug_tray_log("window_ctrl::setup start");
     let window = app
         .get_webview_window(MAIN_WINDOW_LABEL)
         .ok_or("main window not found")?;
 
     let initial_ratio = crate::storage::load_notch_y_ratio();
     let state = app.state::<WindowCtrlState>();
+    #[cfg(target_os = "windows")]
+    if let Ok(hwnd) = window.hwnd() {
+        state.set_main_hwnd(hwnd.0 as isize);
+    }
     let clamped_ratio = state.set_notch_y_ratio_mem(initial_ratio);
     apply_dock_geometry(&window, false, None, clamped_ratio, None)?;
 
     let app_handle = app.handle().clone();
     window.on_window_event(move |event| match event {
-        WindowEvent::Focused(false) => {
-            // Defer geometry/emit off WM_KILLFOCUS so TrackPopupMenu/SetForegroundWindow never re-enters WndProc.
-            schedule_blur_collapse(&app_handle);
+        WindowEvent::Focused(focused) => {
+            debug_tray_log(&format!("WindowEvent::Focused({focused})"));
+            if !*focused {
+                // Defer geometry/emit off WM_KILLFOCUS so TrackPopupMenu/SetForegroundWindow never re-enters WndProc.
+                schedule_blur_collapse(&app_handle);
+            }
         }
         WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
             if let Some(win) = app_handle.get_webview_window(MAIN_WINDOW_LABEL) {
@@ -734,6 +821,7 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn handle_tray_menu_event(app: &AppHandle, id: &str) {
+    debug_tray_log(&format!("handle_tray_menu_event id={id}"));
     match id {
         TRAY_TOGGLE_ID => {
             let _ = toggle_sidebar_inner(app);
@@ -833,24 +921,44 @@ fn setup_tray(app: &App) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| {
+            debug_tray_log(&format!("on_menu_event raw id={}", event.id.as_ref()));
             // Post off tray WndProc/TrackPopupMenu so window/menu/exit calls never re-enter Win32 modal loops.
-            let app_for_main = app.clone();
             let id = event.id.clone();
-            let _ = app.run_on_main_thread(move || {
-                handle_tray_menu_event(&app_for_main, id.as_ref());
+            dispatch_on_main_thread(app, move |app_for_main| {
+                debug_tray_log(&format!("run_on_main_thread(menu) start id={}", id.as_ref()));
+                handle_tray_menu_event(app_for_main, id.as_ref());
+                debug_tray_log("run_on_main_thread(menu) end");
             });
+            debug_tray_log("on_menu_event dispatched");
         })
         .on_tray_icon_event(|tray, event| {
+            match &event {
+                TrayIconEvent::Click {
+                    button,
+                    button_state,
+                    ..
+                } => {
+                    debug_tray_log(&format!(
+                        "on_tray_icon_event Click button={button:?} state={button_state:?}"
+                    ));
+                }
+                TrayIconEvent::DoubleClick { button, .. } => {
+                    debug_tray_log(&format!("on_tray_icon_event DoubleClick button={button:?}"));
+                }
+                _ => {}
+            }
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
                 ..
             } = event
             {
-                let app_for_main = tray.app_handle().clone();
-                let _ = tray.app_handle().run_on_main_thread(move || {
-                    let _ = toggle_sidebar_inner(&app_for_main);
+                dispatch_on_main_thread(tray.app_handle(), |app_for_main| {
+                    debug_tray_log("run_on_main_thread(tray_left_up) start");
+                    let toggle_res = toggle_sidebar_inner(app_for_main);
+                    debug_tray_log(&format!("run_on_main_thread(tray_left_up) end res={toggle_res:?}"));
                 });
+                debug_tray_log("on_tray_icon_event dispatched");
             }
         });
 
@@ -858,7 +966,9 @@ fn setup_tray(app: &App) -> tauri::Result<()> {
         builder = builder.icon(icon.clone());
     }
 
-    builder.build(app)?;
+    let built = builder.build(app);
+    debug_tray_log(&format!("setup_tray builder.build ok={}", built.is_ok()));
+    built?;
     Ok(())
 }
 
@@ -1014,9 +1124,9 @@ mod win32 {
     };
 
     use super::{
-        filter_clipboard_prefill, is_fullscreen_notification_state, is_ignored_foreground_class,
-        is_taskbar_or_tray_class, schedule_blur_collapse, WindowCtrlState,
-        EVENT_FOCUS_MODE_CHANGED, FOCUS_POLL_INTERVAL, MAIN_WINDOW_LABEL,
+        debug_tray_log, filter_clipboard_prefill, is_fullscreen_notification_state,
+        is_ignored_foreground_class, is_taskbar_or_tray_class, schedule_blur_collapse,
+        WindowCtrlState, EVENT_FOCUS_MODE_CHANGED, FOCUS_POLL_INTERVAL, MAIN_WINDOW_LABEL,
         OUTSIDE_CLICK_POLL_INTERVAL,
     };
 
@@ -1229,17 +1339,16 @@ mod win32 {
 
                         let down = is_any_mouse_button_down();
                         if down && !was_down {
-                            let should_collapse = app
-                                .get_webview_window(MAIN_WINDOW_LABEL)
-                                .and_then(|win| win.hwnd().ok())
-                                .is_some_and(|hwnd| unsafe {
-                                    is_outside_collapsible_click(hwnd.0 as HWND, current_pid)
-                                });
+                            let hwnd = state.main_hwnd();
+                            // Drop poll_wakeup lock before Win32 checks so main-thread notify_poll_state never deadlocks.
+                            drop(guard);
+                            let should_collapse = hwnd != 0
+                                && unsafe { is_outside_collapsible_click(hwnd as HWND, current_pid) };
                             if should_collapse {
-                                drop(guard);
+                                debug_tray_log("outside_click_poll triggering schedule_blur_collapse");
                                 schedule_blur_collapse(&app);
-                                guard = lock.lock().unwrap_or_else(|p| p.into_inner());
                             }
+                            guard = lock.lock().unwrap_or_else(|p| p.into_inner());
                         }
                         was_down = down;
                     }
@@ -1594,38 +1703,46 @@ mod tests {
     }
 
     #[test]
-    fn adaptive_expanded_height_clamps_between_320_and_80_percent_and_stays_centered() {
+    fn adaptive_expanded_height_clamps_between_320_and_80_percent_and_follows_notch_clamped() {
         let work_area = WorkArea {
             x: 20,
             y: 40,
             width: 1900,
             height: 1000,
         };
-        // Below 320px clamps to 320px and centers vertically in work_area.
-        let small = compute_expanded_rect(work_area, 1.0, Some(180.0));
+        // Below 320px clamps to 320px and centers vertically when notch is at 0.5.
+        let small = compute_expanded_rect(work_area, 1.0, Some(180.0), 0.5);
         assert_eq!(small.height, 320);
         assert_eq!(small.y, 40 + (1000 - 320) / 2);
 
-        // In-range height is honored and vertically centered.
-        let medium = compute_expanded_rect(work_area, 1.0, Some(520.0));
+        // In-range height is honored and vertically centered when notch is at 0.5.
+        let medium = compute_expanded_rect(work_area, 1.0, Some(520.0), 0.5);
         assert_eq!(medium.height, 520);
         assert_eq!(medium.y, 40 + (1000 - 520) / 2);
 
-        // Above 80% (800px) clamps to 800px and centers vertically.
-        let tall = compute_expanded_rect(work_area, 1.0, Some(1200.0));
+        // Above 80% (800px) clamps to 800px and centers vertically at 0.5.
+        let tall = compute_expanded_rect(work_area, 1.0, Some(1200.0), 0.5);
         assert_eq!(tall.height, 800);
         assert_eq!(tall.y, 40 + (1000 - 800) / 2);
 
+        // Notch at top (0.0 -> center 190): 320px centers at 190 -> y = 30, clamped to work_area.y (40).
+        let top_small = compute_expanded_rect(work_area, 1.0, Some(320.0), 0.0);
+        assert_eq!(top_small.y, 40);
+
+        // Notch at bottom (1.0 -> center 890): 320px centers at 890 -> y = 730, clamped to 40 + 1000 - 320 = 720.
+        let bottom_small = compute_expanded_rect(work_area, 1.0, Some(320.0), 1.0);
+        assert_eq!(bottom_small.y, 720);
+
         // 125% DPI: min = 400px, max 80% = 800px, requested 500 logical = 625px.
-        let dpi_small = compute_expanded_rect(work_area, 1.25, Some(200.0));
+        let dpi_small = compute_expanded_rect(work_area, 1.25, Some(200.0), 0.5);
         assert_eq!(dpi_small.height, 400);
         assert_eq!(dpi_small.y, 40 + (1000 - 400) / 2);
 
-        let dpi_mid = compute_expanded_rect(work_area, 1.25, Some(500.0));
+        let dpi_mid = compute_expanded_rect(work_area, 1.25, Some(500.0), 0.5);
         assert_eq!(dpi_mid.height, 625);
-        assert_eq!(dpi_mid.y, 40 + (1000 - 625) / 2);
+        assert_eq!(dpi_mid.y, (540.0_f64 - 625.0 / 2.0).round() as i32);
 
-        let dpi_tall = compute_expanded_rect(work_area, 1.25, Some(900.0));
+        let dpi_tall = compute_expanded_rect(work_area, 1.25, Some(900.0), 0.5);
         assert_eq!(dpi_tall.height, 800);
         assert_eq!(dpi_tall.y, 40 + (1000 - 800) / 2);
     }
