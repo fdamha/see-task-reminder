@@ -46,8 +46,25 @@ export function ping(): Promise<string> {
   return invoke<string>("ping");
 }
 
-export function expandSidebar(focus = true): Promise<boolean> {
-  return invoke<boolean>("expand_sidebar", { focus });
+export function expandSidebar(
+  focus = true,
+  userInitiated = false
+): Promise<boolean> {
+  return invoke<boolean>("expand_sidebar", { focus, userInitiated });
+}
+
+export const NOTCH_CLICK_SLOP_PX = 4;
+
+export function exceededPointerSlop(
+  startX: number,
+  startY: number,
+  currentX: number,
+  currentY: number,
+  thresholdPx = NOTCH_CLICK_SLOP_PX
+): boolean {
+  const dx = currentX - startX;
+  const dy = currentY - startY;
+  return dx * dx + dy * dy > thresholdPx * thresholdPx;
 }
 
 export function collapseSidebar(): Promise<boolean> {

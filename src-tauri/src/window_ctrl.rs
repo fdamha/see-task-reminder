@@ -1002,9 +1002,25 @@ fn setup_hotkey(app: &App) {
     }
 }
 
+fn should_block_expand_in_focus_mode(
+    focus: bool,
+    user_initiated: bool,
+    focus_mode_active: bool,
+) -> bool {
+    !focus && !user_initiated && focus_mode_active
+}
+
 #[tauri::command]
-pub fn expand_sidebar(app: AppHandle, focus: bool) -> Result<bool, String> {
-    if !focus && app.state::<WindowCtrlState>().is_focus_mode_active() {
+pub fn expand_sidebar(
+    app: AppHandle,
+    focus: bool,
+    user_initiated: Option<bool>,
+) -> Result<bool, String> {
+    if should_block_expand_in_focus_mode(
+        focus,
+        user_initiated.unwrap_or(false),
+        app.state::<WindowCtrlState>().is_focus_mode_active(),
+    ) {
         return Ok(false);
     }
     set_sidebar_open(&app, true, focus)
@@ -1126,7 +1142,7 @@ mod win32 {
     use super::{
         debug_tray_log, filter_clipboard_prefill, is_fullscreen_notification_state,
         is_ignored_foreground_class, is_taskbar_or_tray_class, schedule_blur_collapse,
-        WindowCtrlState, EVENT_FOCUS_MODE_CHANGED, FOCUS_POLL_INTERVAL, MAIN_WINDOW_LABEL,
+        WindowCtrlState, EVENT_FOCUS_MODE_CHANGED, FOCUS_POLL_INTERVAL,
         OUTSIDE_CLICK_POLL_INTERVAL,
     };
 
@@ -1745,5 +1761,19 @@ mod tests {
         let dpi_tall = compute_expanded_rect(work_area, 1.25, Some(900.0), 0.5);
         assert_eq!(dpi_tall.height, 800);
         assert_eq!(dpi_tall.y, 40 + (1000 - 800) / 2);
+    }
+
+    #[test]
+    fn focus_mode_blocks_non_user_unfocused_expand_but_allows_user_click() {
+        // Non-user-initiated focus=false (e.g. Wake popup) is blocked in Focus Mode.
+        assert!(should_block_expand_in_focus_mode(false, false, true));
+        // User-initiated notch click with focus=false bypasses Focus Mode guard.
+        assert!(!should_block_expand_in_focus_mode(false, true, true));
+        // Focused expand (e.g. hotkey/tray) is never blocked.
+        assert!(!should_block_expand_in_focus_mode(true, false, true));
+        assert!(!should_block_expand_in_focus_mode(true, true, true));
+        // Outside Focus Mode, nothing is blocked.
+        assert!(!should_block_expand_in_focus_mode(false, false, false));
+        assert!(!should_block_expand_in_focus_mode(false, true, false));
     }
 }

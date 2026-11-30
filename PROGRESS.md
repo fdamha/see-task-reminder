@@ -3,8 +3,8 @@
 Update this file at the end of every execution session so the next agent (Antigravity, Claude Code, Codex) resumes without re-discovering state.
 
 ## Current Status
-- **Active Phase:** Phase 8 Complete (Release `.exe` built & Windows `shell:startup` shortcut installed)
-- **Next Action:** Complete manual pre-release checks if pending (OAuth *In production*, release RAM / elevated CAD UIPI test) and enjoy daily use.
+- **Active Phase:** Phase 9 (v0.2.0) — Sub-phase 9.1 complete
+- **Next Action:** Execute Sub-phase 9.2 (tiered zone spacing, direct `e.detail === 1` card single-click full subtask expand, and lightness-only deterministic `task.id` WCAG AA card color shades).
 
 ## Environment Check (Last Verified)
 - `git`: installed (`2.56.0`) — repo initialized with `.gitignore` and initial commit (`2bb4709`)
@@ -67,7 +67,7 @@ Update this file at the end of every execution session so the next agent (Antigr
 - [x] Add `.exe` shortcut to `shell:startup`
 
 ### Phase 9 — v0.2.0: Notch Click-Only, UI Polish & GitHub Auto-Updater (`/grill-me` + Second Opinion)
-- [ ] 9.1 Click-only notch (`focus=false` no CAD focus steal, keep 400ms drag & 1.5s mouse-leave auto-close, 350ms gap-click guard) + pure-CSS notch hover gradient (disabled in Focus Mode / reduced-motion)
+- [x] 9.1 Click-only notch (`focus=false` no CAD focus steal, keep 400ms drag & 1.5s mouse-leave auto-close, 350ms gap-click guard) + pure-CSS notch hover gradient (disabled in Focus Mode / reduced-motion)
 - [ ] 9.2 Tiered zone spacing (`12px–14px` + hairline dividers), direct `e.detail === 1` card single-click full subtask expand, and lightness-only deterministic `task.id` WCAG AA card color shades (+ contrast test)
 - [ ] 9.3 GitHub in-app updater (`tauri-plugin-updater`, `createUpdaterArtifacts: true`, `targets: ["nsis"]`, async `download()` -> Restart banner -> `install()`), `tauri-plugin-autostart` (default on + tray toggle), tray version label, daily silent update check (header dot), & `.github/workflows/release.yml` (bump `0.2.0`)
 
@@ -114,3 +114,4 @@ Update this file at the end of every execution session so the next agent (Antigr
 - **2026-11-30:** Updated F8 expanded panel vertical positioning in `window_ctrl.rs` (`notch_y_clamped_to_work_area` shared by `compute_collapsed_rect` and `compute_expanded_rect`) and `DEVELOPMENT.md` so the open panel follows `notchYRatio` clamped inside the work area instead of staying fixed at vertical center. Verified `cargo check` and `cargo test` (77/77) passing.
 - **2026-11-30:** Completed Phase 8 (Build Permanen & Startup) via orchestrator–executor delegation: verified final pre-checks (`npm run build`, `npm test` 31/31, `cargo test` 76/76), compiled standalone release binary (`npm run tauri build`) at `src-tauri/target/release/see-task-reminder.exe` (6,953,472 bytes / 6.63 MB, plus MSI & NSIS installer bundles), created and verified Windows startup shortcut `C:\Users\DMH\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\See Task Reminder.lnk` pointing to the release `.exe`, and ran short combined review (`code-review` + `ponytail-review`) confirming zero unexpected repo changes (pre-existing `src-tauri/icons/*`, `.claude/`, `agent_analysis/` left untouched).
 - **2026-11-30:** Fixed System Tray "Not Responding" hang on right-click and repeated left-clicks in `src-tauri/src/window_ctrl.rs`: deferred `on_tray_icon_event`, `on_menu_event` (`handle_tray_menu_event`), `WindowEvent::Focused(false)`, and `start_outside_click_poll` (`schedule_blur_collapse`) off Win32 `WndProc` / `TrackPopupMenu` / poll thread via `app.run_on_main_thread(...)` while recording `record_blur_collapse()` immediately to preserve tray anti-bounce and CAD focus/Pin/Peek behavior; added unit test `blur_collapse_debounce_prevents_immediate_tray_reopen`. Verified `npm run build`, `npm test` (31/31), `cargo check`, `cargo test` (77/77), and `npm run tauri build -- --no-bundle` (`src-tauri/target/release/see-task-reminder.exe`).
+- **2026-11-30:** Completed Phase 9.1: removed 300ms hover-peek (`isNotchCharging`, `hoverTimerRef`, `HOVER_EXPAND_DELAY_MS`, `clearHoverTimer`, `.notch-charging::after`) across `App.tsx` and `App.css`; switched notch click to `expandSidebar(false, true)` (`focus=false`, `userInitiated=true`) with Focus Mode bypass for user-initiated clicks (`should_block_expand_in_focus_mode` + unit test in `window_ctrl.rs`), post-open 1.5s `startMouseLeaveClose()`, and 350ms `openedAtRef` gap-click double-click guard; preserved 400ms long-press vertical notch drag and added >4px pointer-slop click cancellation (`exceededPointerSlop` + unit test in `tauriApi.ts`/`tests/frontend-helpers.test.ts`); added pure-CSS `:hover` notch sheen animation (`.notch-button::before`, `will-change` only on `:hover`, disabled in `.notch-focus-mode`, `.notch-dragging`, and `prefers-reduced-motion: reduce`). Verified `npm run build`, `npm test` (32/32), `cargo check`, and `cargo test` (78/78) with zero warnings/errors.

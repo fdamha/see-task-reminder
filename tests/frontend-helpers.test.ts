@@ -6,6 +6,7 @@ import {
   countActiveTasks,
   daysUntilAutoDelete,
   detectExternalTaskChanges,
+  exceededPointerSlop,
   getFailedTaskIds,
   getNotchUrgency,
   hasActiveDraftOrTyping,
@@ -792,5 +793,17 @@ describe("detectExternalTaskChanges", () => {
     assert.deepEqual(detectExternalTaskChanges(prev, next, flushed), [
       "google-ext-2",
     ]);
+  });
+});
+
+describe("exceededPointerSlop", () => {
+  it("returns false within or at the 4px threshold and true strictly beyond 4px", () => {
+    assert.equal(exceededPointerSlop(10, 20, 10, 20), false);
+    assert.equal(exceededPointerSlop(10, 20, 14, 20), false);
+    assert.equal(exceededPointerSlop(10, 20, 10, 24), false);
+    assert.equal(exceededPointerSlop(10, 20, 12, 23), false); // sqrt(13) < 4
+    assert.equal(exceededPointerSlop(10, 20, 15, 20), true);
+    assert.equal(exceededPointerSlop(10, 20, 10, 25), true);
+    assert.equal(exceededPointerSlop(10, 20, 13, 23), true); // sqrt(18) > 4
   });
 });

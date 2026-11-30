@@ -14,6 +14,7 @@ import {
   deleteTask,
   detectExternalTaskChanges,
   discardFailedOps,
+  exceededPointerSlop,
   expandSidebar,
   fetchInitialData,
   getFailedTaskIds,
@@ -71,8 +72,8 @@ import {
 import type { AppCache, TaskItem, UpdateTaskPatch } from "./types";
 import "./App.css";
 
-const HOVER_EXPAND_DELAY_MS = 300;
 const NOTCH_LONG_PRESS_MS = 400;
+const GAP_CLICK_GUARD_MS = 350;
 const MOUSE_LEAVE_CLOSE_DELAY_MS = 1500;
 const MOUSE_LEAVE_TICK_MS = 150;
 const AUTO_POPUP_TICK_MS = 250;
@@ -96,7 +97,6 @@ function App() {
   const [panelOpenSeq, setPanelOpenSeq] = useState<number>(0);
   const [flushCompletesSignal, setFlushCompletesSignal] = useState<number>(0);
   const [closeOverlaysSignal, setCloseOverlaysSignal] = useState<number>(0);
-  const [isNotchCharging, setIsNotchCharging] = useState<boolean>(false);
   const [isPinned, setIsPinned] = useState<boolean>(false);
   const [isFocusMode, setIsFocusMode] = useState<boolean>(false);
   const [quickAddMode, setQuickAddMode] = useState<ComposeMode>("note");
@@ -138,7 +138,9 @@ function App() {
   const highlightTimerRef = useRef<number | null>(null);
   const isNotchDraggingRef = useRef<boolean>(false);
   const longPressTimerRef = useRef<number | null>(null);
+  const notchPointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
   const suppressNextNotchClickRef = useRef<boolean>(false);
+  const openedAtRef = useRef<number>(0);
   const dragPointerIdRef = useRef<number | null>(null);
   const dragMoveInFlightRef = useRef<boolean>(false);
   const dragMoveQueuedRef = useRef<boolean>(false);
@@ -159,7 +161,6 @@ function App() {
   const autoRefreshTimerRef = useRef<number | null>(null);
   const reloginInFlightRef = useRef<boolean>(false);
   const clearCompletedInFlightRef = useRef<boolean>(false);
-  const hoverTimerRef = useRef<number | null>(null);
   const mouseLeaveTimerRef = useRef<number | null>(null);
   const autoPopupTimerRef = useRef<number | null>(null);
   const isSidebarHoveredRef = useRef<boolean>(false);
@@ -207,6 +208,7 @@ function App() {
       morphPhaseRef.current = next;
       setMorphPhase(next);
       if (prev === "closed" && next === "open") {
+        openedAtRef.current = Date.now();
         setPanelOpenSeq((seq) => seq + 1);
         if (externalChangedIdsRef.current.length > 0) {
           const pendingIds = externalChangedIdsRef.current;
@@ -1203,14 +1205,6 @@ function App() {
     }
   }, []);
 
-  const clearHoverTimer = useCallback(() => {
-    if (hoverTimerRef.current !== null) {
-      window.clearTimeout(hoverTimerRef.current);
-      hoverTimerRef.current = null;
-    }
-    setIsNotchCharging(false);
-  }, []);
-
   const clearLongPressTimer = useCallback(() => {
     if (longPressTimerRef.current !== null) {
       window.clearTimeout(longPressTimerRef.current);
@@ -1404,8 +1398,8 @@ function App() {
 
     onQuickCaptureOpened(({ prefill }) => {
       if (!disposed) {
-        clearHoverTimer();
         clearLongPressTimer();
+        notchPointerDownPosRef.current = null;
         isNotchDraggingRef.current = false;
         setIsNotchDragging(false);
         clearCloseAnimTimer();
@@ -1459,8 +1453,8 @@ function App() {
 
     onSidebarStateChanged((open) => {
       if (!disposed) {
-        clearHoverTimer();
         clearLongPressTimer();
+        notchPointerDownPosRef.current = null;
         isNotchDraggingRef.current = false;
         setIsNotchDragging(false);
         clearCloseAnimTimer();
@@ -1491,7 +1485,6 @@ function App() {
         isFocusModeRef.current = active;
         setIsFocusMode(active);
         if (active) {
-          clearHoverTimer();
           cancelAutoPopup();
         }
       }
@@ -1583,7 +1576,6 @@ function App() {
       clearCloseAnimTimer();
       cancelMouseLeaveClose();
       cancelAutoPopup();
-      clearHoverTimer();
       clearLongPressTimer();
     };
   }, [
@@ -1591,7 +1583,6 @@ function App() {
     cancelAutoPopup,
     cancelMouseLeaveClose,
     clearCloseAnimTimer,
-    clearHoverTimer,
     clearLongPressTimer,
     flushPendingSync,
     handleRefresh,
@@ -1622,6 +1613,7 @@ function App() {
   const finishNotchDrag = useCallback(
     (pointerId?: number) => {
       clearLongPressTimer();
+      notchPointerDownPosRef.current = null;
       const targetPointerId = pointerId ?? dragPointerIdRef.current;
       dragPointerIdRef.current = null;
       if (
@@ -1635,6 +1627,11 @@ function App() {
         }
       }
       if (!isNotchDraggingRef.current) {
+        if (suppressNextNotchClickRef.current) {
+          window.setTimeout(() => {
+            suppressNextNotchClickRef.current = false;
+          }, 0);
+        }
         return;
       }
       isNotchDraggingRef.current = false;
@@ -1654,13 +1651,14 @@ function App() {
     if (event.button !== 0) {
       return;
     }
-    clearHoverTimer();
+    suppressNextNotchClickRef.current = false;
     clearLongPressTimer();
+    notchPointerDownPosRef.current = { x: event.clientX, y: event.clientY };
     const pointerId = event.pointerId;
     dragPointerIdRef.current = pointerId;
     longPressTimerRef.current = window.setTimeout(() => {
       longPressTimerRef.current = null;
-      clearHoverTimer();
+      notchPointerDownPosRef.current = null;
       isNotchDraggingRef.current = true;
       suppressNextNotchClickRef.current = true;
       setIsNotchDragging(true);
@@ -1673,11 +1671,23 @@ function App() {
     }, NOTCH_LONG_PRESS_MS);
   };
 
-  const handleNotchPointerMove = () => {
-    if (!isNotchDraggingRef.current) {
+  const handleNotchPointerMove = (
+    event: React.PointerEvent<HTMLButtonElement>
+  ) => {
+    if (isNotchDraggingRef.current) {
+      pumpNotchDragMove();
       return;
     }
-    pumpNotchDragMove();
+    const startPos = notchPointerDownPosRef.current;
+    if (
+      startPos &&
+      dragPointerIdRef.current === event.pointerId &&
+      exceededPointerSlop(startPos.x, startPos.y, event.clientX, event.clientY)
+    ) {
+      clearLongPressTimer();
+      notchPointerDownPosRef.current = null;
+      suppressNextNotchClickRef.current = true;
+    }
   };
 
   const handleNotchPointerUp = (
@@ -1692,37 +1702,16 @@ function App() {
     finishNotchDrag(event.pointerId);
   };
 
-  const handleNotchEnter = () => {
-    if (isFocusModeRef.current || isNotchDraggingRef.current) {
-      return;
-    }
-    clearHoverTimer();
-    setIsNotchCharging(true);
-    hoverTimerRef.current = window.setTimeout(() => {
-      hoverTimerRef.current = null;
-      setIsNotchCharging(false);
-      if (isFocusModeRef.current || isNotchDraggingRef.current) {
-        return;
-      }
-      expandSidebar(false)
-        .then((opened) => {
-          if (
-            opened &&
-            isMountedRef.current &&
-            !isPinnedRef.current &&
-            !isSidebarHoveredRef.current
-          ) {
-            startMouseLeaveClose();
-          }
-        })
-        .catch(() => {});
-    }, HOVER_EXPAND_DELAY_MS);
-  };
-
   const handleNotchLeave = () => {
-    clearHoverTimer();
     if (!isNotchDraggingRef.current) {
       clearLongPressTimer();
+      notchPointerDownPosRef.current = null;
+      dragPointerIdRef.current = null;
+      if (suppressNextNotchClickRef.current) {
+        window.setTimeout(() => {
+          suppressNextNotchClickRef.current = false;
+        }, 0);
+      }
     }
   };
 
@@ -1732,7 +1721,18 @@ function App() {
       return;
     }
     handleNotchLeave();
-    expandSidebar(true).catch(() => {});
+    expandSidebar(false, true)
+      .then((opened) => {
+        if (
+          opened &&
+          isMountedRef.current &&
+          !isPinnedRef.current &&
+          !isSidebarHoveredRef.current
+        ) {
+          startMouseLeaveClose();
+        }
+      })
+      .catch(() => {});
   };
 
   const handleTogglePin = () => {
@@ -2114,7 +2114,6 @@ function App() {
         <button
           ref={notchButtonRef}
           type="button"
-          onMouseEnter={handleNotchEnter}
           onMouseLeave={handleNotchLeave}
           onPointerDown={handleNotchPointerDown}
           onPointerMove={handleNotchPointerMove}
@@ -2126,14 +2125,12 @@ function App() {
             isNotchDragging
               ? "Geser vertikal untuk mengatur posisi notch"
               : isFocusMode
-                ? "Mode Fokus aktif (Hover & popup mati). Klik atau Alt+Shift+T untuk buka, tahan klik untuk geser"
-                : "Buka panel catatan dan tugas (Hover, Klik, Alt+Shift+T, atau tahan klik untuk geser)"
+                ? "Mode Fokus aktif (Popup otomatis mati). Klik atau Alt+Shift+T untuk buka, tahan klik untuk geser"
+                : "Buka panel catatan dan tugas (Klik, Alt+Shift+T, atau tahan klik untuk geser)"
           }
-          className={`group relative flex h-[116px] w-[22px] flex-col items-center justify-between rounded-l-[14px] bg-[#16171a] py-3 text-[#ecece8] transition-colors hover:bg-[#1d1f23] active:bg-[#25282e] focus-visible:outline-2 focus-visible:outline-[#ecece8] focus-visible:outline-offset-[-2px] ${
-            isNotchCharging && !isNotchDragging ? "notch-charging" : ""
-          } ${isFocusMode ? "notch-focus-dimmed" : ""} ${
-            isNotchDragging ? "notch-dragging" : ""
-          }`}
+          className={`notch-button group relative flex h-[116px] w-[22px] flex-col items-center justify-between rounded-l-[14px] bg-[#16171a] py-3 text-[#ecece8] transition-colors hover:bg-[#1d1f23] active:bg-[#25282e] focus-visible:outline-2 focus-visible:outline-[#ecece8] focus-visible:outline-offset-[-2px] ${
+            isFocusMode ? "notch-focus-mode" : ""
+          } ${isNotchDragging ? "notch-dragging" : ""}`}
         >
           <svg
             className="pointer-events-none absolute -top-[13px] right-0 h-3.5 w-3.5 text-[#16171a] transition-colors group-hover:text-[#1d1f23] group-active:text-[#25282e]"
@@ -2144,7 +2141,7 @@ function App() {
             <path d="M16 0 C16 8.837 8.837 16 0 16 L16 16 Z" />
           </svg>
 
-          <span className="relative flex h-4 w-4 items-center justify-center text-[#ecece8]">
+          <span className="relative z-10 flex h-4 w-4 items-center justify-center text-[#ecece8]">
             <svg
               className="h-3.5 w-3.5"
               viewBox="0 0 16 16"
@@ -2158,7 +2155,7 @@ function App() {
 
           {isNotchDragging ? (
             <span
-              className="flex flex-col items-center gap-1 text-[#ecece8]/85"
+              className="relative z-10 flex flex-col items-center gap-1 text-[#ecece8]/85"
               aria-hidden="true"
             >
               <span className="h-0.5 w-3 rounded-full bg-current" />
@@ -2169,7 +2166,7 @@ function App() {
             activeTaskCount > 0 && (
               <span
                 style={{ color: NOTCH_URGENCY_COLOR[notchUrgency] }}
-                className="relative text-[11px] font-black leading-none tracking-tight tabular-nums"
+                className="relative z-10 text-[11px] font-black leading-none tracking-tight tabular-nums"
               >
                 {badgeLabel}
                 {notchDot}
@@ -2178,7 +2175,7 @@ function App() {
           )}
 
           <span
-            className="h-1 w-2.5 rounded-full bg-[#ecece8]/35"
+            className="relative z-10 h-1 w-2.5 rounded-full bg-[#ecece8]/35"
             aria-hidden="true"
           />
 
@@ -2199,7 +2196,11 @@ function App() {
     <div
       className="h-screen w-screen bg-transparent pr-[10px]"
       onClick={(event) => {
-        if (event.target === event.currentTarget && !isPinnedRef.current) {
+        if (
+          event.target === event.currentTarget &&
+          !isPinnedRef.current &&
+          Date.now() - openedAtRef.current >= GAP_CLICK_GUARD_MS
+        ) {
           handleHideClick();
         }
       }}

@@ -37,35 +37,53 @@
   background: #16171a;
 }
 
-@keyframes notch-charge {
-  from {
-    transform: scaleY(0);
+@keyframes notch-hover-sheen {
+  0% {
+    background-position: 0% 0%;
   }
-  to {
-    transform: scaleY(1);
+  50% {
+    background-position: 0% 100%;
+  }
+  100% {
+    background-position: 0% 0%;
   }
 }
 
-.notch-charging::after {
+.notch-button::before {
   content: "";
   position: absolute;
-  left: 0;
-  top: 14px;
-  bottom: 14px;
-  width: 2.5px;
-  border-radius: 999px;
-  background: rgba(236, 236, 232, 0.55);
-  transform-origin: center;
-  animation: notch-charge 280ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  inset: 0;
+  border-radius: 14px 0 0 14px;
+  pointer-events: none;
+  opacity: 0;
+  background-image: linear-gradient(
+    180deg,
+    rgba(236, 236, 232, 0) 0%,
+    rgba(244, 209, 140, 0.08) 38%,
+    rgba(236, 236, 232, 0.09) 50%,
+    rgba(167, 227, 214, 0.07) 62%,
+    rgba(236, 236, 232, 0) 100%
+  );
+  background-size: 100% 240%;
+  background-position: 0% 0%;
+  transition: opacity 200ms ease;
 }
 
-.notch-focus-dimmed {
+@media (prefers-reduced-motion: no-preference) {
+  .notch-button:not(.notch-focus-mode):not(.notch-dragging):hover::before {
+    opacity: 1;
+    will-change: background-position, opacity;
+    animation: notch-hover-sheen 2.4s ease-in-out infinite;
+  }
+}
+
+.notch-focus-mode {
   opacity: 0.48;
   transition: opacity 180ms ease;
 }
 
-.notch-focus-dimmed:hover,
-.notch-focus-dimmed:focus-visible {
+.notch-focus-mode:hover,
+.notch-focus-mode:focus-visible {
   opacity: 1;
 }
 
