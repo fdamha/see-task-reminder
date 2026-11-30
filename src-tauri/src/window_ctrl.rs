@@ -14,6 +14,7 @@ pub const EVENT_QUICK_CAPTURE_CLOSED: &str = "quick-capture-closed";
 pub const EVENT_TRAY_SYNC_NOW: &str = "tray-sync-now";
 pub const EVENT_TRAY_RELOGIN_GOOGLE: &str = "tray-relogin-google";
 pub const EVENT_FOCUS_MODE_CHANGED: &str = "focus-mode-changed";
+pub const EVENT_UPDATE_STATUS: &str = "update-status";
 
 const MAIN_WINDOW_LABEL: &str = "main";
 const COLLAPSED_WIDTH_LOGICAL: f64 = 22.0;
@@ -39,7 +40,17 @@ const TRAY_FOCUS_INDEF_ID: &str = "tray_focus_until_off";
 const TRAY_RESET_NOTCH_ID: &str = "tray_reset_notch";
 const TRAY_SYNC_ID: &str = "tray_sync_now";
 const TRAY_RELOGIN_ID: &str = "tray_relogin_google";
+const TRAY_AUTOSTART_ID: &str = "tray_autostart";
+const TRAY_UPDATE_ID: &str = "tray_check_update";
+const TRAY_VERSION_ID: &str = "tray_version";
 const TRAY_QUIT_ID: &str = "tray_quit";
+
+#[cfg(any(not(debug_assertions), test))]
+const AUTOSTART_INIT_MARKER: &str = ".autostart-initialized";
+#[cfg(desktop)]
+const UPDATER_INITIAL_DELAY: Duration = Duration::from_secs(15);
+#[cfg(desktop)]
+const UPDATER_CHECK_INTERVAL: Duration = Duration::from_secs(86_400);
 
 fn debug_tray_log(msg: &str) {
     use std::io::Write;
@@ -78,6 +89,32 @@ struct QuickCaptureOpenedPayload {
     prefill: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateStatusPayload {
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+impl Default for UpdateStatusPayload {
+    fn default() -> Self {
+        Self {
+            status: "idle".to_string(),
+            version: None,
+            message: None,
+        }
+    }
+}
+
+#[cfg(desktop)]
+struct PendingUpdate {
+    update: tauri_plugin_updater::Update,
+    bytes: Option<Vec<u8>>,
+}
+
 pub struct WindowCtrlState {
     is_open: AtomicBool,
     is_quick_capture: AtomicBool,
@@ -90,6 +127,15 @@ pub struct WindowCtrlState {
     focus_mode_kind: Mutex<(ManualFocusMode, Option<Instant>)>,
     notch_y_ratio: Mutex<f64>,
     expanded_height_logical: Mutex<Option<f64>>,
+    update_status: Mutex<UpdateStatusPayload>,
+    update_op_in_flight: AtomicBool,
+    #[cfg(desktop)]
+    pending_update: Mutex<Option<PendingUpdate>>,
+    // Gate tray menu handles out of unit tests so dropping WindowCtrlState does not link Comctl32 v6 without a manifest.
+    #[cfg(not(test))]
+    tray_update_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+    #[cfg(not(test))]
+    tray_autostart_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
 }
 
 impl Default for WindowCtrlState {
@@ -106,6 +152,14 @@ impl Default for WindowCtrlState {
             focus_mode_kind: Mutex::new((ManualFocusMode::Off, None)),
             notch_y_ratio: Mutex::new(DEFAULT_NOTCH_Y_RATIO),
             expanded_height_logical: Mutex::new(None),
+            update_status: Mutex::new(UpdateStatusPayload::default()),
+            update_op_in_flight: AtomicBool::new(false),
+            #[cfg(desktop)]
+            pending_update: Mutex::new(None),
+            #[cfg(not(test))]
+            tray_update_item: Mutex::new(None),
+            #[cfg(not(test))]
+            tray_autostart_item: Mutex::new(None),
         }
     }
 }
@@ -805,10 +859,21 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
         _ => {}
     });
 
+    #[cfg(all(desktop, not(debug_assertions)))]
+    if let Ok(dir) = crate::storage::app_data_dir() {
+        ensure_autostart_initialized_in_dir(&dir, || {
+            use tauri_plugin_autostart::ManagerExt;
+            let _ = app.autolaunch().enable();
+        });
+    }
+
     setup_tray(app)?;
 
     #[cfg(desktop)]
-    setup_hotkey(app);
+    {
+        setup_hotkey(app);
+        start_updater_background_task(app.handle().clone());
+    }
 
     #[cfg(target_os = "windows")]
     {
@@ -818,6 +883,284 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     Ok(())
+}
+
+#[cfg(any(not(debug_assertions), test))]
+fn ensure_autostart_initialized_in_dir<F>(dir: &std::path::Path, enable_fn: F) -> bool
+where
+    F: FnOnce(),
+{
+    let marker = dir.join(AUTOSTART_INIT_MARKER);
+    if marker.exists() {
+        return false;
+    }
+    enable_fn();
+    let _ = std::fs::write(&marker, b"1");
+    true
+}
+
+fn tray_update_label(status: &UpdateStatusPayload) -> String {
+    match (status.status.as_str(), status.version.as_deref()) {
+        ("available", Some(v)) => format!("Unduh Update v{v}"),
+        ("downloading", Some(v)) => format!("Mengunduh v{v}..."),
+        ("ready", Some(v)) => format!("Restart untuk Update v{v}"),
+        _ => "Cek Update".to_string(),
+    }
+}
+
+fn sync_tray_update_text(app: &AppHandle, status: &UpdateStatusPayload) {
+    #[cfg(not(test))]
+    {
+        let label = tray_update_label(status);
+        dispatch_on_main_thread(app, move |app_for_main| {
+            let state = app_for_main.state::<WindowCtrlState>();
+            if let Some(item) = state
+                .tray_update_item
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .as_ref()
+            {
+                let _ = item.set_text(&label);
+            }
+        });
+    }
+    #[cfg(test)]
+    {
+        let _ = (app, status);
+    }
+}
+
+fn set_update_status(app: &AppHandle, status: UpdateStatusPayload) {
+    {
+        let state = app.state::<WindowCtrlState>();
+        *state
+            .update_status
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = status.clone();
+    }
+    sync_tray_update_text(app, &status);
+    let _ = app.emit(EVENT_UPDATE_STATUS, &status);
+}
+
+struct UpdateOpGuard<'a>(&'a AtomicBool);
+
+impl<'a> UpdateOpGuard<'a> {
+    fn try_acquire(flag: &'a AtomicBool) -> Option<Self> {
+        if flag.swap(true, Ordering::SeqCst) {
+            None
+        } else {
+            Some(Self(flag))
+        }
+    }
+}
+
+impl Drop for UpdateOpGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+#[cfg(desktop)]
+async fn check_for_update_inner(
+    app: &AppHandle,
+    silent: bool,
+) -> Result<UpdateStatusPayload, String> {
+    use tauri_plugin_updater::UpdaterExt;
+
+    let state = app.state::<WindowCtrlState>();
+    let _guard = match UpdateOpGuard::try_acquire(&state.update_op_in_flight) {
+        Some(g) => g,
+        None => {
+            return Ok(state
+                .update_status
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone());
+        }
+    };
+
+    let current = state
+        .update_status
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone();
+    if matches!(current.status.as_str(), "downloading" | "ready")
+        || (silent && current.status == "available")
+    {
+        return Ok(current);
+    }
+
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    match updater.check().await {
+        Ok(Some(update)) => {
+            let version = update.version.clone();
+            *state
+                .pending_update
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()) = Some(PendingUpdate {
+                update,
+                bytes: None,
+            });
+            let payload = UpdateStatusPayload {
+                status: "available".to_string(),
+                version: Some(version),
+                message: None,
+            };
+            set_update_status(app, payload.clone());
+            Ok(payload)
+        }
+        Ok(None) => {
+            if silent {
+                Ok(current)
+            } else {
+                let payload = UpdateStatusPayload {
+                    status: "upToDate".to_string(),
+                    version: None,
+                    message: None,
+                };
+                set_update_status(app, payload.clone());
+                Ok(payload)
+            }
+        }
+        Err(err) => {
+            let msg = err.to_string();
+            if !silent {
+                set_update_status(
+                    app,
+                    UpdateStatusPayload {
+                        status: "error".to_string(),
+                        version: None,
+                        message: Some(msg.clone()),
+                    },
+                );
+            }
+            Err(msg)
+        }
+    }
+}
+
+#[cfg(desktop)]
+async fn download_update_inner(app: &AppHandle) -> Result<UpdateStatusPayload, String> {
+    let state = app.state::<WindowCtrlState>();
+    let _guard = match UpdateOpGuard::try_acquire(&state.update_op_in_flight) {
+        Some(g) => g,
+        None => {
+            return Ok(state
+                .update_status
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone());
+        }
+    };
+
+    let pending = state
+        .pending_update
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .take();
+    let Some(mut pending) = pending else {
+        return Err("Tidak ada update yang tersedia".to_string());
+    };
+    if pending.bytes.is_some() {
+        *state
+            .pending_update
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(pending);
+        return Ok(state
+            .update_status
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone());
+    }
+
+    let version = pending.update.version.clone();
+    set_update_status(
+        app,
+        UpdateStatusPayload {
+            status: "downloading".to_string(),
+            version: Some(version.clone()),
+            message: None,
+        },
+    );
+
+    match pending.update.download(|_, _| {}, || {}).await {
+        Ok(bytes) => {
+            pending.bytes = Some(bytes);
+            *state
+                .pending_update
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()) = Some(pending);
+            let payload = UpdateStatusPayload {
+                status: "ready".to_string(),
+                version: Some(version),
+                message: None,
+            };
+            set_update_status(app, payload.clone());
+            Ok(payload)
+        }
+        Err(err) => {
+            let msg = err.to_string();
+            *state
+                .pending_update
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()) = Some(pending);
+            set_update_status(
+                app,
+                UpdateStatusPayload {
+                    status: "available".to_string(),
+                    version: Some(version),
+                    message: Some(msg.clone()),
+                },
+            );
+            Err(msg)
+        }
+    }
+}
+
+#[cfg(desktop)]
+fn install_update_inner(app: &AppHandle) -> Result<(), String> {
+    let state = app.state::<WindowCtrlState>();
+    let _guard = UpdateOpGuard::try_acquire(&state.update_op_in_flight)
+        .ok_or_else(|| "Proses update sedang berjalan".to_string())?;
+
+    let pending = state
+        .pending_update
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .take();
+    match pending {
+        Some(PendingUpdate {
+            update,
+            bytes: Some(bytes),
+        }) => {
+            update.install(bytes).map_err(|e| e.to_string())?;
+            app.exit(0);
+            Ok(())
+        }
+        other => {
+            *state
+                .pending_update
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()) = other;
+            Err("Update belum selesai diunduh".to_string())
+        }
+    }
+}
+
+#[cfg(desktop)]
+fn start_updater_background_task(app: AppHandle) {
+    let _ = std::thread::Builder::new()
+        .name("updater-watch".to_string())
+        .spawn(move || {
+            std::thread::sleep(UPDATER_INITIAL_DELAY);
+            loop {
+                let handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = check_for_update_inner(&handle, true).await;
+                });
+                std::thread::sleep(UPDATER_CHECK_INTERVAL);
+            }
+        });
 }
 
 fn handle_tray_menu_event(app: &AppHandle, id: &str) {
@@ -853,6 +1196,61 @@ fn handle_tray_menu_event(app: &AppHandle, id: &str) {
         }
         TRAY_RELOGIN_ID => {
             let _ = app.emit(EVENT_TRAY_RELOGIN_GOOGLE, ());
+        }
+        TRAY_AUTOSTART_ID => {
+            #[cfg(desktop)]
+            {
+                use tauri_plugin_autostart::ManagerExt;
+                let currently_enabled = app.autolaunch().is_enabled().unwrap_or(false);
+                let _ = if currently_enabled {
+                    app.autolaunch().disable()
+                } else {
+                    app.autolaunch().enable()
+                };
+                let next_enabled = app
+                    .autolaunch()
+                    .is_enabled()
+                    .unwrap_or(!currently_enabled);
+                #[cfg(not(test))]
+                if let Some(item) = app
+                    .state::<WindowCtrlState>()
+                    .tray_autostart_item
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .as_ref()
+                {
+                    let _ = item.set_checked(next_enabled);
+                }
+                #[cfg(test)]
+                let _ = next_enabled;
+            }
+        }
+        TRAY_UPDATE_ID => {
+            #[cfg(desktop)]
+            {
+                let app_clone = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let current_status = app_clone
+                        .state::<WindowCtrlState>()
+                        .update_status
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .status
+                        .clone();
+                    match current_status.as_str() {
+                        "available" => {
+                            let _ = download_update_inner(&app_clone).await;
+                        }
+                        "ready" => {
+                            let _ = install_update_inner(&app_clone);
+                        }
+                        "downloading" => {}
+                        _ => {
+                            let _ = check_for_update_inner(&app_clone, false).await;
+                        }
+                    }
+                });
+            }
         }
         TRAY_QUIT_ID => {
             app.exit(0);
@@ -896,11 +1294,48 @@ fn setup_tray(app: &App) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?;
+    let sep3 = PredefinedMenuItem::separator(app)?;
+    #[cfg(desktop)]
+    let initial_autostart = {
+        use tauri_plugin_autostart::ManagerExt;
+        app.autolaunch().is_enabled().unwrap_or(false)
+    };
+    #[cfg(not(desktop))]
+    let initial_autostart = false;
+    let autostart_item = CheckMenuItem::with_id(
+        app,
+        TRAY_AUTOSTART_ID,
+        "Jalankan saat Windows mulai",
+        true,
+        initial_autostart,
+        None::<&str>,
+    )?;
+    let update_item = MenuItem::with_id(app, TRAY_UPDATE_ID, "Cek Update", true, None::<&str>)?;
+    let version_item = MenuItem::with_id(
+        app,
+        TRAY_VERSION_ID,
+        format!("v{}", env!("CARGO_PKG_VERSION")),
+        false,
+        None::<&str>,
+    )?;
+    let sep4 = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, TRAY_QUIT_ID, "Quit", true, None::<&str>)?;
 
     *TRAY_FOCUS_ITEMS
         .lock()
         .unwrap_or_else(|p| p.into_inner()) = Some((focus_1h.clone(), focus_indef.clone()));
+    #[cfg(not(test))]
+    {
+        let state = app.state::<WindowCtrlState>();
+        *state
+            .tray_update_item
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(update_item.clone());
+        *state
+            .tray_autostart_item
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(autostart_item.clone());
+    }
 
     let menu = Menu::with_items(
         app,
@@ -913,6 +1348,11 @@ fn setup_tray(app: &App) -> tauri::Result<()> {
             &reset_notch,
             &sync,
             &relogin,
+            &sep3,
+            &autostart_item,
+            &update_item,
+            &version_item,
+            &sep4,
             &quit,
         ],
     )?;
@@ -1111,6 +1551,54 @@ pub fn set_panel_height(app: AppHandle, logical_height: f64) -> Result<(), Strin
         state.notch_y_ratio(),
         Some(logical_height),
     )
+}
+
+#[tauri::command]
+pub fn get_update_state(state: tauri::State<'_, WindowCtrlState>) -> UpdateStatusPayload {
+    state
+        .update_status
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone()
+}
+
+#[tauri::command]
+pub async fn check_for_update(app: AppHandle) -> Result<UpdateStatusPayload, String> {
+    #[cfg(desktop)]
+    {
+        check_for_update_inner(&app, false).await
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = app;
+        Err("Updater tidak tersedia di platform ini".to_string())
+    }
+}
+
+#[tauri::command]
+pub async fn download_update(app: AppHandle) -> Result<UpdateStatusPayload, String> {
+    #[cfg(desktop)]
+    {
+        download_update_inner(&app).await
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = app;
+        Err("Updater tidak tersedia di platform ini".to_string())
+    }
+}
+
+#[tauri::command]
+pub async fn install_update(app: AppHandle) -> Result<(), String> {
+    #[cfg(desktop)]
+    {
+        install_update_inner(&app)
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = app;
+        Err("Updater tidak tersedia di platform ini".to_string())
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -1775,5 +2263,64 @@ mod tests {
         // Outside Focus Mode, nothing is blocked.
         assert!(!should_block_expand_in_focus_mode(false, false, false));
         assert!(!should_block_expand_in_focus_mode(false, true, false));
+    }
+
+    #[test]
+    fn tray_update_label_matches_status_transitions() {
+        assert_eq!(tray_update_label(&UpdateStatusPayload::default()), "Cek Update");
+        assert_eq!(
+            tray_update_label(&UpdateStatusPayload {
+                status: "available".to_string(),
+                version: Some("0.3.0".to_string()),
+                message: None,
+            }),
+            "Unduh Update v0.3.0"
+        );
+        assert_eq!(
+            tray_update_label(&UpdateStatusPayload {
+                status: "downloading".to_string(),
+                version: Some("0.3.0".to_string()),
+                message: None,
+            }),
+            "Mengunduh v0.3.0..."
+        );
+        assert_eq!(
+            tray_update_label(&UpdateStatusPayload {
+                status: "ready".to_string(),
+                version: Some("0.3.0".to_string()),
+                message: None,
+            }),
+            "Restart untuk Update v0.3.0"
+        );
+        assert_eq!(
+            tray_update_label(&UpdateStatusPayload {
+                status: "upToDate".to_string(),
+                version: None,
+                message: None,
+            }),
+            "Cek Update"
+        );
+    }
+
+    #[test]
+    fn autostart_init_marker_runs_once_then_respects_user_toggle() {
+        let dir = std::env::temp_dir().join(format!(
+            "see-task-reminder-autostart-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut calls = 0;
+        let first = ensure_autostart_initialized_in_dir(&dir, || calls += 1);
+        assert!(first);
+        assert_eq!(calls, 1);
+        assert!(dir.join(AUTOSTART_INIT_MARKER).exists());
+
+        let second = ensure_autostart_initialized_in_dir(&dir, || calls += 1);
+        assert!(!second);
+        assert_eq!(calls, 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

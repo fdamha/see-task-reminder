@@ -103,6 +103,57 @@ export function setPanelHeight(logicalHeight: number): Promise<void> {
   return invoke<void>("set_panel_height", { logicalHeight });
 }
 
+export type UpdateStatusKind =
+  | "idle"
+  | "checking"
+  | "available"
+  | "downloading"
+  | "ready"
+  | "upToDate"
+  | "error";
+
+export interface UpdateStatus {
+  status: UpdateStatusKind;
+  version?: string;
+  message?: string;
+}
+
+export function getUpdateState(): Promise<UpdateStatus> {
+  return invoke<UpdateStatus>("get_update_state");
+}
+
+export function checkForUpdate(): Promise<UpdateStatus> {
+  return invoke<UpdateStatus>("check_for_update");
+}
+
+export function downloadUpdate(): Promise<UpdateStatus> {
+  return invoke<UpdateStatus>("download_update");
+}
+
+export function installUpdate(): Promise<void> {
+  return invoke<void>("install_update");
+}
+
+export function onUpdateStatus(
+  handler: (status: UpdateStatus) => void
+): Promise<UnlistenFn> {
+  return listen<UpdateStatus>("update-status", (event) => {
+    handler(event.payload);
+  });
+}
+
+export type RestartAction = "confirm-draft" | "install";
+
+export function resolveRestartAction(state: {
+  hasDraft: boolean;
+  alreadyConfirmed: boolean;
+}): RestartAction {
+  if (state.hasDraft && !state.alreadyConfirmed) {
+    return "confirm-draft";
+  }
+  return "install";
+}
+
 export function onSidebarStateChanged(
   handler: (isOpen: boolean) => void
 ): Promise<UnlistenFn> {

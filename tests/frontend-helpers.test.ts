@@ -22,6 +22,7 @@ import {
   PROJECT_COLOR_IDS,
   resolveEscapeAction,
   resolveProjectColorId,
+  resolveRestartAction,
   shouldPauseAutoClose,
   transitionMorphPhase,
 } from "../src/lib/tauriApi.ts";
@@ -895,5 +896,26 @@ describe("getTaskCardColorHex & PROJECT_CARD_SHADES", () => {
         );
       }
     }
+  });
+});
+
+describe("resolveRestartAction", () => {
+  it("requires second click confirmation when a draft is active", () => {
+    assert.equal(
+      resolveRestartAction({ hasDraft: true, alreadyConfirmed: false }),
+      "confirm-draft"
+    );
+    assert.equal(
+      resolveRestartAction({ hasDraft: true, alreadyConfirmed: true }),
+      "install"
+    );
+    assert.equal(
+      resolveRestartAction({ hasDraft: false, alreadyConfirmed: false }),
+      "install"
+    );
+    assert.equal(
+      resolveRestartAction({ hasDraft: false, alreadyConfirmed: true }),
+      "install"
+    );
   });
 });

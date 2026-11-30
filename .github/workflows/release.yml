@@ -1,0 +1,70 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Verify tag matches app versions
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $tauri = (Get-Content -Raw "src-tauri/tauri.conf.json" | ConvertFrom-Json).version
+          $pkg = (Get-Content -Raw "package.json" | ConvertFrom-Json).version
+          if ($tag -ne "v$tauri") {
+            Write-Error "Tag '$tag' does not match src-tauri/tauri.conf.json version 'v$tauri'."
+            exit 1
+          }
+          if ($pkg -ne $tauri) {
+            Write-Error "package.json version '$pkg' does not match src-tauri/tauri.conf.json version '$tauri'."
+            exit 1
+          }
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: Build and test frontend
+        run: |
+          npm run build
+          npm test
+
+      - name: Test Rust backend
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build and publish Tauri release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: v__VERSION__
+          releaseName: See Task Reminder v__VERSION__
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true

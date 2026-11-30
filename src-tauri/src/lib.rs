@@ -20,7 +20,12 @@ pub fn run() {
             .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
                 let _ = window_ctrl::set_sidebar_open(app, true, true);
             }))
-            .plugin(tauri_plugin_global_shortcut::Builder::new().build());
+            .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .plugin(tauri_plugin_autostart::init(
+                tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+                None,
+            ));
     }
 
     builder
@@ -43,6 +48,10 @@ pub fn run() {
             window_ctrl::close_quick_capture,
             window_ctrl::move_notch_to_cursor,
             window_ctrl::set_panel_height,
+            window_ctrl::get_update_state,
+            window_ctrl::check_for_update,
+            window_ctrl::download_update,
+            window_ctrl::install_update,
             storage::load_cache,
             storage::save_cache,
             storage::set_project_color,

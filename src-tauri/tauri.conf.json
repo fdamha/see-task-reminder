@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "See Task Reminder",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "com.seetaskreminder.app",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -30,7 +30,8 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "createUpdaterArtifacts": true,
+    "targets": ["nsis"],
     "publisher": "See? That's me",
     "icon": [
       "icons/32x32.png",
@@ -39,5 +40,16 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk1OEExRjY2MTgwRTRENkUKUldSdVRRNFlaaCtLbFlnY0RDWXZNTTRGT3FiN0RXb2NSTHkxVmFMRC9iK3ZHV2M3NC9uanZLNTYK",
+      "endpoints": [
+        "https://github.com/fdamha/see-task-reminder/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

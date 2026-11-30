@@ -1,3 +1,5 @@
+import type { UpdateStatus } from "../lib/tauriApi";
+
 interface StatusBarProps {
   authExpired: boolean;
   offlineQueueCount: number;
@@ -8,6 +10,8 @@ interface StatusBarProps {
   lastSyncedAt: string | null;
   errorMessage: string | null;
   wakeSecondsLeft: number | null;
+  updateStatus: UpdateStatus;
+  restartConfirmPending: boolean;
   onRefresh: () => void;
   onTogglePin: () => void;
   onClose: () => void;
@@ -16,6 +20,8 @@ interface StatusBarProps {
   onRetryFailedOps: () => void;
   onDiscardFailedOps: () => void;
   onDismissError: () => void;
+  onDownloadUpdate: () => void;
+  onInstallUpdate: () => void;
 }
 
 const SHORT_DAYS = ["MIN", "SEN", "SEL", "RAB", "KAM", "JUM", "SAB"];
@@ -65,6 +71,8 @@ export function StatusBar({
   lastSyncedAt,
   errorMessage,
   wakeSecondsLeft,
+  updateStatus,
+  restartConfirmPending,
   onRefresh,
   onTogglePin,
   onClose,
@@ -73,6 +81,8 @@ export function StatusBar({
   onRetryFailedOps,
   onDiscardFailedOps,
   onDismissError,
+  onDownloadUpdate,
+  onInstallUpdate,
 }: StatusBarProps) {
   const statusLabel = isSyncing
     ? "Sinkron..."
@@ -119,6 +129,20 @@ export function StatusBar({
             </span>
             <span className="truncate text-[#b4b8c2]">{statusLabel}</span>
           </div>
+          {updateStatus.status === "available" && (
+            <button
+              type="button"
+              onClick={onDownloadUpdate}
+              aria-label={`Update${updateStatus.version ? ` v${updateStatus.version}` : ""} tersedia · Klik untuk unduh`}
+              title={`Update${updateStatus.version ? ` v${updateStatus.version}` : ""} tersedia · Klik untuk unduh`}
+              className="ml-auto flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-full transition hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+            >
+              <span
+                aria-hidden="true"
+                className="h-2 w-2 rounded-full bg-[#38bdf8]"
+              />
+            </button>
+          )}
         </div>
 
         <div className="col-span-4 flex items-center justify-evenly gap-1 rounded-xl bg-[#202226] p-1">
@@ -186,6 +210,49 @@ export function StatusBar({
           </button>
         </div>
       </div>
+
+      {updateStatus.status === "downloading" && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center gap-2 rounded-xl bg-[#202226] px-2.5 py-1.5 text-[10.5px] font-medium text-[#b7d4f6]"
+        >
+          <span
+            aria-hidden="true"
+            className="h-2 w-2 shrink-0 rounded-full bg-[#b7d4f6]"
+          />
+          <span className="truncate">
+            Mengunduh update
+            {updateStatus.version ? ` v${updateStatus.version}` : ""}...
+          </span>
+        </div>
+      )}
+
+      {updateStatus.status === "ready" && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center justify-between gap-2 rounded-xl bg-[#a7e3d6] px-2.5 py-1.5 text-xs text-[#1e1f22]"
+        >
+          <span className="truncate text-[10.5px] font-bold">
+            {restartConfirmPending
+              ? "Ada draft belum tersimpan · Klik lagi untuk restart"
+              : `Update${updateStatus.version ? ` v${updateStatus.version}` : ""} siap · Restart sekarang`}
+          </span>
+          <button
+            type="button"
+            onClick={onInstallUpdate}
+            aria-label={
+              restartConfirmPending
+                ? "Konfirmasi restart untuk memasang update"
+                : "Restart sekarang untuk memasang update"
+            }
+            className="shrink-0 cursor-pointer rounded-full bg-[#1e1f22] px-2.5 py-0.5 text-[10px] font-bold text-[#a7e3d6] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+          >
+            {restartConfirmPending ? "Restart" : "Restart sekarang"}
+          </button>
+        </div>
+      )}
 
       {authExpired && (
         <div

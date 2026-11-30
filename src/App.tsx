@@ -14,6 +14,7 @@ import {
   deleteTask,
   detectExternalTaskChanges,
   discardFailedOps,
+  downloadUpdate,
   exceededPointerSlop,
   expandSidebar,
   fetchInitialData,
@@ -23,8 +24,10 @@ import {
   getNotchUrgency,
   getPinned,
   getSidebarOpen,
+  getUpdateState,
   googleLogin,
   hasActiveDraftOrTyping,
+  installUpdate,
   isAuthExpiredError,
   isNetworkError,
   isNotFoundError,
@@ -40,6 +43,7 @@ import {
   onSidebarStateChanged,
   onTrayReloginGoogle,
   onTraySyncNow,
+  onUpdateStatus,
   openExternalUrl,
   parseNoteQuickAdd,
   parseTodoDateToken,
@@ -49,6 +53,7 @@ import {
   reloginGoogle,
   resolveEscapeAction,
   resolveProjectColorId,
+  resolveRestartAction,
   retryFailedOps,
   revealFileInExplorer,
   setPanelHeight,
@@ -68,6 +73,7 @@ import {
   type NotchUrgency,
   type SnoozeChoice,
   type SyncSource,
+  type UpdateStatus,
 } from "./lib/tauriApi";
 import type { AppCache, TaskItem, UpdateTaskPatch } from "./types";
 import "./App.css";
@@ -119,6 +125,11 @@ function App() {
   );
   const [isNotchDragging, setIsNotchDragging] = useState<boolean>(false);
   const [wakeSecondsLeft, setWakeSecondsLeft] = useState<number | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({
+    status: "idle",
+  });
+  const [restartConfirmPending, setRestartConfirmPending] =
+    useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isQuickCaptureOpen, setIsQuickCaptureOpen] = useState<boolean>(false);
   const [qcText, setQcText] = useState<string>("");
@@ -1384,6 +1395,13 @@ function App() {
         setIsFocusMode(active);
       })
       .catch(() => {});
+    getUpdateState()
+      .then((state) => {
+        if (!disposed) {
+          setUpdateStatus(state);
+        }
+      })
+      .catch(() => {});
 
     let unlistenSidebar: (() => void) | undefined;
     let unlistenQcOpen: (() => void) | undefined;
@@ -1394,6 +1412,7 @@ function App() {
     let unlistenPowerResume: (() => void) | undefined;
     let unlistenTraySync: (() => void) | undefined;
     let unlistenTrayRelogin: (() => void) | undefined;
+    let unlistenUpdateStatus: (() => void) | undefined;
     let disposed = false;
 
     onQuickCaptureOpened(({ prefill }) => {
@@ -1467,6 +1486,7 @@ function App() {
           isSidebarHoveredRef.current = false;
           isPinnedRef.current = false;
           setIsPinned(false);
+          setRestartConfirmPending(false);
           cancelMouseLeaveClose();
           cancelAutoPopup();
           flushPendingSync();
@@ -1562,6 +1582,26 @@ function App() {
       }
     });
 
+    onUpdateStatus((next) => {
+      if (!disposed) {
+        setUpdateStatus(next);
+        if (next.status !== "ready") {
+          setRestartConfirmPending(false);
+        }
+        if (next.status === "upToDate") {
+          showToast("Sudah versi terbaru");
+        } else if (next.status === "error" && next.message) {
+          showToast("Gagal cek update");
+        }
+      }
+    }).then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlistenUpdateStatus = fn;
+      }
+    });
+
     return () => {
       disposed = true;
       unlistenSidebar?.();
@@ -1573,6 +1613,7 @@ function App() {
       unlistenPowerResume?.();
       unlistenTraySync?.();
       unlistenTrayRelogin?.();
+      unlistenUpdateStatus?.();
       clearCloseAnimTimer();
       cancelMouseLeaveClose();
       cancelAutoPopup();
@@ -1588,6 +1629,7 @@ function App() {
     handleRefresh,
     handleRelogin,
     runSync,
+    showToast,
     startAutoPopup,
     startAutoRefresh,
     stopAutoRefresh,
@@ -1770,6 +1812,34 @@ function App() {
 
   const handleHideClickRef = useRef(handleHideClick);
   handleHideClickRef.current = handleHideClick;
+
+  const handleDownloadUpdate = useCallback(() => {
+    downloadUpdate().catch((err) => {
+      showToast(`Gagal mengunduh update: ${String(err)}`);
+    });
+  }, [showToast]);
+
+  const handleInstallUpdate = useCallback(() => {
+    const hasDraft = hasActiveDraftOrTyping({
+      nowMs: Date.now(),
+      lastKeystrokeAt: lastKeystrokeAtRef.current,
+      quickAddText: quickAddTextRef.current,
+      editingDraft: editingDraftRef.current,
+      graceMs: TYPING_GRACE_MS,
+    });
+    const action = resolveRestartAction({
+      hasDraft,
+      alreadyConfirmed: restartConfirmPending,
+    });
+    if (action === "confirm-draft") {
+      setRestartConfirmPending(true);
+      return;
+    }
+    setRestartConfirmPending(false);
+    installUpdate().catch((err) => {
+      showToast(`Gagal memasang update: ${String(err)}`);
+    });
+  }, [restartConfirmPending, showToast]);
 
   // Prevent default WebView2 native context menu so outside-click rect checks stay reliable.
   useEffect(() => {
@@ -2238,6 +2308,8 @@ function App() {
           lastSyncedAt={cache?.lastSyncedAt ?? null}
           errorMessage={errorMessage}
           wakeSecondsLeft={wakeSecondsLeft}
+          updateStatus={updateStatus}
+          restartConfirmPending={restartConfirmPending}
           onRefresh={handleRefresh}
           onTogglePin={handleTogglePin}
           onClose={handleHideClick}
@@ -2246,6 +2318,8 @@ function App() {
           onRetryFailedOps={handleRetryFailedOps}
           onDiscardFailedOps={handleDiscardFailedOps}
           onDismissError={() => setErrorMessage(null)}
+          onDownloadUpdate={handleDownloadUpdate}
+          onInstallUpdate={handleInstallUpdate}
         />
 
         {isLoading ? (
