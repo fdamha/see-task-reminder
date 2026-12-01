@@ -177,11 +177,34 @@ pub fn parse_credentials_json(contents: &str) -> Result<OAuthCredentials, AuthEr
     })
 }
 
-pub fn load_credentials_from_dir(dir: &Path) -> Result<OAuthCredentials, AuthError> {
+fn build_embedded_credentials(
+    client_id: Option<&str>,
+    client_secret: Option<&str>,
+) -> Option<OAuthCredentials> {
+    let client_id = non_empty_trimmed(client_id.map(str::to_string))?;
+    let client_secret = non_empty_trimmed(client_secret.map(str::to_string));
+    Some(OAuthCredentials {
+        client_id,
+        client_secret,
+        auth_uri: DEFAULT_AUTH_URI.to_string(),
+        token_uri: DEFAULT_TOKEN_URI.to_string(),
+    })
+}
+
+fn load_credentials_from_dir_with_fallback(
+    dir: &Path,
+    embedded_client_id: Option<&str>,
+    embedded_client_secret: Option<&str>,
+) -> Result<OAuthCredentials, AuthError> {
     let path = dir.join(CREDENTIALS_FILE_NAME);
     let contents = match fs::read_to_string(&path) {
         Ok(c) => c,
         Err(e) if e.kind() == ErrorKind::NotFound => {
+            if let Some(creds) =
+                build_embedded_credentials(embedded_client_id, embedded_client_secret)
+            {
+                return Ok(creds);
+            }
             return Err(AuthError::MissingCredentials(format!(
                 "File credentials.json tidak ditemukan di {}. Simpan OAuth Desktop App credentials.json di folder tersebut.",
                 dir.display()
@@ -194,6 +217,14 @@ pub fn load_credentials_from_dir(dir: &Path) -> Result<OAuthCredentials, AuthErr
         }
     };
     parse_credentials_json(&contents)
+}
+
+pub fn load_credentials_from_dir(dir: &Path) -> Result<OAuthCredentials, AuthError> {
+    load_credentials_from_dir_with_fallback(
+        dir,
+        option_env!("GOOGLE_OAUTH_CLIENT_ID"),
+        option_env!("GOOGLE_OAUTH_CLIENT_SECRET"),
+    )
 }
 
 pub fn load_tokens_from_dir(dir: &Path) -> Result<Option<StoredTokens>, AuthError> {
@@ -865,6 +896,41 @@ mod tests {
         let after = storage::load_cache_from_dir(&dir).expect("reload cache");
         assert!(after.auth_expired);
         assert_eq!(after.offline_queue, cache.offline_queue);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn credentials_file_overrides_embedded_fallback_and_missing_falls_back() {
+        let dir = make_temp_dir("embedded_creds");
+
+        let missing = load_credentials_from_dir_with_fallback(&dir, None, None);
+        assert!(matches!(missing, Err(AuthError::MissingCredentials(_))));
+
+        let embedded = load_credentials_from_dir_with_fallback(
+            &dir,
+            Some("  embedded-id.apps.googleusercontent.com  "),
+            Some(" embedded-secret "),
+        )
+        .expect("embedded fallback");
+        assert_eq!(embedded.client_id, "embedded-id.apps.googleusercontent.com");
+        assert_eq!(embedded.client_secret.as_deref(), Some("embedded-secret"));
+        assert_eq!(embedded.auth_uri, DEFAULT_AUTH_URI);
+        assert_eq!(embedded.token_uri, DEFAULT_TOKEN_URI);
+
+        fs::write(
+            dir.join(CREDENTIALS_FILE_NAME),
+            r#"{"installed":{"client_id":"local-id","client_secret":"local-secret"}}"#,
+        )
+        .expect("write local credentials");
+        let local = load_credentials_from_dir_with_fallback(
+            &dir,
+            Some("embedded-id"),
+            Some("embedded-secret"),
+        )
+        .expect("local file should win");
+        assert_eq!(local.client_id, "local-id");
+        assert_eq!(local.client_secret.as_deref(), Some("local-secret"));
 
         let _ = fs::remove_dir_all(&dir);
     }
