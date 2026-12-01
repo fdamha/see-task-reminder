@@ -232,6 +232,29 @@ function suppressNextGhostClicks(): void {
   }, 0);
 }
 
+function findTopNonAnimatingCardId(
+  elements: Element[],
+  container: HTMLElement | null
+): string | null {
+  if (!container) {
+    return null;
+  }
+  for (const el of elements) {
+    const cardEl = el.closest("[data-task-card-id]");
+    if (!cardEl || !container.contains(cardEl)) {
+      continue;
+    }
+    if ((cardEl as HTMLElement).style.transform) {
+      continue;
+    }
+    const cardId = cardEl.getAttribute("data-task-card-id");
+    if (cardId) {
+      return cardId;
+    }
+  }
+  return null;
+}
+
 const SHORT_MONTHS = [
   "Jan",
   "Feb",
@@ -388,6 +411,8 @@ export function ProjectList({
     null
   );
   const [isCreatingCategory, setIsCreatingCategory] = useState<boolean>(false);
+  const isCreatingCategoryRef = useRef<boolean>(false);
+  isCreatingCategoryRef.current = isCreatingCategory;
   const [inlineSubtaskTargetId, setInlineSubtaskTargetId] = useState<
     string | null
   >(null);
@@ -458,7 +483,6 @@ export function ProjectList({
     lastSwapTargetId: string | null;
     detach: () => void;
   } | null>(null);
-  const suppressResizeClickTaskIdRef = useRef<string | null>(null);
   const resizeGestureRef = useRef<{
     taskId: string;
     pointerId: number;
@@ -585,7 +609,6 @@ export function ProjectList({
   const cancelCardResize = useCallback(() => {
     const active = resizeGestureRef.current;
     resizeGestureRef.current = null;
-    suppressResizeClickTaskIdRef.current = null;
     if (active) {
       active.detach();
     }
@@ -679,8 +702,10 @@ export function ProjectList({
     if (closeOverlaysSignal > 0) {
       setContextMenu(null);
       setColorPopover(null);
-      setCreateCategoryPopover(null);
-      setCreateCategoryError(null);
+      if (!isCreatingCategoryRef.current) {
+        setCreateCategoryPopover(null);
+        setCreateCategoryError(null);
+      }
       setDatePicker(null);
       setMoveMenu(null);
       setInlineSubtaskTargetId(null);
@@ -1384,6 +1409,7 @@ export function ProjectList({
       return;
     }
     setCreateCategoryError(null);
+    isCreatingCategoryRef.current = true;
     setIsCreatingCategory(true);
     try {
       const ok = await onCreateProject(trimmed);
@@ -1393,6 +1419,7 @@ export function ProjectList({
         setCreateCategoryError(null);
       }
     } finally {
+      isCreatingCategoryRef.current = false;
       setIsCreatingCategory(false);
     }
   };
@@ -2137,37 +2164,26 @@ export function ProjectList({
     if (draggedIndex < 0) {
       return null;
     }
-    for (const el of elements) {
-      const cardEl = el.closest("[data-task-card-id]");
-      if (!cardEl || !bentoScrollRef.current?.contains(cardEl)) {
-        continue;
-      }
-      if ((cardEl as HTMLElement).style.transform) {
-        continue;
-      }
-      const cardId = cardEl.getAttribute("data-task-card-id");
-      if (!cardId || cardId === draggedTask.id) {
-        return null;
-      }
-      const targetIndex = visibleCards.findIndex((t) => t.id === cardId);
-      if (targetIndex < 0) {
-        continue;
-      }
-      const edge: "before" | "after" =
-        targetIndex > draggedIndex ? "after" : "before";
-      const moveTarget = computeMoveTargetForCardDrop(
-        visibleCards,
-        draggedTask.id,
-        cardId,
-        edge
-      );
-      if (!moveTarget) {
-        return null;
-      }
-      return { kind: "card", taskId: cardId, edge };
+    const cardId = findTopNonAnimatingCardId(elements, bentoScrollRef.current);
+    if (!cardId || cardId === draggedTask.id) {
+      return null;
     }
-
-    return null;
+    const targetIndex = visibleCards.findIndex((t) => t.id === cardId);
+    if (targetIndex < 0) {
+      return null;
+    }
+    const edge: "before" | "after" =
+      targetIndex > draggedIndex ? "after" : "before";
+    const moveTarget = computeMoveTargetForCardDrop(
+      visibleCards,
+      draggedTask.id,
+      cardId,
+      edge
+    );
+    if (!moveTarget) {
+      return null;
+    }
+    return { kind: "card", taskId: cardId, edge };
   };
 
   const handleAdjacentReorder = (
@@ -2299,37 +2315,29 @@ export function ProjectList({
       }
       hitTarget = categoryHit.target;
     } else if (activeCategory === "all") {
-      for (const el of elements) {
-        const cardEl = el.closest("[data-task-card-id]");
-        if (!cardEl || !bentoScrollRef.current?.contains(cardEl)) {
-          continue;
-        }
-        if ((cardEl as HTMLElement).style.transform) {
-          continue;
-        }
-        const cardId = cardEl.getAttribute("data-task-card-id");
-        if (!cardId) {
-          break;
-        }
+      const cardId = findTopNonAnimatingCardId(
+        elements,
+        bentoScrollRef.current
+      );
+      if (cardId) {
         if (cardId === gesture.task.id) {
           gesture.lastSwapTargetId = null;
-          break;
-        }
-        const baseOrder =
-          liveOrderIdsRef.current ??
-          gesture.initialOrderIds ??
-          visibleCards.map((t) => t.id);
-        if (!baseOrder.includes(cardId)) {
-          continue;
-        }
-        if (gesture.lastSwapTargetId !== cardId) {
-          const nextOrder = reorderIds(baseOrder, gesture.task.id, cardId);
-          if (nextOrder.some((id, idx) => id !== baseOrder[idx])) {
-            updateLiveOrderIds(nextOrder);
-            gesture.lastSwapTargetId = cardId;
+        } else {
+          const baseOrder =
+            liveOrderIdsRef.current ??
+            gesture.initialOrderIds ??
+            visibleCards.map((t) => t.id);
+          if (
+            baseOrder.includes(cardId) &&
+            gesture.lastSwapTargetId !== cardId
+          ) {
+            const nextOrder = reorderIds(baseOrder, gesture.task.id, cardId);
+            if (nextOrder.some((id, idx) => id !== baseOrder[idx])) {
+              updateLiveOrderIds(nextOrder);
+              gesture.lastSwapTargetId = cardId;
+            }
           }
         }
-        break;
       }
       hitTarget = null;
     } else {
@@ -2569,13 +2577,8 @@ export function ProjectList({
     setResizingPreview(null);
 
     const taskId = gesture.taskId;
-    if (gesture.movedPastSlop) {
-      suppressResizeClickTaskIdRef.current = taskId;
-      window.setTimeout(() => {
-        if (suppressResizeClickTaskIdRef.current === taskId) {
-          suppressResizeClickTaskIdRef.current = null;
-        }
-      }, 0);
+    if (event.type === "pointerup" && gesture.movedPastSlop) {
+      suppressNextGhostClicks();
     }
 
     if (event.type !== "pointerup") {
@@ -2645,10 +2648,6 @@ export function ProjectList({
         onPointerDown={(e) => handleResizePointerDown(e, task, effectiveLayout)}
         onClick={(e) => {
           e.stopPropagation();
-          if (suppressResizeClickTaskIdRef.current === task.id) {
-            suppressResizeClickTaskIdRef.current = null;
-            return;
-          }
           onSetCardLayout?.(
             activeCategory,
             task.id,
@@ -4075,6 +4074,9 @@ export function ProjectList({
                 }
               }}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) {
+                  return;
+                }
                 if (event.key === "Enter") {
                   if (event.repeat) {
                     event.preventDefault();

@@ -1,6 +1,6 @@
 # Spesifikasi & Peta Jalan Proyek: Windows Edge-Docked Task Sidebar
 
-> **Status Terkini:** Fase 1–11 selesai (`v0.4.0` siap rilis — lihat [`PROGRESS.md`](PROGRESS.md) untuk daftar centang detail & catatan langkah manual opsional).
+> **Status Terkini:** Fase 1–11.3 selesai (`v0.4.0` menunggu perbaikan `11.4a–11.4c` sebelum push & tag — lihat [`PROGRESS.md`](PROGRESS.md) untuk daftar centang detail & catatan langkah manual opsional).
 
 ## 1. Ringkasan Konsep & Arsitektur
 * **Tujuan Utama:** Aplikasi pendamping di Windows yang tersembunyi di tepi layar (*edge-docked sidebar*) untuk mengatasi kebiasaan lupa tugas harian tanpa memakan ruang layar kerja.
@@ -225,7 +225,7 @@ src/
 6. **10.6 Move & Reorder Backend:** drag kartu ke tile kategori (`destinationTasklist`) & drag-reorder (`previous`) via Google Tasks `move` + `OfflineOp::MoveTask` (`storage.rs`, `google_api.rs`).
 
 ### Fase 11: v0.4.0 — Bugfix Polish & Custom Bento Layout (`/grill-me` + Second Opinion) — *(Selesai)*
-*Kerjakan satu sub-fitur per commit secara berurutan (11.1a → 11.1d → 11.2 → 11.3a → 11.3b → 11.3c), lalu bump `0.4.0`. Rujukan analisis lengkap: `agent_analysis/2026-12-01_phase11-review-and-grill.md`.*
+*Kerjakan satu sub-fitur per commit secara berurutan (11.1a → 11.1d → 11.2 → 11.3a → 11.3b → 11.3c → 11.4a → 11.4b → 11.4c), lalu bump `0.4.0`. Rujukan analisis lengkap: `agent_analysis/2026-12-01_phase11-review-and-grill.md` & `agent_analysis/2026-12-01_phase11-4-review.md`.*
 1. **11.1a Bugfix Notch Click Auto-Close** (`App.tsx`):
    - Pindahkan `onMouseEnter`/`onMouseLeave` dari `<main>` ke `<div>` wrapper luar (`pr-[10px]`) agar zona hover mencakup seluruh window (termasuk gap `10px` kanan) + tambah `onMouseMove` di wrapper yang sama (`if (!isSidebarHoveredRef.current) { isSidebarHoveredRef.current = true; cancelMouseLeaveClose(); cancelClosingMorph(); }`). Jangan memanggil `focus()` (pertahankan `focus=false`).
 2. **11.1b Bugfix Feedback "Cek Update" dari Tray** (`window_ctrl.rs`, `App.tsx`):
@@ -253,6 +253,16 @@ src/
 8. **11.3c Reorder Bebas Tab `Semua` (Lokal) + Preview Live** (`ProjectList.tsx`, `App.tsx`):
    - Catatan spesifikasi: **urutan di tab `Semua` adalah lokal (`allTabOrder`), tidak disinkronkan ke Google**.
    - Di tab `Semua`, drag-reorder (baik lewat Mode Atur maupun grip di mode normal) memakai **preview reorder live** (tanpa garis indikator before/after yang ambigu di `grid-flow-dense`) dan menyimpan ke `allTabOrder` (tidak memanggil `move_task`); grip di mode normal memakai Undo 4s per drop, sedangkan di Mode Atur masuk Undo sesi. Drop ke **tile kategori** tetap memindahkan kategori via Google `move_task`. Di tab Kategori spesifik, reorder tetap sinkron ke Google `move_task`.
+9. **11.4a Fix Drag Reorder & Corner Resize (Anti-Putus, Kebal FLIP & Edge Indeks)** — *(Selesai)* (`ProjectList.tsx`, `tests/frontend-helpers.test.ts`; rujukan `agent_analysis/2026-12-01_phase11-4-review.md`):
+   - Pindahkan pelacakan pointer drag-reorder & corner resize dari `setPointerCapture` pada elemen kartu/handle ke `window` pointer listeners (`pointermove`/`pointerup`/`pointercancel`, filter `pointerId` & `isPrimary`, pertahankan `setPointerCapture` khusus swipe kartu) + cleanup `detach()` di unmount/blur/Esc/exit-Arrange/ganti-tab; jeda auto-close selama `dragState || resizingPreview`; cegah klik hantu pasca-drop dengan capture-phase `click` `once: true`.
+   - Hit-test kebal FLIP: lewati elemen kartu yang memiliki `style.transform` non-kosong di loop reorder & `resolveCardDropTarget`.
+   - Edge berbasis indeks: di `resolveCardDropTarget` ganti `clientY` dengan `indexOf(cardId) > indexOf(dragged) ? "after" : "before"` agar drag ke kanan, ke bawah, dan melewati Catatan `2×1` tidak pernah no-op (+ unit test `computeMoveTargetForCardDrop`).
+10. **11.4b Undo Hapus Subtask + Pintasan `Ctrl+Z`** — *(Selesai)* (`App.tsx`, `tauriApi.ts`, `google_api.rs`, `tests/frontend-helpers.test.ts`):
+    - Arahkan `handleDeleteSubtask` ke unified 4s Undo toast (`"Subtask dihapus"`, `deferredTask: subtask`, `onCommit: () => commitDeleteTask(subtask)`) — verifikasi `delete_task_in_dir_with` memperlakukan 404 = OK (M8/V1).
+    - Tambah aksi `{ type: "undo" }` pada `resolvePanelShortcut` (`Ctrl+Z` tanpa `Shift`/`Alt`, nonaktif saat `isTypingTarget`/`isCommandPaletteOpen`/`isQuickCaptureOpen`/`isArranging`/`repeat`), dan hanya panggil `preventDefault()` bila `activeUndoToastRef.current !== null`.
+11. **11.4c Tambah Kategori Baru + Google Tasks API** — *(Selesai)* (`google_api.rs`, `storage.rs`, `lib.rs`, `tauriApi.ts`, `ProjectList.tsx`, `App.tsx`):
+    - Tambah `create_project(title)` (`POST /users/@me/lists`, online-only, pegang `sync_lock()`, validasi `trim()` tidak kosong & `chars().count() <= 100`, append di akhir `cache.projects` via `add_project_to_cache_in_dir` + unit test Rust).
+    - Tambah tombol `+` di luar `categoryScrollRef` (sebelum tombol pipih `Completed`, disabled saat `isOffline`) → popover clamp `368px` (masuk `hasOpenOverlay` untuk Esc Lapis 1, disable saat `isCreating`, pertahankan input bila gagal, panggil `handleSelectCategory(newId)` setelah `applyCache`).
 
 ---
 

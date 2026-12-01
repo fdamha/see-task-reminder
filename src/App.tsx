@@ -1925,12 +1925,23 @@ function App() {
       const prevIds = new Set(
         (cacheRef.current?.projects ?? []).map((project) => project.id)
       );
+      const layoutSeqBeforeCreate = layoutSaveSeqRef.current;
       try {
         const updated = await createProject(title);
         if (!isMountedRef.current) {
           return true;
         }
-        applyCache(updated);
+        const latestBeforeApply = cacheRef.current;
+        const cacheToApply =
+          layoutSaveSeqRef.current !== layoutSeqBeforeCreate &&
+          latestBeforeApply
+            ? {
+                ...updated,
+                cardLayouts: latestBeforeApply.cardLayouts,
+                allTabOrder: latestBeforeApply.allTabOrder,
+              }
+            : updated;
+        applyCache(cacheToApply);
         setIsOffline(false);
         const created =
           updated.projects.find((project) => !prevIds.has(project.id)) ??
