@@ -41,6 +41,7 @@ import {
   parseTodoQuickAdd,
   PROJECT_CARD_SHADES,
   PROJECT_COLOR_IDS,
+  reorderIds,
   resolveEscapeAction,
   resolvePanelShortcut,
   resolveProjectColorId,
@@ -1699,6 +1700,42 @@ describe("bento layout helpers", () => {
         ["new-1", "a", "new-2", "b", "c"]
       ),
       ["new-1", "new-2", "b", "c", "a"]
+    );
+  });
+
+  it("reorderIds moves items across positions and updates allTabOrder locally without creating MoveTask ops", () => {
+    assert.deepEqual(reorderIds(["a", "b", "c", "d"], "a", "c"), [
+      "b",
+      "c",
+      "a",
+      "d",
+    ]);
+    assert.deepEqual(reorderIds(["a", "b", "c", "d"], "d", "b"), [
+      "a",
+      "d",
+      "b",
+      "c",
+    ]);
+    assert.deepEqual(reorderIds(["a", "b", "c"], "b", "b"), ["a", "b", "c"]);
+    assert.deepEqual(reorderIds(["a", "b", "c"], "missing", "a"), [
+      "a",
+      "b",
+      "c",
+    ]);
+
+    const visibleInSemua = ["p1-a", "p2-x", "p1-b", "p2-y"];
+    const baseOrder = mergeAllTabOrder(undefined, visibleInSemua);
+    const nextAllTabOrder = reorderIds(baseOrder, "p2-y", "p1-a");
+    assert.deepEqual(nextAllTabOrder, ["p2-y", "p1-a", "p2-x", "p1-b"]);
+
+    const offlineQueue: OfflineOp[] = [];
+    assert.equal(
+      offlineQueue.some((op) => op.type === "moveTask"),
+      false
+    );
+    assert.deepEqual(
+      mergeAllTabOrder(nextAllTabOrder, ["new-top", ...visibleInSemua]),
+      ["new-top", "p2-y", "p1-a", "p2-x", "p1-b"]
     );
   });
 

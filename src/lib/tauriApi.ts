@@ -1049,6 +1049,22 @@ export function mergeAllTabOrder(
   return [...unknownIds, ...knownInOrder];
 }
 
+export function reorderIds(
+  ids: readonly string[],
+  draggedId: string,
+  targetId: string
+): string[] {
+  const fromIdx = ids.indexOf(draggedId);
+  const toIdx = ids.indexOf(targetId);
+  if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) {
+    return ids.slice();
+  }
+  const next = ids.slice();
+  const [moved] = next.splice(fromIdx, 1);
+  next.splice(toIdx, 0, moved);
+  return next;
+}
+
 export function computeRowUnit(heights: number[]): number {
   let minHeight = Infinity;
   for (const h of heights) {

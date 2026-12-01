@@ -27,11 +27,13 @@ import {
   hashTaskId,
   MAX_NOTES_LENGTH,
   MAX_TITLE_LENGTH,
+  mergeAllTabOrder,
   parseNoteInlineEdit,
   parseTextLinks,
   prefersReducedMotion,
   PROJECT_COLOR_HEX,
   PROJECT_COLOR_IDS,
+  reorderIds,
   resolveProjectColorId,
   resolveSwipeAction,
   shiftCalendarMonth,
@@ -63,12 +65,17 @@ interface ProjectListProps {
   showAllDoneCheck: boolean;
   starredTaskIds: string[];
   cardLayouts?: Record<string, Record<string, CardLayout>>;
+  allTabOrder?: string[];
   layoutVersion?: number;
   isArranging?: boolean;
   onSetCardLayout?: (
     tabKey: string,
     taskId: string,
     layout: CardLayout | null
+  ) => void;
+  onReorderAllTab?: (
+    nextOrder: string[],
+    opts: { withUndoToast: boolean }
   ) => void;
   onEnterArrangeMode?: () => void;
   onExitArrangeMode?: () => void;
@@ -270,9 +277,11 @@ export function ProjectList({
   showAllDoneCheck,
   starredTaskIds,
   cardLayouts,
+  allTabOrder,
   layoutVersion = 0,
   isArranging = false,
   onSetCardLayout,
+  onReorderAllTab,
   onEnterArrangeMode,
   onExitArrangeMode,
   onResetTabLayout,
@@ -354,6 +363,7 @@ export function ProjectList({
     taskId: string;
     layout: CardLayout;
   } | null>(null);
+  const [liveOrderIds, setLiveOrderIds] = useState<string[] | null>(null);
 
   const parentPromptTimerRef = useRef<number | null>(null);
   const onMenuOpenChangeRef = useRef(onMenuOpenChange);
@@ -367,6 +377,11 @@ export function ProjectList({
   const editTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const categoryScrollRef = useRef<HTMLDivElement | null>(null);
   const bentoScrollRef = useRef<HTMLDivElement | null>(null);
+  const liveOrderIdsRef = useRef<string[] | null>(null);
+  const updateLiveOrderIds = useCallback((next: string[] | null) => {
+    liveOrderIdsRef.current = next;
+    setLiveOrderIds(next);
+  }, []);
   const swipeGestureRef = useRef<{
     taskId: string;
     pointerId: number;
@@ -378,11 +393,14 @@ export function ProjectList({
   const dragGestureRef = useRef<{
     task: TaskItem;
     pointerId: number;
-    handleEl: HTMLButtonElement;
+    handleEl: HTMLElement;
     startX: number;
     startY: number;
     active: boolean;
     target: DragDropTarget;
+    initialOrderIds: string[] | null;
+    lastSwapTargetId: string | null;
+    lastSwapY: number;
   } | null>(null);
   const suppressHandleClickTaskIdRef = useRef<string | null>(null);
   const suppressResizeClickTaskIdRef = useRef<string | null>(null);
@@ -407,7 +425,14 @@ export function ProjectList({
     layoutVersion: number;
     activeCategory: string;
     panelOpenSeq: number;
-  }>({ externalSyncSeq, layoutVersion, activeCategory, panelOpenSeq });
+    liveOrderKey: string | null;
+  }>({
+    externalSyncSeq,
+    layoutVersion,
+    activeCategory,
+    panelOpenSeq,
+    liveOrderKey: null,
+  });
   const flipCleanupRef = useRef<(() => void) | null>(null);
   const isSavingEditRef = useRef<boolean>(false);
   const editingDraftRef = useRef<EditingDraft | null>(editingDraft);
@@ -487,8 +512,9 @@ export function ProjectList({
       }
     }
     document.body.classList.remove("is-dragging-card");
+    updateLiveOrderIds(null);
     setDragState(null);
-  }, []);
+  }, [updateLiveOrderIds]);
 
   const releaseResizeCapture = useCallback(
     (handleEl: HTMLButtonElement, pointerId: number) => {
@@ -793,13 +819,33 @@ export function ProjectList({
     if (activeCategory === "completed") {
       return completedTopLevel;
     }
-    return topLevelTasks.filter((t) => {
-      if (t.completed) {
-        return false;
+    if (activeCategory === "all") {
+      const activeTopLevel = topLevelTasks.filter((t) => !t.completed);
+      const baseIds = activeTopLevel.map((t) => t.id);
+      const orderedIds = mergeAllTabOrder(
+        liveOrderIds ?? allTabOrder,
+        baseIds
+      );
+      const byId = new Map(activeTopLevel.map((t) => [t.id, t]));
+      const ordered: TaskItem[] = [];
+      for (const id of orderedIds) {
+        const task = byId.get(id);
+        if (task) {
+          ordered.push(task);
+        }
       }
-      return activeCategory === "all" || t.projectId === activeCategory;
-    });
-  }, [activeCategory, completedTopLevel, topLevelTasks]);
+      return ordered;
+    }
+    return topLevelTasks.filter(
+      (t) => !t.completed && t.projectId === activeCategory
+    );
+  }, [
+    activeCategory,
+    allTabOrder,
+    completedTopLevel,
+    liveOrderIds,
+    topLevelTasks,
+  ]);
 
   const showSkeleton =
     isLoadingCache ||
@@ -811,12 +857,16 @@ export function ProjectList({
   useLayoutEffect(() => {
     const scrollEl = bentoScrollRef.current;
     const prevMeta = prevFlipKeyRef.current;
+    const liveOrderKey = liveOrderIds ? liveOrderIds.join("\0") : null;
+    const liveOrderChanged = liveOrderKey !== prevMeta.liveOrderKey;
+    const draggingTaskId = dragState?.task.id ?? null;
     const canFlip =
-      (externalSyncSeq > prevMeta.externalSyncSeq ||
+      ((externalSyncSeq > prevMeta.externalSyncSeq ||
         layoutVersion > prevMeta.layoutVersion) &&
+        !isArranging ||
+        liveOrderChanged) &&
       prevMeta.activeCategory === activeCategory &&
       prevMeta.panelOpenSeq === panelOpenSeq &&
-      !isArranging &&
       !isFocusMode &&
       !prefersReducedMotion() &&
       !showSkeleton;
@@ -826,6 +876,7 @@ export function ProjectList({
       layoutVersion,
       activeCategory,
       panelOpenSeq,
+      liveOrderKey,
     };
 
     if (!scrollEl || showSkeleton) {
@@ -868,7 +919,7 @@ export function ProjectList({
     const animatingEls: HTMLElement[] = [];
     for (const el of cardElements) {
       const id = el.getAttribute("data-task-card-id");
-      if (!id) {
+      if (!id || id === draggingTaskId) {
         continue;
       }
       const first = prevRects.get(id);
@@ -934,6 +985,8 @@ export function ProjectList({
     isArranging,
     isFocusMode,
     showSkeleton,
+    liveOrderIds,
+    dragState?.task.id,
   ]);
 
   useEffect(() => {
@@ -1259,10 +1312,27 @@ export function ProjectList({
 
   const handleCardPointerDown = (
     event: React.PointerEvent<HTMLElement>,
-    taskId: string,
-    canSwipe: boolean
+    task: TaskItem,
+    canSwipe: boolean,
+    canArrange: boolean
   ) => {
-    if (!canSwipe || event.button !== 0 || !event.isPrimary) {
+    if (event.button !== 0 || !event.isPrimary) {
+      return;
+    }
+    if (canArrange) {
+      if (resizingPreview) {
+        return;
+      }
+      if (
+        event.target instanceof Element &&
+        event.target.closest("[data-resize-handle], [data-size-chip]")
+      ) {
+        return;
+      }
+      handleDragPointerDown(event, task);
+      return;
+    }
+    if (!canSwipe) {
       return;
     }
     if (
@@ -1287,7 +1357,7 @@ export function ProjectList({
     }
     const rect = event.currentTarget.getBoundingClientRect();
     swipeGestureRef.current = {
-      taskId,
+      taskId: task.id,
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
@@ -1298,8 +1368,16 @@ export function ProjectList({
 
   const handleCardPointerMove = (
     event: React.PointerEvent<HTMLElement>,
-    taskId: string
+    task: TaskItem
   ) => {
+    if (
+      dragGestureRef.current?.task.id === task.id &&
+      dragGestureRef.current.pointerId === event.pointerId
+    ) {
+      handleDragPointerMove(event, task);
+      return;
+    }
+    const taskId = task.id;
     const gesture = swipeGestureRef.current;
     if (
       !gesture ||
@@ -1359,6 +1437,13 @@ export function ProjectList({
     event: React.PointerEvent<HTMLElement>,
     task: TaskItem
   ) => {
+    if (
+      dragGestureRef.current?.task.id === task.id &&
+      dragGestureRef.current.pointerId === event.pointerId
+    ) {
+      handleDragPointerUpOrCancel(event, task);
+      return;
+    }
     const gesture = swipeGestureRef.current;
     if (
       !gesture ||
@@ -1865,12 +1950,10 @@ export function ProjectList({
     );
   };
 
-  const resolveDragDropTarget = (
-    clientX: number,
-    clientY: number,
+  const resolveCategoryTileHit = (
+    elements: Element[],
     draggedTask: TaskItem
-  ): DragDropTarget => {
-    const elements = document.elementsFromPoint(clientX, clientY);
+  ): { hitTile: boolean; target: DragDropTarget } => {
     for (const el of elements) {
       const tile = el.closest("[data-drop-category-id]");
       if (tile) {
@@ -1883,15 +1966,25 @@ export function ProjectList({
         ) {
           const meta = projectMetaMap.get(catId);
           return {
-            kind: "category",
-            projectId: catId,
-            title: meta?.project.title ?? "Kategori",
+            hitTile: true,
+            target: {
+              kind: "category",
+              projectId: catId,
+              title: meta?.project.title ?? "Kategori",
+            },
           };
         }
-        return null;
+        return { hitTile: true, target: null };
       }
     }
+    return { hitTile: false, target: null };
+  };
 
+  const resolveCardDropTarget = (
+    elements: Element[],
+    clientY: number,
+    draggedTask: TaskItem
+  ): DragDropTarget => {
     for (const el of elements) {
       const cardEl = el.closest("[data-task-card-id]");
       if (!cardEl || !bentoScrollRef.current?.contains(cardEl)) {
@@ -1922,8 +2015,43 @@ export function ProjectList({
     return null;
   };
 
+  const handleAdjacentReorder = (
+    task: TaskItem,
+    dir: "up" | "down",
+    withUndoToast: boolean
+  ) => {
+    if (activeCategory === "all") {
+      const idx = visibleCards.findIndex((t) => t.id === task.id);
+      if (idx < 0) {
+        return;
+      }
+      const neighborIdx = dir === "up" ? idx - 1 : idx + 1;
+      if (neighborIdx < 0 || neighborIdx >= visibleCards.length) {
+        return;
+      }
+      const nextOrder = reorderIds(
+        visibleCards.map((t) => t.id),
+        task.id,
+        visibleCards[neighborIdx].id
+      );
+      setIsStaggerActive(false);
+      onReorderAllTab?.(nextOrder, { withUndoToast });
+      return;
+    }
+
+    const target = computeAdjacentReorderTarget(visibleCards, task.id, dir);
+    if (target) {
+      setIsStaggerActive(false);
+      void onMoveTask(
+        task,
+        target.destinationProjectId,
+        target.previousTaskId
+      );
+    }
+  };
+
   const handleDragPointerDown = (
-    event: React.PointerEvent<HTMLButtonElement>,
+    event: React.PointerEvent<HTMLElement>,
     task: TaskItem
   ) => {
     event.stopPropagation();
@@ -1948,11 +2076,15 @@ export function ProjectList({
       startY: event.clientY,
       active: false,
       target: null,
+      initialOrderIds:
+        activeCategory === "all" ? visibleCards.map((t) => t.id) : null,
+      lastSwapTargetId: null,
+      lastSwapY: event.clientY,
     };
   };
 
   const handleDragPointerMove = (
-    event: React.PointerEvent<HTMLButtonElement>,
+    event: React.PointerEvent<HTMLElement>,
     task: TaskItem
   ) => {
     const gesture = dragGestureRef.current;
@@ -2002,11 +2134,55 @@ export function ProjectList({
       }
     }
 
-    const hitTarget = resolveDragDropTarget(
-      event.clientX,
-      event.clientY,
-      gesture.task
-    );
+    const elements = document.elementsFromPoint(event.clientX, event.clientY);
+    const categoryHit = resolveCategoryTileHit(elements, gesture.task);
+    let hitTarget: DragDropTarget = null;
+
+    if (categoryHit.hitTile) {
+      if (activeCategory === "all" && liveOrderIdsRef.current !== null) {
+        updateLiveOrderIds(null);
+        gesture.lastSwapTargetId = null;
+      }
+      hitTarget = categoryHit.target;
+    } else if (activeCategory === "all") {
+      for (const el of elements) {
+        const cardEl = el.closest("[data-task-card-id]");
+        if (!cardEl || !bentoScrollRef.current?.contains(cardEl)) {
+          continue;
+        }
+        const cardId = cardEl.getAttribute("data-task-card-id");
+        if (!cardId) {
+          break;
+        }
+        if (cardId === gesture.task.id) {
+          gesture.lastSwapTargetId = null;
+          break;
+        }
+        const baseOrder =
+          liveOrderIdsRef.current ??
+          gesture.initialOrderIds ??
+          visibleCards.map((t) => t.id);
+        if (!baseOrder.includes(cardId)) {
+          continue;
+        }
+        if (
+          gesture.lastSwapTargetId !== cardId ||
+          Math.abs(event.clientY - gesture.lastSwapY) >= 28
+        ) {
+          const nextOrder = reorderIds(baseOrder, gesture.task.id, cardId);
+          if (nextOrder.some((id, idx) => id !== baseOrder[idx])) {
+            updateLiveOrderIds(nextOrder);
+            gesture.lastSwapTargetId = cardId;
+            gesture.lastSwapY = event.clientY;
+          }
+        }
+        break;
+      }
+      hitTarget = null;
+    } else {
+      hitTarget = resolveCardDropTarget(elements, event.clientY, gesture.task);
+    }
+
     gesture.target = hitTarget;
     setDragState({
       task: gesture.task,
@@ -2017,7 +2193,7 @@ export function ProjectList({
   };
 
   const handleDragPointerUpOrCancel = (
-    event: React.PointerEvent<HTMLButtonElement>,
+    event: React.PointerEvent<HTMLElement>,
     task: TaskItem
   ) => {
     const gesture = dragGestureRef.current;
@@ -2028,6 +2204,7 @@ export function ProjectList({
     ) {
       return;
     }
+    const finalLiveOrder = liveOrderIdsRef.current;
     dragGestureRef.current = null;
     try {
       if (gesture.handleEl.hasPointerCapture(gesture.pointerId)) {
@@ -2037,6 +2214,7 @@ export function ProjectList({
       // Ignore if pointer capture was already released.
     }
     document.body.classList.remove("is-dragging-card");
+    updateLiveOrderIds(null);
     setDragState(null);
 
     if (!gesture.active) {
@@ -2050,12 +2228,29 @@ export function ProjectList({
       }
     }, 0);
 
-    if (event.type !== "pointerup" || !gesture.target) {
+    if (event.type !== "pointerup") {
       return;
     }
 
-    if (gesture.target.kind === "category") {
+    if (gesture.target?.kind === "category") {
       void onMoveTask(gesture.task, gesture.target.projectId, null);
+      return;
+    }
+
+    if (activeCategory === "all") {
+      if (
+        finalLiveOrder &&
+        gesture.initialOrderIds &&
+        (finalLiveOrder.length !== gesture.initialOrderIds.length ||
+          finalLiveOrder.some((id, idx) => id !== gesture.initialOrderIds?.[idx]))
+      ) {
+        setIsStaggerActive(false);
+        onReorderAllTab?.(finalLiveOrder, { withUndoToast: !isArranging });
+      }
+      return;
+    }
+
+    if (!gesture.target) {
       return;
     }
 
@@ -2133,19 +2328,7 @@ export function ProjectList({
             e.stopPropagation();
             const dir =
               e.key === "ArrowUp" || e.key === "ArrowLeft" ? "up" : "down";
-            const target = computeAdjacentReorderTarget(
-              visibleCards,
-              task.id,
-              dir
-            );
-            if (target) {
-              setIsStaggerActive(false);
-              void onMoveTask(
-                task,
-                target.destinationProjectId,
-                target.previousTaskId
-              );
-            }
+            handleAdjacentReorder(task, dir, true);
           }
         }}
         aria-label={`Ubah urutan atau pindah kategori ${task.title}`}
@@ -2304,6 +2487,7 @@ export function ProjectList({
       <button
         type="button"
         data-no-expand
+        data-size-chip
         onClick={(e) => {
           e.stopPropagation();
           const next = getNextCardLayoutPreset(effectiveLayout);
@@ -2880,6 +3064,7 @@ export function ProjectList({
               canDragCard && !hasOpenOverlay && !dragState && !isArranging;
             const isBeingDragged = dragState?.task.id === task.id;
             const cardDropEdge =
+              activeCategory !== "all" &&
               dragState?.target?.kind === "card" &&
               dragState.target.taskId === task.id
                 ? dragState.target.edge
@@ -2908,21 +3093,47 @@ export function ProjectList({
                     startInlineEdit(task);
                   }
                 }}
+                onKeyDown={(e) => {
+                  if (
+                    canArrangeCard &&
+                    e.target === e.currentTarget &&
+                    (e.key === "ArrowUp" ||
+                      e.key === "ArrowLeft" ||
+                      e.key === "ArrowDown" ||
+                      e.key === "ArrowRight")
+                  ) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const dir =
+                      e.key === "ArrowUp" || e.key === "ArrowLeft"
+                        ? "up"
+                        : "down";
+                    handleAdjacentReorder(task, dir, false);
+                  }
+                }}
                 onPointerDown={(e) =>
-                  handleCardPointerDown(e, task.id, canSwipeCard)
+                  handleCardPointerDown(e, task, canSwipeCard, canArrangeCard)
                 }
-                onPointerMove={(e) => handleCardPointerMove(e, task.id)}
+                onPointerMove={(e) => handleCardPointerMove(e, task)}
                 onPointerUp={(e) => handleCardPointerUpOrCancel(e, task)}
                 onPointerCancel={(e) => handleCardPointerUpOrCancel(e, task)}
                 onLostPointerCapture={(e) =>
                   handleCardPointerUpOrCancel(e, task)
                 }
                 style={{
-                  touchAction: canSwipeCard ? "pan-y" : undefined,
+                  touchAction: canArrangeCard
+                    ? "none"
+                    : canSwipeCard
+                      ? "pan-y"
+                      : undefined,
                   animationDelay: shouldAnimate ? `${delayMs}ms` : undefined,
                 }}
                 className={`group relative flex flex-col rounded-xl focus-visible:outline-2 focus-visible:outline-[#ecece8] focus-visible:outline-offset-1 ${colSpanClass} ${rowSpanClass} ${
-                  canExpandSubtasks ? "cursor-pointer" : ""
+                  canArrangeCard
+                    ? "cursor-grab"
+                    : canExpandSubtasks
+                      ? "cursor-pointer"
+                      : ""
                 } ${
                   shouldAnimate ? "bento-item-in" : ""
                 } ${isHighlighted ? "ring-2 ring-[#ecece8]" : ""} ${
@@ -2956,7 +3167,10 @@ export function ProjectList({
                 <div
                   style={{
                     animationDelay:
-                      canArrangeCard && !isFocusMode && !isResizingThisCard
+                      canArrangeCard &&
+                      !isFocusMode &&
+                      !isResizingThisCard &&
+                      !isBeingDragged
                         ? `-${hashTaskId(task.id) % 240}ms`
                         : undefined,
                   }}
@@ -2964,7 +3178,7 @@ export function ProjectList({
                     isSwipeActive ? "overflow-hidden select-none" : ""
                   } ${
                     canArrangeCard
-                      ? isFocusMode || isResizingThisCard
+                      ? isFocusMode || isResizingThisCard || isBeingDragged
                         ? "bento-arrange-static"
                         : "bento-arrange-wiggle"
                       : ""
@@ -3055,7 +3269,9 @@ export function ProjectList({
                                   ? "#1e1f22"
                                   : "rgba(30, 31, 34, 0.2)",
                               }}
-                              className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition focus-visible:outline-2 focus-visible:outline-[#1e1f22] ${
+                                isArranging ? "pointer-events-none" : ""
+                              }`}
                             >
                               {task.completed && (
                                 <svg
@@ -3192,7 +3408,9 @@ export function ProjectList({
                                   ? "#1e1f22"
                                   : "rgba(30, 31, 34, 0.2)",
                               }}
-                              className="mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full transition focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+                              className={`mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full transition focus-visible:outline-2 focus-visible:outline-[#1e1f22] ${
+                                isArranging ? "pointer-events-none" : ""
+                              }`}
                             >
                               {task.completed && (
                                 <svg
@@ -3762,16 +3980,24 @@ export function ProjectList({
       })()}
 
       {moveMenu && moveMenuTask && (() => {
-        const upTarget = computeAdjacentReorderTarget(
-          visibleCards,
-          moveMenuTask.id,
-          "up"
-        );
-        const downTarget = computeAdjacentReorderTarget(
-          visibleCards,
-          moveMenuTask.id,
-          "down"
-        );
+        const isAllTab = activeCategory === "all";
+        const moveMenuIdx = isAllTab
+          ? visibleCards.findIndex((t) => t.id === moveMenuTask.id)
+          : -1;
+        const canMoveUp = isAllTab
+          ? moveMenuIdx > 0
+          : Boolean(
+              computeAdjacentReorderTarget(visibleCards, moveMenuTask.id, "up")
+            );
+        const canMoveDown = isAllTab
+          ? moveMenuIdx >= 0 && moveMenuIdx < visibleCards.length - 1
+          : Boolean(
+              computeAdjacentReorderTarget(
+                visibleCards,
+                moveMenuTask.id,
+                "down"
+              )
+            );
         const otherProjects = projects.filter(
           (p) => p.id !== moveMenuTask.projectId
         );
@@ -3786,17 +4012,10 @@ export function ProjectList({
             <button
               type="button"
               role="menuitem"
-              disabled={!upTarget}
+              disabled={!canMoveUp}
               onClick={() => {
                 setMoveMenu(null);
-                if (upTarget) {
-                  setIsStaggerActive(false);
-                  void onMoveTask(
-                    moveMenuTask,
-                    upTarget.destinationProjectId,
-                    upTarget.previousTaskId
-                  );
-                }
+                handleAdjacentReorder(moveMenuTask, "up", true);
               }}
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-[#353840] focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-45"
             >
@@ -3814,17 +4033,10 @@ export function ProjectList({
             <button
               type="button"
               role="menuitem"
-              disabled={!downTarget}
+              disabled={!canMoveDown}
               onClick={() => {
                 setMoveMenu(null);
-                if (downTarget) {
-                  setIsStaggerActive(false);
-                  void onMoveTask(
-                    moveMenuTask,
-                    downTarget.destinationProjectId,
-                    downTarget.previousTaskId
-                  );
-                }
+                handleAdjacentReorder(moveMenuTask, "down", true);
               }}
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-[#353840] focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-45"
             >

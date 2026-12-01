@@ -3,8 +3,8 @@
 Update this file at the end of every execution session so the next agent (Antigravity, Claude Code, Codex) resumes without re-discovering state.
 
 ## Current Status
-- **Active Phase:** Phase 11 (v0.4.0) — 11.3b complete; next 11.3c
-- **Next Action:** Execute Phase 11.3c (free cross-category live-preview reorder in `Semua` tab)
+- **Active Phase:** Phase 11 (v0.4.0) — 11.3c complete; next combined review + bump `0.4.0`
+- **Next Action:** Run `code-review` + `ponytail-review` since `c27c40c`, fix findings, and bump version to `0.4.0`
 
 ## Environment Check (Last Verified)
 - `git`: installed (`2.56.0`) — repo initialized with `.gitignore` and initial commit (`2bb4709`)
@@ -87,7 +87,7 @@ Update this file at the end of every execution session so the next agent (Antigr
 - [x] 11.2 Local Bento layout state (`cardLayouts` per tab `1×1`–`2×2` + `allTabOrder`, `prune_local_ui_state`, `remap_task_id_across_cache`, category-move layout carry-over, 2 atomic commands, pure helpers + tests)
 - [x] 11.3a Bento grid render (`grid-flow-dense`, auto `--row-unit` 48–80px), right-click "Ukuran Kotak" & "Atur layout...", `>Atur Layout` in `Ctrl+K`, & Arrange Mode (wiggle on inner layer, session Undo, tab Reset)
 - [x] 11.3b Corner snap-drag resize in Arrange Mode (local preview during drag, single commit on pointerup)
-- [ ] 11.3c Free cross-category live-preview reorder in `Semua` (`allTabOrder`, 4s Undo on grip / session Undo in Arrange Mode) + bump `0.4.0`
+- [x] 11.3c Free cross-category live-preview reorder in `Semua` (`allTabOrder`, 4s Undo on grip / session Undo in Arrange Mode) + bump `0.4.0`
 
 ## Handoff Log
 - **2026-11-28:** Locked full specification via `/grill-me`, documented modular architecture in `rangkuman diskusi.md`, and created cross-agent docs (`AGENTS.md`, `CLAUDE.md`, `PROGRESS.md`).
@@ -143,3 +143,4 @@ Update this file at the end of every execution session so the next agent (Antigr
 - **2026-12-01:** Completed Phase 11.2: added backward-compatible `CardLayout` (`1×1`–`2×2`), per-tab `card_layouts`, and `all_tab_order` on `AppCache` (`models.rs`, `types.ts`); consolidated all `prune_starred_task_ids` call sites into `storage::prune_local_ui_state` (preserving completed task layouts/order, dropping deleted tasks & removed project tabs), wired `remap_local_ui_state_task_id` into `remap_task_id_across_cache` and `carry_over_card_layout_on_category_move` into `move_task`/offline flush (`storage.rs`, `google_api.rs`), registered atomic `set_card_layout` & `set_bento_layout_state` (`lib.rs`, `tauriApi.ts`), and added pure helpers (`clampCardLayout`, `getEffectiveCardLayout`, `mergeAllTabOrder`, `computeRowUnit`, `snapResize`) with Rust & TS unit tests. Verified `cargo check`, `cargo test` (108/108), `npm run build`, and `npm test` (67/67) passing.
 - **2026-12-01:** Completed Phase 11.3a: switched active Bento feed to `grid-flow-dense` with auto `--row-unit` (48–80px, fallback 56px) measured via 1× `requestAnimationFrame` on `x×1` cards and `layoutVersion`-synced `set_panel_height`/FLIP; added right-click **"Ukuran Kotak"** presets (`1×1`–`2×2` + Reset) & **"Atur layout..."** plus `>Atur Layout` in `Ctrl+K`; built Arrange Mode (`isArranging`) with Layer 1 `Escape`, auto-close pause, inner-child `.bento-arrange-wiggle` (`±0.6deg`, `260ms`, static dashed fallback in Focus Mode / reduced motion), 1-click size chip, per-tab Reset + 4s Undo, and session-level Undo on exit (`ProjectList.tsx`, `App.tsx`, `App.css`, `tauriApi.ts`, `tests/frontend-helpers.test.ts`). Verified `npm run build` and `npm test` (69/69) passing.
 - **2026-12-01:** Completed Phase 11.3b: added Arrange-Mode-only bottom-right corner snap-drag resize handle (`setPointerCapture`, `snapResize`, keyboard arrows, WCAG AA `#1e1f22` preview highlight, pauses wiggle during drag) with local `resizingPreview` state and single `onSetCardLayout` commit on `pointerup` in `ProjectList.tsx`. Verified `npm run build` and `npm test` (69/69) passing.
+- **2026-12-01:** Completed Phase 11.3c: applied `mergeAllTabOrder` on the `Semua` tab with unified live-preview reorder (`liveOrderIds` + `reorderIds`, no ambiguous before/after lines in `grid-flow-dense`, pausing wiggle on dragged card, category-tile drops still calling Google `move_task`, grip drops using 4s Undo toast and Arrange Mode drops feeding session Undo) plus unit tests (`ProjectList.tsx`, `App.tsx`, `tauriApi.ts`, `tests/frontend-helpers.test.ts`). Verified `npm run build` and `npm test` (70/70) passing.

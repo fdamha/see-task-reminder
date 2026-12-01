@@ -1745,6 +1745,68 @@ function App() {
     [applyCache]
   );
 
+  const persistAllTabOrder = useCallback(
+    (nextOrder: string[], errorPrefix = "Gagal menyimpan urutan tab Semua") => {
+      const prev = cacheRef.current;
+      if (!prev) {
+        return;
+      }
+      applyCache({ ...prev, allTabOrder: [...nextOrder] });
+      if (isArrangingRef.current) {
+        arrangeResetDoneRef.current = false;
+      }
+      setLayoutVersion((v) => v + 1);
+
+      const seq = layoutSaveSeqRef.current + 1;
+      layoutSaveSeqRef.current = seq;
+      const run = saveQueueRef.current
+        .catch(() => {})
+        .then(async () => {
+          const updated = await setBentoLayoutState({
+            allTabOrder: [...nextOrder],
+          });
+          if (isMountedRef.current && layoutSaveSeqRef.current === seq) {
+            applyCache(updated);
+          }
+        });
+      saveQueueRef.current = run.catch(() => {});
+      run.catch((err) => {
+        if (isMountedRef.current) {
+          setErrorMessage(`${errorPrefix}: ${String(err)}`);
+          loadCache().then(applyCache).catch(() => {});
+        }
+      });
+    },
+    [applyCache]
+  );
+
+  const handleReorderAllTab = useCallback(
+    (nextOrder: string[], opts: { withUndoToast: boolean }) => {
+      const prev = cacheRef.current;
+      if (!prev) {
+        return;
+      }
+      const previousAllTabOrder = [...(prev.allTabOrder ?? [])];
+      if (opts.withUndoToast) {
+        commitActiveUndoToastRef.current();
+      }
+      persistAllTabOrder(nextOrder);
+      if (opts.withUndoToast) {
+        pushUndoToast({
+          kind: "layout",
+          label: "Urutan diubah",
+          onUndo: () => {
+            persistAllTabOrder(
+              previousAllTabOrder,
+              "Gagal memulihkan urutan tab Semua"
+            );
+          },
+        });
+      }
+    },
+    [persistAllTabOrder, pushUndoToast]
+  );
+
   const handleResetTabLayout = useCallback(() => {
     const tabKey = activeCategoryRef.current;
     const prev = cacheRef.current;
@@ -3532,9 +3594,11 @@ function App() {
               showAllDoneCheck={showAllDoneCheck}
               starredTaskIds={visibleStarredTaskIds}
               cardLayouts={cache?.cardLayouts}
+              allTabOrder={cache?.allTabOrder}
               layoutVersion={layoutVersion}
               isArranging={isArranging}
               onSetCardLayout={handleSetCardLayout}
+              onReorderAllTab={handleReorderAllTab}
               onEnterArrangeMode={enterArrangeMode}
               onExitArrangeMode={() => exitArrangeMode({ showSessionUndo: true })}
               onResetTabLayout={handleResetTabLayout}
