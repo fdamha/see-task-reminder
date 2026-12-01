@@ -3,8 +3,8 @@
 Update this file at the end of every execution session so the next agent (Antigravity, Claude Code, Codex) resumes without re-discovering state.
 
 ## Current Status
-- **Active Phase:** Phase 10 (v0.3.0) — Complete & reviewed; ready to push & tag v0.3.0
-- **Next Action:** Push `master` and tag `v0.3.0` to publish release
+- **Active Phase:** Phase 11 (v0.4.0) — 11.1a complete; next 11.1b
+- **Next Action:** Execute Phase 11.1b (tray "Cek Update" feedback)
 
 ## Environment Check (Last Verified)
 - `git`: installed (`2.56.0`) — repo initialized with `.gitignore` and initial commit (`2bb4709`)
@@ -79,6 +79,16 @@ Update this file at the end of every execution session so the next agent (Antigr
 - [x] 10.5 Card horizontal swipe (complete / snooze tomorrow), skeleton loading, FLIP external-change transitions, & spinning sync ring
 - [x] 10.6 Drag-to-category & drag-reorder via Google Tasks `move` + `OfflineOp::MoveTask`
 
+### Phase 11 — v0.4.0: Bugfix Polish & Custom Bento Layout (`/grill-me` + Second Opinion)
+- [x] 11.1a Notch-click auto-close fix: move `onMouseEnter`/`onMouseLeave` + add `onMouseMove` to outer wrapper in `App.tsx` (keep `focus=false`)
+- [ ] 11.1b Tray "Cek Update" feedback: Rust Windows toast when closed, `app.updater()` error status, busy feedback, & shortened error/available toast when open
+- [ ] 11.1c Lock `bundle.windows.nsis.installMode: "currentUser"` in `src-tauri/tauri.conf.json`
+- [ ] 11.1d To-Do & Note card polish: floating `absolute` action overlay (`isStarred` safe) + tight top subtask layout & `line-clamp-2`
+- [ ] 11.2 Local Bento layout state (`cardLayouts` per tab `1×1`–`2×2` + `allTabOrder`, `prune_local_ui_state`, `remap_task_id_across_cache`, category-move layout carry-over, 2 atomic commands, pure helpers + tests)
+- [ ] 11.3a Bento grid render (`grid-flow-dense`, auto `--row-unit` 48–80px), right-click "Ukuran Kotak" & "Atur layout...", `>Atur Layout` in `Ctrl+K`, & Arrange Mode (wiggle on inner layer, session Undo, tab Reset)
+- [ ] 11.3b Corner snap-drag resize in Arrange Mode (local preview during drag, single commit on pointerup)
+- [ ] 11.3c Free cross-category live-preview reorder in `Semua` (`allTabOrder`, 4s Undo on grip / session Undo in Arrange Mode) + bump `0.4.0`
+
 ## Handoff Log
 - **2026-11-28:** Locked full specification via `/grill-me`, documented modular architecture in `rangkuman diskusi.md`, and created cross-agent docs (`AGENTS.md`, `CLAUDE.md`, `PROGRESS.md`).
 - **2026-11-28:** Verified Phase 2 prerequisites (`rustc 1.100.1`, `cargo 1.100.1`, Microsoft C++ Build Tools, WebView2 `158.0.4370.45`). Ready to scaffold Tauri v2 (Phase 3).
@@ -126,3 +136,4 @@ Update this file at the end of every execution session so the next agent (Antigr
 - **2026-12-01:** Completed Phase 10.6: added `OfflineOp::MoveTask`, Google Tasks `move` API (`POST .../lists/{tasklist}/tasks/{task}/move`), and `move_task` command (`sync_lock()`, local handling for pending/failed `offline-*` creates, 401 refresh retry, 404 cleanup, `ApiError::Rejected` -> `failed_ops`, `Network`/`AuthExpired` -> `enqueue_move`) with full offline queue remap/delete/cancel/apply/flush support (`models.rs`, `storage.rs`, `google_api.rs`, `lib.rs`, `types.ts`, `tauriApi.ts`) and 7 new Rust unit tests; added pure move helpers (`getTaskCurrentPreviousId`, `computeMoveTargetForCardDrop`, `computeAdjacentReorderTarget`, `applyMoveTaskToList`) with 4 TDD unit tests (`tauriApi.ts`, `tests/frontend-helpers.test.ts`), removed `sortActiveTasks` override so cards preserve `cache.tasks` order, implemented `[data-drag-handle]` pointer drag-to-category & drag-reorder (zero conflict with swipe/text selection/single-click expand, high-contrast drop indicators, `transform: translate3d` drag chip, plus keyboard arrows and Move popover fallback), and wired `"Tugas dipindahkan"` / `"Urutan diubah"` to the 10.1 4s Undo toast (`ProjectList.tsx`, `App.tsx`, `App.css`). Verified `npm run build`, `npm test` (61/61), `cargo check`, and `cargo test` (98/98) with zero errors/warnings.
 - **2026-12-01:** Phase 10 review fixes (`code-review` Standards + Spec + `ponytail-review`, commit `96e8787`): queued `MoveTask` FIFO behind pending `MoveTask` as well as `CreateTask` (`has_pending_create_or_move` in `google_api.rs`, `wasLocalOnlyQueue` in `App.tsx`); tracked pre-move task IDs in `handleMoveTask` so Undo resolves newly assigned Google IDs after cross-list moves; cleared `previous_task_id` refs on rejected `CreateTask` during `flush_offline_queue_with`; paused `runSync`/`flushPendingSync` for all active Undo toasts and filtered `handleToggleStarTask` against active non-deferred tasks; committed active Undo toast immediately at the start of `handleUpdateTask`; added `didExternalLayoutChange` (`tauriApi.ts` + unit test) so `externalSyncSeq` triggers FLIP on external deletes, reorders, and cross-list moves; removed `transition-colors duration-150` from swipe underlay (`ProjectList.tsx`), extracted `renderDueDatePill`, removed unused `hasDatePicker` from `resolveEscapeAction`, cleared `suppressHandleClickTaskIdRef` in `cancelCardDrag`, cancelled mouse-leave timer in `onWakeToastClicked`, deduplicated `remap_task_id_across_cache`/`cancel_offline_create_in_dir`/`clear_previous_task_id_refs*`, and added 3 Rust `MoveTask` edge-case tests. Verified `npm run build`, `npm test` (62/62), `cargo check`, and `cargo test` (101/101) with zero errors/warnings.
 - **2026-12-01:** Bumped application version to `0.3.0` (`package.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json`) and re-verified `cargo check`, `cargo test` (101/101), `npm run build`, and `npm test` (62/62); ready to push & tag `v0.3.0`.
+- **2026-12-01:** Completed Phase 11.1a: moved `onMouseEnter`/`onMouseLeave` from `<main>` to the outer `pr-[10px]` wrapper and added `onMouseMove` hover recovery in `src/App.tsx` while keeping `expandSidebar(false, true)` (`focus=false`) and 10px gap-click collapse intact. Verified `npm run build` and `npm test` (62/62) passing.

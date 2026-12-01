@@ -3049,6 +3049,22 @@ function App() {
   return (
     <div
       className="h-screen w-screen bg-transparent pr-[10px]"
+      onMouseEnter={() => {
+        isSidebarHoveredRef.current = true;
+        cancelMouseLeaveClose();
+        cancelClosingMorph();
+      }}
+      onMouseLeave={() => {
+        isSidebarHoveredRef.current = false;
+        startMouseLeaveClose();
+      }}
+      onMouseMove={() => {
+        if (!isSidebarHoveredRef.current) {
+          isSidebarHoveredRef.current = true;
+          cancelMouseLeaveClose();
+          cancelClosingMorph();
+        }
+      }}
       onClick={(event) => {
         if (
           event.target === event.currentTarget &&
@@ -3061,15 +3077,6 @@ function App() {
     >
       <main
         ref={panelMainRef}
-        onMouseEnter={() => {
-          isSidebarHoveredRef.current = true;
-          cancelMouseLeaveClose();
-          cancelClosingMorph();
-        }}
-        onMouseLeave={() => {
-          isSidebarHoveredRef.current = false;
-          startMouseLeaveClose();
-        }}
         onKeyDownCapture={() => {
           lastKeystrokeAtRef.current = Date.now();
           cancelClosingMorph();
