@@ -35,6 +35,7 @@ import {
   resolveProjectColorId,
   resolveSwipeAction,
   shiftCalendarMonth,
+  snapResize,
   type EditingDraft,
   type ProjectColorId,
   type SnoozeChoice,
@@ -159,14 +160,18 @@ const CALENDAR_WEEKDAYS_ID = [
 ] as const;
 
 const EXPAND_IGNORE_SELECTOR =
-  "a, button, input, textarea, [contenteditable], [data-no-expand], [data-drag-handle]";
+  "a, button, input, textarea, [contenteditable], [data-no-expand], [data-drag-handle], [data-resize-handle]";
 const SWIPE_IGNORE_SELECTOR =
-  "button, a, input, textarea, [contenteditable], [data-drag-handle]";
+  "button, a, input, textarea, [contenteditable], [data-drag-handle], [data-resize-handle]";
 
 function isInteractiveTarget(target: EventTarget | null): boolean {
   return (
     target instanceof Element &&
-    Boolean(target.closest("a, button, input, textarea, [data-drag-handle]"))
+    Boolean(
+      target.closest(
+        "a, button, input, textarea, [data-drag-handle], [data-resize-handle]"
+      )
+    )
   );
 }
 
@@ -345,6 +350,10 @@ export function ProjectList({
     x: number;
     y: number;
   } | null>(null);
+  const [resizingPreview, setResizingPreview] = useState<{
+    taskId: string;
+    layout: CardLayout;
+  } | null>(null);
 
   const parentPromptTimerRef = useRef<number | null>(null);
   const onMenuOpenChangeRef = useRef(onMenuOpenChange);
@@ -376,6 +385,18 @@ export function ProjectList({
     target: DragDropTarget;
   } | null>(null);
   const suppressHandleClickTaskIdRef = useRef<string | null>(null);
+  const suppressResizeClickTaskIdRef = useRef<string | null>(null);
+  const resizeGestureRef = useRef<{
+    taskId: string;
+    pointerId: number;
+    handleEl: HTMLButtonElement;
+    startX: number;
+    startY: number;
+    startSpan: CardLayout;
+    colWidth: number;
+    rowUnit: number;
+    movedPastSlop: boolean;
+  } | null>(null);
   const suppressClickTaskIdRef = useRef<string | null>(null);
   const swipeSnapTimerRef = useRef<number | null>(null);
   const prevCardRectsRef = useRef<Map<string, { left: number; top: number }>>(
@@ -469,6 +490,29 @@ export function ProjectList({
     setDragState(null);
   }, []);
 
+  const releaseResizeCapture = useCallback(
+    (handleEl: HTMLButtonElement, pointerId: number) => {
+      try {
+        if (handleEl.hasPointerCapture(pointerId)) {
+          handleEl.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // Ignore if capture was already released.
+      }
+    },
+    []
+  );
+
+  const cancelCardResize = useCallback(() => {
+    const active = resizeGestureRef.current;
+    resizeGestureRef.current = null;
+    suppressResizeClickTaskIdRef.current = null;
+    if (active) {
+      releaseResizeCapture(active.handleEl, active.pointerId);
+    }
+    setResizingPreview(null);
+  }, [releaseResizeCapture]);
+
   useEffect(() => {
     return () => {
       if (parentPromptTimerRef.current !== null) {
@@ -479,12 +523,17 @@ export function ProjectList({
         window.clearTimeout(swipeSnapTimerRef.current);
         swipeSnapTimerRef.current = null;
       }
+      const activeResize = resizeGestureRef.current;
+      resizeGestureRef.current = null;
+      if (activeResize) {
+        releaseResizeCapture(activeResize.handleEl, activeResize.pointerId);
+      }
       document.body.classList.remove("is-dragging-card");
       flipCleanupRef.current?.();
       flipCleanupRef.current = null;
       onMenuOpenChangeRef.current?.(false);
     };
-  }, []);
+  }, [releaseResizeCapture]);
 
   useEffect(() => {
     if (!dragState) {
@@ -496,6 +545,23 @@ export function ProjectList({
     window.addEventListener("blur", onWindowBlur);
     return () => window.removeEventListener("blur", onWindowBlur);
   }, [dragState, cancelCardDrag]);
+
+  useEffect(() => {
+    if (!resizingPreview) {
+      return;
+    }
+    const onWindowBlur = () => {
+      cancelCardResize();
+    };
+    window.addEventListener("blur", onWindowBlur);
+    return () => window.removeEventListener("blur", onWindowBlur);
+  }, [resizingPreview, cancelCardResize]);
+
+  useEffect(() => {
+    if (!isArranging || activeCategory === "completed") {
+      cancelCardResize();
+    }
+  }, [isArranging, activeCategory, cancelCardResize]);
 
   useEffect(() => {
     setConfirmDeleteProjectId(null);
@@ -513,6 +579,9 @@ export function ProjectList({
     if (moveMenu && !taskIds.has(moveMenu.taskId)) {
       setMoveMenu(null);
     }
+    if (resizingPreview && !taskIds.has(resizingPreview.taskId)) {
+      cancelCardResize();
+    }
     if (promptCompleteParentId) {
       const parent = tasks.find((t) => t.id === promptCompleteParentId);
       const hasIncompleteChild = tasks.some(
@@ -527,6 +596,8 @@ export function ProjectList({
     inlineSubtaskTargetId,
     datePicker,
     moveMenu,
+    resizingPreview,
+    cancelCardResize,
     promptCompleteParentId,
     clearParentCompletePrompt,
   ]);
@@ -542,19 +613,28 @@ export function ProjectList({
       clearParentCompletePrompt();
       clearSwipeState();
       cancelCardDrag();
+      cancelCardResize();
     }
   }, [
     closeOverlaysSignal,
     clearParentCompletePrompt,
     clearSwipeState,
     cancelCardDrag,
+    cancelCardResize,
   ]);
 
   useEffect(() => {
     clearSwipeState();
     cancelCardDrag();
+    cancelCardResize();
     setMoveMenu(null);
-  }, [panelOpenSeq, activeCategory, clearSwipeState, cancelCardDrag]);
+  }, [
+    panelOpenSeq,
+    activeCategory,
+    clearSwipeState,
+    cancelCardDrag,
+    cancelCardResize,
+  ]);
 
   useEffect(() => {
     if (
@@ -569,7 +649,21 @@ export function ProjectList({
     ) {
       cancelCardDrag();
     }
-  }, [editingTaskId, swipeState, clearSwipeState, dragState, cancelCardDrag]);
+    if (
+      resizeGestureRef.current?.taskId === editingTaskId ||
+      resizingPreview?.taskId === editingTaskId
+    ) {
+      cancelCardResize();
+    }
+  }, [
+    editingTaskId,
+    swipeState,
+    clearSwipeState,
+    dragState,
+    cancelCardDrag,
+    resizingPreview,
+    cancelCardResize,
+  ]);
 
   useEffect(() => {
     onMenuOpenChange?.(
@@ -579,7 +673,8 @@ export function ProjectList({
           datePicker ||
           moveMenu ||
           inlineSubtaskTargetId ||
-          dragState
+          dragState ||
+          resizingPreview
       )
     );
   }, [
@@ -589,6 +684,7 @@ export function ProjectList({
     moveMenu,
     inlineSubtaskTargetId,
     dragState,
+    resizingPreview,
     onMenuOpenChange,
   ]);
 
@@ -2073,6 +2169,230 @@ export function ProjectList({
     );
   };
 
+  const handleResizePointerDown = (
+    event: React.PointerEvent<HTMLButtonElement>,
+    task: TaskItem,
+    startSpan: CardLayout
+  ) => {
+    event.stopPropagation();
+    if (!isArranging || activeCategory === "completed" || task.completed) {
+      return;
+    }
+    if (event.button !== 0 || !event.isPrimary) {
+      return;
+    }
+    event.preventDefault();
+    setIsStaggerActive(false);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Ignore if pointer capture is unavailable.
+    }
+    const gridEl = bentoScrollRef.current;
+    const colWidth =
+      gridEl && gridEl.clientWidth > 0 ? gridEl.clientWidth / 2 : 170;
+    const parsedRowUnit = gridEl
+      ? Number.parseFloat(gridEl.style.getPropertyValue("--row-unit"))
+      : Number.NaN;
+    const rowUnit =
+      Number.isFinite(parsedRowUnit) && parsedRowUnit > 0 ? parsedRowUnit : 56;
+
+    resizeGestureRef.current = {
+      taskId: task.id,
+      pointerId: event.pointerId,
+      handleEl: event.currentTarget,
+      startX: event.clientX,
+      startY: event.clientY,
+      startSpan,
+      colWidth,
+      rowUnit,
+      movedPastSlop: false,
+    };
+    setResizingPreview({ taskId: task.id, layout: startSpan });
+  };
+
+  const handleResizePointerMove = (
+    event: React.PointerEvent<HTMLButtonElement>,
+    taskId: string
+  ) => {
+    const gesture = resizeGestureRef.current;
+    if (
+      !gesture ||
+      gesture.taskId !== taskId ||
+      gesture.pointerId !== event.pointerId
+    ) {
+      return;
+    }
+    if (
+      !gesture.movedPastSlop &&
+      exceededPointerSlop(
+        gesture.startX,
+        gesture.startY,
+        event.clientX,
+        event.clientY
+      )
+    ) {
+      gesture.movedPastSlop = true;
+    }
+    const nextLayout = snapResize(
+      gesture.startSpan,
+      event.clientX - gesture.startX,
+      event.clientY - gesture.startY,
+      gesture.colWidth,
+      gesture.rowUnit
+    );
+    setResizingPreview((prev) =>
+      prev &&
+      prev.taskId === taskId &&
+      prev.layout.colSpan === nextLayout.colSpan &&
+      prev.layout.rowSpan === nextLayout.rowSpan
+        ? prev
+        : { taskId, layout: nextLayout }
+    );
+  };
+
+  const handleResizePointerUpOrCancel = (
+    event: React.PointerEvent<HTMLButtonElement>,
+    taskId: string
+  ) => {
+    const gesture = resizeGestureRef.current;
+    if (
+      !gesture ||
+      gesture.taskId !== taskId ||
+      gesture.pointerId !== event.pointerId
+    ) {
+      return;
+    }
+    resizeGestureRef.current = null;
+    releaseResizeCapture(gesture.handleEl, gesture.pointerId);
+    setResizingPreview(null);
+
+    if (gesture.movedPastSlop) {
+      suppressResizeClickTaskIdRef.current = taskId;
+      window.setTimeout(() => {
+        if (suppressResizeClickTaskIdRef.current === taskId) {
+          suppressResizeClickTaskIdRef.current = null;
+        }
+      }, 0);
+    }
+
+    if (event.type !== "pointerup") {
+      return;
+    }
+
+    const finalLayout = snapResize(
+      gesture.startSpan,
+      event.clientX - gesture.startX,
+      event.clientY - gesture.startY,
+      gesture.colWidth,
+      gesture.rowUnit
+    );
+    if (
+      finalLayout.colSpan !== gesture.startSpan.colSpan ||
+      finalLayout.rowSpan !== gesture.startSpan.rowSpan
+    ) {
+      onSetCardLayout?.(activeCategory, taskId, finalLayout);
+    }
+  };
+
+  const renderArrangeControls = (
+    task: TaskItem,
+    effectiveLayout: CardLayout,
+    isResizing: boolean
+  ) => (
+    <>
+      <button
+        type="button"
+        data-no-expand
+        onClick={(e) => {
+          e.stopPropagation();
+          const next = getNextCardLayoutPreset(effectiveLayout);
+          onSetCardLayout?.(activeCategory, task.id, next);
+        }}
+        aria-label={`Ubah ukuran kotak ${task.title}, saat ini ${effectiveLayout.colSpan}×${effectiveLayout.rowSpan}`}
+        title="Klik untuk ubah ukuran kotak"
+        className={`absolute top-1.5 right-1.5 z-10 inline-flex items-center rounded-full border px-1.5 py-0.5 text-[9.5px] font-bold tabular-nums transition focus-visible:outline-2 focus-visible:outline-[#1e1f22] ${
+          isResizing
+            ? "border-[#1e1f22] bg-[#1e1f22] text-[#ecece8]"
+            : "border-[#1e1f22]/25 bg-white/60 text-[#1e1f22] hover:bg-white/85"
+        }`}
+      >
+        {effectiveLayout.colSpan}×{effectiveLayout.rowSpan}
+      </button>
+
+      <button
+        type="button"
+        data-no-expand
+        data-resize-handle
+        onPointerDown={(e) => handleResizePointerDown(e, task, effectiveLayout)}
+        onPointerMove={(e) => handleResizePointerMove(e, task.id)}
+        onPointerUp={(e) => handleResizePointerUpOrCancel(e, task.id)}
+        onPointerCancel={(e) => handleResizePointerUpOrCancel(e, task.id)}
+        onLostPointerCapture={(e) => handleResizePointerUpOrCancel(e, task.id)}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (suppressResizeClickTaskIdRef.current === task.id) {
+            suppressResizeClickTaskIdRef.current = null;
+            return;
+          }
+          onSetCardLayout?.(
+            activeCategory,
+            task.id,
+            getNextCardLayoutPreset(effectiveLayout)
+          );
+        }}
+        onDoubleClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          let nextCol = effectiveLayout.colSpan;
+          let nextRow = effectiveLayout.rowSpan;
+          if (e.key === "ArrowRight") {
+            nextCol = 2;
+          } else if (e.key === "ArrowLeft") {
+            nextCol = 1;
+          } else if (e.key === "ArrowDown") {
+            nextRow = 2;
+          } else if (e.key === "ArrowUp") {
+            nextRow = 1;
+          } else {
+            return;
+          }
+          e.preventDefault();
+          e.stopPropagation();
+          if (
+            nextCol !== effectiveLayout.colSpan ||
+            nextRow !== effectiveLayout.rowSpan
+          ) {
+            onSetCardLayout?.(activeCategory, task.id, {
+              colSpan: nextCol,
+              rowSpan: nextRow,
+            });
+          }
+        }}
+        style={{ touchAction: "none" }}
+        aria-label="Ubah ukuran kartu"
+        title="Seret sudut atau tekan panah untuk ubah ukuran"
+        className={`absolute right-1 bottom-1 z-10 flex h-5 w-5 cursor-nwse-resize items-center justify-center rounded-md transition focus-visible:outline-2 focus-visible:outline-[#1e1f22] ${
+          isResizing
+            ? "bg-[#1e1f22] text-[#ecece8]"
+            : "text-[#1e1f22] hover:bg-[#1e1f22]/15"
+        }`}
+      >
+        <svg
+          className="h-3 w-3"
+          viewBox="0 0 12 12"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          aria-hidden="true"
+        >
+          <path d="M10.5 4.5L4.5 10.5" />
+          <path d="M10.5 8L8 10.5" />
+        </svg>
+      </button>
+    </>
+  );
+
   const contextTask = contextMenu
     ? tasks.find((t) => t.id === contextMenu.taskId) ?? null
     : null;
@@ -2526,13 +2846,21 @@ export function ProjectList({
               : null;
 
             const isCompletedTab = activeCategory === "completed";
-            const layout = isCompletedTab
+            const canArrangeCard =
+              isArranging && !isCompletedTab && !task.completed;
+            const isResizingThisCard =
+              canArrangeCard && resizingPreview?.taskId === task.id;
+            const baseLayout = isCompletedTab
               ? { colSpan: (hasNotes ? 2 : 1) as 1 | 2, rowSpan: 1 as const }
               : getEffectiveCardLayout(task, activeCategory, cardLayouts);
+            const effectiveLayout =
+              isResizingThisCard && resizingPreview
+                ? resizingPreview.layout
+                : baseLayout;
             const colSpanClass =
-              layout.colSpan === 2 ? "col-span-2" : "col-span-1";
+              effectiveLayout.colSpan === 2 ? "col-span-2" : "col-span-1";
             const rowSpanClass =
-              layout.rowSpan === 2 ? "row-span-2" : "row-span-1";
+              effectiveLayout.rowSpan === 2 ? "row-span-2" : "row-span-1";
             const isEditingCard = editingDraft?.taskId === task.id;
             const canExpandSubtasks =
               totalSub > 0 && !isEditingCard && !isArranging;
@@ -2570,7 +2898,7 @@ export function ProjectList({
                 key={task.id}
                 tabIndex={0}
                 data-task-card-id={task.id}
-                data-row-span={!isCompletedTab ? layout.rowSpan : undefined}
+                data-row-span={!isCompletedTab ? effectiveLayout.rowSpan : undefined}
                 onClick={(e) =>
                   handleCardSingleClick(e, task.id, canExpandSubtasks)
                 }
@@ -2628,17 +2956,21 @@ export function ProjectList({
                 <div
                   style={{
                     animationDelay:
-                      isArranging && !isCompletedTab && !isFocusMode
+                      canArrangeCard && !isFocusMode && !isResizingThisCard
                         ? `-${hashTaskId(task.id) % 240}ms`
                         : undefined,
                   }}
                   className={`relative flex flex-1 flex-col rounded-xl ${
                     isSwipeActive ? "overflow-hidden select-none" : ""
                   } ${
-                    isArranging && !isCompletedTab
-                      ? isFocusMode
+                    canArrangeCard
+                      ? isFocusMode || isResizingThisCard
                         ? "bento-arrange-static"
                         : "bento-arrange-wiggle"
+                      : ""
+                  } ${
+                    isResizingThisCard
+                      ? "outline-2 outline-[#1e1f22] -outline-offset-2"
                       : ""
                   }`}
                 >
@@ -2762,23 +3094,6 @@ export function ProjectList({
                               </span>
                             )}
                         </div>
-
-                        {isArranging && !isCompletedTab && (
-                          <button
-                            type="button"
-                            data-no-expand
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const next = getNextCardLayoutPreset(layout);
-                              onSetCardLayout?.(activeCategory, task.id, next);
-                            }}
-                            aria-label={`Ubah ukuran kotak ${task.title}, saat ini ${layout.colSpan}×${layout.rowSpan}`}
-                            title="Klik untuk ubah ukuran kotak"
-                            className="absolute top-1.5 right-1.5 z-10 inline-flex items-center rounded-full border border-[#1e1f22]/25 bg-white/60 px-1.5 py-0.5 text-[9.5px] font-bold tabular-nums text-[#1e1f22] transition hover:bg-white/85 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
-                          >
-                            {layout.colSpan}×{layout.rowSpan}
-                          </button>
-                        )}
 
                         {renderCardActionOverlay(
                           task,
@@ -2937,23 +3252,6 @@ export function ProjectList({
                             )}
                         </div>
 
-                        {isArranging && !isCompletedTab && (
-                          <button
-                            type="button"
-                            data-no-expand
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const next = getNextCardLayoutPreset(layout);
-                              onSetCardLayout?.(activeCategory, task.id, next);
-                            }}
-                            aria-label={`Ubah ukuran kotak ${task.title}, saat ini ${layout.colSpan}×${layout.rowSpan}`}
-                            title="Klik untuk ubah ukuran kotak"
-                            className="absolute top-1.5 right-1.5 z-10 inline-flex items-center rounded-full border border-[#1e1f22]/25 bg-white/60 px-1.5 py-0.5 text-[9.5px] font-bold tabular-nums text-[#1e1f22] transition hover:bg-white/85 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
-                          >
-                            {layout.colSpan}×{layout.rowSpan}
-                          </button>
-                        )}
-
                         {renderCardActionOverlay(
                           task,
                           bgColor,
@@ -2965,7 +3263,11 @@ export function ProjectList({
                         {renderSubtasks(task)}
                         {renderParentCompleteChip(task)}
 
-                        <div className="mt-auto flex items-center justify-between gap-1 pl-5">
+                        <div
+                          className={`mt-auto flex items-center justify-between gap-1 pl-5 ${
+                            canArrangeCard ? "pr-5" : ""
+                          }`}
+                        >
                           <span className="truncate text-[9px] font-bold uppercase tracking-wider text-[#1e1f22]/75">
                             {projectLabel}
                           </span>
@@ -2991,6 +3293,12 @@ export function ProjectList({
                         </div>
                       </>
                     )}
+                    {canArrangeCard &&
+                      renderArrangeControls(
+                        task,
+                        effectiveLayout,
+                        isResizingThisCard
+                      )}
                   </div>
                 </div>
               </CardTag>
