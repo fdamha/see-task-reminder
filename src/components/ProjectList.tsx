@@ -1111,7 +1111,6 @@ export function ProjectList({
       return;
     }
     const frame = window.requestAnimationFrame(() => {
-      gridEl.style.setProperty("--row-unit", "0px");
       const heights = Array.from(
         gridEl.querySelectorAll<HTMLElement>('[data-row-span="1"]')
       ).map((el) => el.offsetHeight);
@@ -2998,9 +2997,7 @@ export function ProjectList({
       <div
         ref={bentoScrollRef}
         className={`bento-scroll relative mt-1.5 min-h-0 flex-1 overflow-y-auto grid grid-cols-2 content-start gap-1.5 ${
-          activeCategory === "completed"
-            ? "auto-rows-min"
-            : "grid-flow-dense auto-rows-[minmax(var(--row-unit,56px),auto)]"
+          activeCategory === "completed" ? "auto-rows-min" : "auto-rows-auto"
         } ${isArranging ? "select-none" : ""}`}
       >
         {showAllDoneCheck && !isFocusMode && (
@@ -3270,6 +3267,10 @@ export function ProjectList({
                   handleCardPointerUpOrCancel(e, task)
                 }
                 style={{
+                  minHeight:
+                    !isCompletedTab && effectiveLayout.rowSpan === 2
+                      ? "calc(var(--row-unit, 56px) * 2 + 6px)"
+                      : undefined,
                   touchAction: canArrangeCard
                     ? "none"
                     : canSwipeCard
