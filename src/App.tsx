@@ -110,6 +110,23 @@ const ALL_DONE_CHECK_MS = 280;
 const RECENT_ADD_HIGHLIGHT_MS = 350;
 const EXTERNAL_HIGHLIGHT_MS = 1800;
 const COPY_TOAST_MS = 1400;
+const UPDATE_ERROR_MAX_CHARS = 80;
+
+function formatUpdateErrorToast(prefix: string, rawMessage?: string): string {
+  const normalized = (rawMessage ?? "").replace(/\s+/g, " ").trim();
+  if (!normalized) {
+    return prefix;
+  }
+  const chars = Array.from(normalized);
+  if (chars.length <= UPDATE_ERROR_MAX_CHARS) {
+    return `${prefix}: ${normalized}`;
+  }
+  const truncated = chars
+    .slice(0, UPDATE_ERROR_MAX_CHARS - 3)
+    .join("")
+    .trimEnd();
+  return `${prefix}: ${truncated}...`;
+}
 
 type UndoToastKind = "complete" | "delete" | "snooze" | "edit" | "move" | "star";
 
@@ -2073,12 +2090,25 @@ function App() {
         if (next.status !== "ready") {
           setRestartConfirmPending(false);
         }
-        if (next.status === "upToDate") {
-          showToast("Sudah versi terbaru");
-        } else if (next.status === "error" && next.message) {
-          showToast("Gagal cek update");
-        } else if (next.status === "available" && next.message) {
-          showToast(`Gagal mengunduh update: ${next.message}`);
+        if (morphPhaseRef.current === "open") {
+          if (next.status === "upToDate") {
+            showToast("Sudah versi terbaru");
+          } else if (next.status === "error") {
+            showToast(formatUpdateErrorToast("Gagal cek update", next.message));
+          } else if (next.status === "available" && next.message) {
+            showToast(
+              formatUpdateErrorToast("Gagal mengunduh update", next.message)
+            );
+          } else if (
+            next.status === "available" &&
+            (next as UpdateStatus & { manual?: boolean }).manual === true
+          ) {
+            showToast(
+              next.version
+                ? `Update v${next.version} tersedia`
+                : "Update baru tersedia"
+            );
+          }
         }
       }
     }).then((fn) => {
@@ -2315,8 +2345,10 @@ function App() {
 
   const handleCheckForUpdate = useCallback(() => {
     showToast("Memeriksa update...");
-    checkForUpdate().catch(() => {
-      showToast("Gagal cek update");
+    checkForUpdate().catch((err) => {
+      const msg =
+        err instanceof Error ? err.message : typeof err === "string" ? err : "";
+      showToast(formatUpdateErrorToast("Gagal cek update", msg));
     });
   }, [showToast]);
 
@@ -2366,7 +2398,9 @@ function App() {
 
   const handleDownloadUpdate = useCallback(() => {
     downloadUpdate().catch((err) => {
-      showToast(`Gagal mengunduh update: ${String(err)}`);
+      const msg =
+        err instanceof Error ? err.message : typeof err === "string" ? err : "";
+      showToast(formatUpdateErrorToast("Gagal mengunduh update", msg));
     });
   }, [showToast]);
 

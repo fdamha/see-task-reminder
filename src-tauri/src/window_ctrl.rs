@@ -99,6 +99,8 @@ pub struct UpdateStatusPayload {
     pub version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manual: Option<bool>,
 }
 
 impl Default for UpdateStatusPayload {
@@ -107,6 +109,7 @@ impl Default for UpdateStatusPayload {
             status: "idle".to_string(),
             version: None,
             message: None,
+            manual: None,
         }
     }
 }
@@ -978,6 +981,71 @@ impl Drop for UpdateOpGuard<'_> {
     }
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+const UPDATE_TOAST_ID: i32 = 105;
+const UPDATE_ERROR_MAX_CHARS: usize = 80;
+
+fn truncate_update_message(msg: &str, max_chars: usize) -> String {
+    let normalized = msg.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = normalized.chars();
+    let _: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_none() {
+        return normalized;
+    }
+    let keep = max_chars.saturating_sub(3);
+    let head: String = normalized.chars().take(keep).collect();
+    format!("{}...", head.trim_end())
+}
+
+fn format_update_error_toast(prefix: &str, msg: &str) -> String {
+    let short = truncate_update_message(msg, UPDATE_ERROR_MAX_CHARS);
+    if short.is_empty() {
+        prefix.to_string()
+    } else {
+        format!("{prefix}: {short}")
+    }
+}
+
+#[cfg(target_os = "windows")]
+#[cfg_attr(not(desktop), allow(dead_code))]
+fn show_update_toast(app: &AppHandle, body: &str) {
+    if app.state::<WindowCtrlState>().is_open() {
+        return;
+    }
+    use tauri_plugin_notification::NotificationExt;
+    let _ = app
+        .notification()
+        .builder()
+        .id(UPDATE_TOAST_ID)
+        .title("See Task Reminder")
+        .body(body)
+        .show();
+}
+
+#[cfg(not(target_os = "windows"))]
+#[allow(dead_code)]
+fn show_update_toast(_app: &AppHandle, _body: &str) {}
+
+#[cfg(desktop)]
+fn record_update_check_error(
+    app: &AppHandle,
+    silent: bool,
+    msg: String,
+) -> Result<UpdateStatusPayload, String> {
+    if !silent {
+        set_update_status(
+            app,
+            UpdateStatusPayload {
+                status: "error".to_string(),
+                version: None,
+                message: Some(msg.clone()),
+                manual: None,
+            },
+        );
+    }
+    Err(msg)
+}
+
 #[cfg(desktop)]
 async fn check_for_update_inner(
     app: &AppHandle,
@@ -1008,7 +1076,10 @@ async fn check_for_update_inner(
         return Ok(current);
     }
 
-    let updater = app.updater().map_err(|e| e.to_string())?;
+    let updater = match app.updater() {
+        Ok(u) => u,
+        Err(err) => return record_update_check_error(app, silent, err.to_string()),
+    };
     match updater.check().await {
         Ok(Some(update)) => {
             let version = update.version.clone();
@@ -1023,6 +1094,7 @@ async fn check_for_update_inner(
                 status: "available".to_string(),
                 version: Some(version),
                 message: None,
+                manual: (!silent).then_some(true),
             };
             set_update_status(app, payload.clone());
             Ok(payload)
@@ -1035,25 +1107,13 @@ async fn check_for_update_inner(
                     status: "upToDate".to_string(),
                     version: None,
                     message: None,
+                    manual: None,
                 };
                 set_update_status(app, payload.clone());
                 Ok(payload)
             }
         }
-        Err(err) => {
-            let msg = err.to_string();
-            if !silent {
-                set_update_status(
-                    app,
-                    UpdateStatusPayload {
-                        status: "error".to_string(),
-                        version: None,
-                        message: Some(msg.clone()),
-                    },
-                );
-            }
-            Err(msg)
-        }
+        Err(err) => record_update_check_error(app, silent, err.to_string()),
     }
 }
 
@@ -1098,6 +1158,7 @@ async fn download_update_inner(app: &AppHandle) -> Result<UpdateStatusPayload, S
             status: "downloading".to_string(),
             version: Some(version.clone()),
             message: None,
+            manual: None,
         },
     );
 
@@ -1112,6 +1173,7 @@ async fn download_update_inner(app: &AppHandle) -> Result<UpdateStatusPayload, S
                 status: "ready".to_string(),
                 version: Some(version),
                 message: None,
+                manual: None,
             };
             set_update_status(app, payload.clone());
             Ok(payload)
@@ -1128,6 +1190,7 @@ async fn download_update_inner(app: &AppHandle) -> Result<UpdateStatusPayload, S
                     status: "available".to_string(),
                     version: Some(version),
                     message: Some(msg.clone()),
+                    manual: None,
                 },
             );
             Err(msg)
@@ -1273,14 +1336,91 @@ fn handle_tray_menu_event(app: &AppHandle, id: &str) {
                 } else {
                     let app_clone = app.clone();
                     tauri::async_runtime::spawn(async move {
+                        let state = app_clone.state::<WindowCtrlState>();
+                        if state.update_op_in_flight.load(Ordering::SeqCst)
+                            || current_status == "downloading"
+                        {
+                            let live_status = state
+                                .update_status
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .status
+                                .clone();
+                            let msg = if live_status == "downloading"
+                                || current_status == "downloading"
+                            {
+                                "Sedang mengunduh update..."
+                            } else {
+                                "Sedang memeriksa update..."
+                            };
+                            show_update_toast(&app_clone, msg);
+                            return;
+                        }
+
                         match current_status.as_str() {
-                            "available" => {
-                                let _ = download_update_inner(&app_clone).await;
-                            }
-                            "downloading" => {}
-                            _ => {
-                                let _ = check_for_update_inner(&app_clone, false).await;
-                            }
+                            "available" => match download_update_inner(&app_clone).await {
+                                Ok(payload) => match payload.status.as_str() {
+                                    "ready" => {
+                                        let msg = match payload.version.as_deref() {
+                                            Some(v) => format!(
+                                                "Update v{v} siap · Buka panel untuk restart"
+                                            ),
+                                            None => "Update siap · Buka panel untuk restart"
+                                                .to_string(),
+                                        };
+                                        show_update_toast(&app_clone, &msg);
+                                    }
+                                    "downloading" => {
+                                        show_update_toast(
+                                            &app_clone,
+                                            "Sedang mengunduh update...",
+                                        );
+                                    }
+                                    _ => {}
+                                },
+                                Err(msg) => {
+                                    show_update_toast(
+                                        &app_clone,
+                                        &format_update_error_toast("Gagal unduh update", &msg),
+                                    );
+                                }
+                            },
+                            _ => match check_for_update_inner(&app_clone, false).await {
+                                Ok(payload) => match payload.status.as_str() {
+                                    "available" => {
+                                        let msg = match payload.version.as_deref() {
+                                            Some(v) => format!("Update v{v} tersedia"),
+                                            None => "Update baru tersedia".to_string(),
+                                        };
+                                        show_update_toast(&app_clone, &msg);
+                                    }
+                                    "upToDate" | "idle" => {
+                                        show_update_toast(&app_clone, "Sudah versi terbaru");
+                                    }
+                                    "error" => {
+                                        show_update_toast(
+                                            &app_clone,
+                                            &format_update_error_toast(
+                                                "Gagal cek update",
+                                                payload.message.as_deref().unwrap_or(""),
+                                            ),
+                                        );
+                                    }
+                                    "downloading" => {
+                                        show_update_toast(
+                                            &app_clone,
+                                            "Sedang mengunduh update...",
+                                        );
+                                    }
+                                    _ => {}
+                                },
+                                Err(msg) => {
+                                    show_update_toast(
+                                        &app_clone,
+                                        &format_update_error_toast("Gagal cek update", &msg),
+                                    );
+                                }
+                            },
                         }
                     });
                 }
@@ -2330,6 +2470,7 @@ mod tests {
                 status: "available".to_string(),
                 version: Some("0.3.0".to_string()),
                 message: None,
+                manual: None,
             }),
             "Unduh Update v0.3.0"
         );
@@ -2338,6 +2479,7 @@ mod tests {
                 status: "downloading".to_string(),
                 version: Some("0.3.0".to_string()),
                 message: None,
+                manual: None,
             }),
             "Mengunduh v0.3.0..."
         );
@@ -2346,6 +2488,7 @@ mod tests {
                 status: "ready".to_string(),
                 version: Some("0.3.0".to_string()),
                 message: None,
+                manual: None,
             }),
             "Restart untuk Update v0.3.0"
         );
@@ -2354,8 +2497,33 @@ mod tests {
                 status: "upToDate".to_string(),
                 version: None,
                 message: None,
+                manual: None,
             }),
             "Cek Update"
+        );
+    }
+
+    #[test]
+    fn truncate_and_format_update_error_toast_keeps_messages_compact() {
+        assert_eq!(
+            truncate_update_message("  network\n  timeout  ", 80),
+            "network timeout"
+        );
+        let exact_80 = "a".repeat(80);
+        assert_eq!(truncate_update_message(&exact_80, 80), exact_80);
+
+        let over_80 = "é".repeat(85);
+        let truncated = truncate_update_message(&over_80, 80);
+        assert_eq!(truncated.chars().count(), 80);
+        assert!(truncated.ends_with("..."));
+
+        assert_eq!(
+            format_update_error_toast("Gagal cek update", "   "),
+            "Gagal cek update"
+        );
+        assert_eq!(
+            format_update_error_toast("Gagal unduh update", "HTTP 502"),
+            "Gagal unduh update: HTTP 502"
         );
     }
 
