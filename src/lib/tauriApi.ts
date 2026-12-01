@@ -15,6 +15,7 @@ import type {
 
 export const MAX_TITLE_LENGTH = 1024;
 export const MAX_NOTES_LENGTH = 8192;
+export const MAX_PROJECT_TITLE_LENGTH = 100;
 
 export function clampTaskText(
   title: string,
@@ -1110,6 +1111,10 @@ export function snapResize(
     colSpan: snapAxis(startSpan.colSpan, dx, colWidth),
     rowSpan: snapAxis(startSpan.rowSpan, dy, rowUnit),
   };
+}
+
+export function createProject(title: string): Promise<AppCache> {
+  return invoke<AppCache>("create_project", { title: title.trim() });
 }
 
 export function deleteProject(projectId: string): Promise<AppCache> {

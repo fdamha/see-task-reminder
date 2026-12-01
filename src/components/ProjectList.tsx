@@ -26,6 +26,7 @@ import {
   getTaskCardColorHex,
   hashTaskId,
   MAX_NOTES_LENGTH,
+  MAX_PROJECT_TITLE_LENGTH,
   MAX_TITLE_LENGTH,
   mergeAllTabOrder,
   parseNoteInlineEdit,
@@ -83,6 +84,7 @@ interface ProjectListProps {
   onEditingDraftChange: (draft: EditingDraft | null) => void;
   onSelectCategory: (categoryId: string) => void;
   onSetProjectColor: (projectId: string, color: string | null) => void;
+  onCreateProject: (title: string) => Promise<boolean>;
   onDeleteProject: (projectId: string) => Promise<boolean>;
   onCompleteTask: (taskId: string) => void | Promise<void>;
   onUncompleteTask: (taskId: string) => void | Promise<void>;
@@ -331,6 +333,7 @@ export function ProjectList({
   onEditingDraftChange,
   onSelectCategory,
   onSetProjectColor,
+  onCreateProject,
   onDeleteProject,
   onCompleteTask,
   onUncompleteTask,
@@ -376,6 +379,15 @@ export function ProjectList({
     string | null
   >(null);
   const [isDeletingProject, setIsDeletingProject] = useState<boolean>(false);
+  const [createCategoryPopover, setCreateCategoryPopover] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+  const [newCategoryTitle, setNewCategoryTitle] = useState("");
+  const [createCategoryError, setCreateCategoryError] = useState<string | null>(
+    null
+  );
+  const [isCreatingCategory, setIsCreatingCategory] = useState<boolean>(false);
   const [inlineSubtaskTargetId, setInlineSubtaskTargetId] = useState<
     string | null
   >(null);
@@ -413,6 +425,8 @@ export function ProjectList({
   onMenuOpenChangeRef.current = onMenuOpenChange;
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const colorPopoverRef = useRef<HTMLDivElement | null>(null);
+  const createCategoryPopoverRef = useRef<HTMLDivElement | null>(null);
+  const createCategoryInputRef = useRef<HTMLInputElement | null>(null);
   const datePickerRef = useRef<HTMLDivElement | null>(null);
   const moveMenuRef = useRef<HTMLDivElement | null>(null);
   const inlineSubtaskInputRef = useRef<HTMLInputElement | null>(null);
@@ -665,6 +679,8 @@ export function ProjectList({
     if (closeOverlaysSignal > 0) {
       setContextMenu(null);
       setColorPopover(null);
+      setCreateCategoryPopover(null);
+      setCreateCategoryError(null);
       setDatePicker(null);
       setMoveMenu(null);
       setInlineSubtaskTargetId(null);
@@ -687,6 +703,8 @@ export function ProjectList({
     cancelCardDrag();
     cancelCardResize();
     setMoveMenu(null);
+    setCreateCategoryPopover(null);
+    setCreateCategoryError(null);
   }, [
     panelOpenSeq,
     activeCategory,
@@ -729,6 +747,7 @@ export function ProjectList({
       Boolean(
         contextMenu ||
           colorPopover ||
+          createCategoryPopover ||
           datePicker ||
           moveMenu ||
           inlineSubtaskTargetId ||
@@ -739,6 +758,7 @@ export function ProjectList({
   }, [
     contextMenu,
     colorPopover,
+    createCategoryPopover,
     datePicker,
     moveMenu,
     inlineSubtaskTargetId,
@@ -746,6 +766,16 @@ export function ProjectList({
     resizingPreview,
     onMenuOpenChange,
   ]);
+
+  useEffect(() => {
+    if (!createCategoryPopover) {
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      createCategoryInputRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [createCategoryPopover]);
 
   // Replay staggered card entrance only when opening the panel or switching categories.
   useEffect(() => {
@@ -766,7 +796,13 @@ export function ProjectList({
   }, [panelOpenSeq, clearParentCompletePrompt]);
 
   useEffect(() => {
-    if (!contextMenu && !colorPopover && !datePicker && !moveMenu) {
+    if (
+      !contextMenu &&
+      !colorPopover &&
+      !createCategoryPopover &&
+      !datePicker &&
+      !moveMenu
+    ) {
       return;
     }
 
@@ -790,6 +826,15 @@ export function ProjectList({
         setColorPopover(null);
       }
       if (
+        createCategoryPopover &&
+        !isCreatingCategory &&
+        createCategoryPopoverRef.current &&
+        !createCategoryPopoverRef.current.contains(target)
+      ) {
+        setCreateCategoryPopover(null);
+        setCreateCategoryError(null);
+      }
+      if (
         datePicker &&
         datePickerRef.current &&
         !datePickerRef.current.contains(target)
@@ -809,7 +854,14 @@ export function ProjectList({
     return () => {
       document.removeEventListener("pointerdown", handlePointerDown);
     };
-  }, [contextMenu, colorPopover, datePicker, moveMenu]);
+  }, [
+    contextMenu,
+    colorPopover,
+    createCategoryPopover,
+    isCreatingCategory,
+    datePicker,
+    moveMenu,
+  ]);
 
   const projectMetaMap = useMemo(() => {
     const map = new Map<
@@ -1278,12 +1330,71 @@ export function ProjectList({
   ) => {
     event.preventDefault();
     setContextMenu(null);
+    setCreateCategoryPopover(null);
+    setCreateCategoryError(null);
     setDatePicker(null);
     const popWidth = 188;
     const popHeight = 88;
     const x = Math.max(8, Math.min(event.clientX, window.innerWidth - popWidth));
     const y = Math.max(8, Math.min(event.clientY, window.innerHeight - popHeight));
     setColorPopover({ projectId, x, y });
+  };
+
+  const openCreateCategoryPopover = (
+    event: React.MouseEvent<HTMLButtonElement>
+  ) => {
+    if (isOffline || isCreatingCategory) {
+      return;
+    }
+    setContextMenu(null);
+    setColorPopover(null);
+    setDatePicker(null);
+    setMoveMenu(null);
+    if (createCategoryPopover) {
+      setCreateCategoryPopover(null);
+      setCreateCategoryError(null);
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const popWidth = 220;
+    const popHeight = 104;
+    const panelRightLimit = Math.min(window.innerWidth - 10, 368);
+    const x = Math.max(
+      8,
+      Math.min(rect.right - popWidth, panelRightLimit - popWidth - 8)
+    );
+    const belowY = rect.bottom + 4;
+    const aboveY = rect.top - popHeight - 4;
+    const y =
+      belowY + popHeight <= window.innerHeight - 8
+        ? belowY
+        : Math.max(8, Math.min(aboveY, window.innerHeight - popHeight - 8));
+    setCreateCategoryError(null);
+    setCreateCategoryPopover({ x, y });
+  };
+
+  const submitCreateCategory = async () => {
+    if (isCreatingCategory) {
+      return;
+    }
+    const trimmed = newCategoryTitle.trim();
+    if (!trimmed) {
+      setCreateCategoryError("Nama kategori tidak boleh kosong");
+      createCategoryInputRef.current?.focus();
+      return;
+    }
+    setCreateCategoryError(null);
+    setIsCreatingCategory(true);
+    try {
+      const ok = await onCreateProject(trimmed);
+      if (ok) {
+        setCreateCategoryPopover(null);
+        setNewCategoryTitle("");
+        setCreateCategoryError(null);
+      }
+    } finally {
+      setIsCreatingCategory(false);
+    }
   };
 
   const closeInlineSubtask = () => {
@@ -2719,6 +2830,26 @@ export function ProjectList({
 
         <button
           type="button"
+          onClick={openCreateCategoryPopover}
+          disabled={isOffline}
+          aria-label="Buat kategori baru"
+          aria-expanded={Boolean(createCategoryPopover)}
+          title={
+            isOffline
+              ? "Butuh koneksi untuk membuat kategori"
+              : "Buat kategori baru"
+          }
+          className={`flex w-7 flex-none items-center justify-center rounded-xl border border-white/10 py-1.5 text-sm font-semibold leading-none transition focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:cursor-not-allowed disabled:opacity-45 ${
+            createCategoryPopover
+              ? "bg-[#353840] text-[#ecece8] ring-2 ring-[#ecece8]"
+              : "bg-[#27292e] text-[#cfd4dc] hover:bg-[#353840] hover:text-[#ecece8]"
+          }`}
+        >
+          <span aria-hidden="true">+</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => onSelectCategory("completed")}
           aria-pressed={activeCategory === "completed"}
           aria-label="Completed Task"
@@ -3905,6 +4036,86 @@ export function ProjectList({
           </div>
         );
       })()}
+
+      {createCategoryPopover && (
+        <div
+          ref={createCategoryPopoverRef}
+          role="dialog"
+          aria-label="Buat kategori baru"
+          style={{
+            left: `${createCategoryPopover.x}px`,
+            top: `${createCategoryPopover.y}px`,
+          }}
+          className="fixed z-50 w-[220px] rounded-xl border border-white/10 bg-[#27292e] p-2.5 text-xs text-[#ecece8]"
+        >
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submitCreateCategory();
+            }}
+            className="flex flex-col gap-2"
+          >
+            <label
+              htmlFor="new-category-title-input"
+              className="text-[11px] font-semibold text-[#cfd4dc]"
+            >
+              Kategori baru
+            </label>
+            <input
+              ref={createCategoryInputRef}
+              id="new-category-title-input"
+              type="text"
+              maxLength={MAX_PROJECT_TITLE_LENGTH}
+              disabled={isCreatingCategory}
+              value={newCategoryTitle}
+              onChange={(event) => {
+                setNewCategoryTitle(event.target.value);
+                if (createCategoryError) {
+                  setCreateCategoryError(null);
+                }
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  if (event.repeat) {
+                    event.preventDefault();
+                    return;
+                  }
+                  event.preventDefault();
+                  event.stopPropagation();
+                  void submitCreateCategory();
+                }
+              }}
+              placeholder="Nama kategori..."
+              className="w-full rounded-lg border border-white/10 bg-[#1e1f22] px-2.5 py-1.5 text-xs text-[#ecece8] placeholder:text-[#8e939f] focus:border-[#f4d18c] focus:outline-none disabled:cursor-not-allowed disabled:opacity-55"
+            />
+            {createCategoryError && (
+              <p className="text-[10.5px] text-[#fca5a5]" role="alert">
+                {createCategoryError}
+              </p>
+            )}
+            <div className="flex items-center justify-end gap-1.5">
+              <button
+                type="button"
+                disabled={isCreatingCategory}
+                onClick={() => {
+                  setCreateCategoryPopover(null);
+                  setCreateCategoryError(null);
+                }}
+                className="rounded-lg bg-[#353840] px-2.5 py-1 text-[11px] font-medium text-[#cfd4dc] transition hover:bg-[#434856] hover:text-[#ecece8] focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={isCreatingCategory}
+                className="rounded-lg bg-[#f4d18c] px-2.5 py-1 text-[11px] font-bold text-[#1e1f22] transition hover:bg-[#ecc474] focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:cursor-not-allowed disabled:opacity-55"
+              >
+                {isCreatingCategory ? "Membuat..." : "Buat"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {colorPopover && colorTargetMeta && (() => {
         const projectTaskCount = tasks.filter(

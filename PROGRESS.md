@@ -3,8 +3,8 @@
 Update this file at the end of every execution session so the next agent (Antigravity, Claude Code, Codex) resumes without re-discovering state.
 
 ## Current Status
-- **Active Phase:** Phase 11 (v0.4.0) — 11.1–11.4b complete; executing 11.4c before combined review & manual QA for v0.4.0
-- **Next Action:** Execute Phase 11.4c (create category backend `create_project` + `+` button/popover UI)
+- **Active Phase:** Phase 11 (v0.4.0) — 11.1–11.4c complete; running combined review (`code-review` + `ponytail-review`) before manual QA & push/tag v0.4.0
+- **Next Action:** Run combined review since `af14110`, fix valid findings, and verify manually before push & tag `v0.4.0`
 
 ## Environment Check (Last Verified)
 - `git`: installed (`2.56.0`) — repo initialized with `.gitignore` and initial commit (`2bb4709`)
@@ -90,7 +90,7 @@ Update this file at the end of every execution session so the next agent (Antigr
 - [x] 11.3c Free cross-category live-preview reorder in `Semua` (`allTabOrder`, 4s Undo on grip / session Undo in Arrange Mode) + bump `0.4.0`
 - [x] 11.4a Fix drag-reorder & corner resize (`window` pointer listeners to eliminate `lostpointercapture` on DOM reorder + horizontal/vertical drop & resize fixes)
 - [x] 11.4b Subtask delete 4s Undo toast + `Ctrl+Z` panel Undo shortcut (guarded when typing)
-- [ ] 11.4c Create category (`POST /users/@me/lists` online-only `create_project` holding `sync_lock()` + `+` button/popover in category bar)
+- [x] 11.4c Create category (`POST /users/@me/lists` online-only `create_project` holding `sync_lock()` + `+` button/popover in category bar)
 
 ## Handoff Log
 - **2026-11-28:** Locked full specification via `/grill-me`, documented modular architecture in `rangkuman diskusi.md`, and created cross-agent docs (`AGENTS.md`, `CLAUDE.md`, `PROGRESS.md`).
@@ -151,3 +151,4 @@ Update this file at the end of every execution session so the next agent (Antigr
 - **2026-12-01:** Bumped application version to `0.4.0` (`package.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json`) and re-verified `cargo check`, `cargo test` (108/108), `npm run build`, and `npm test` (70/70); ready for manual check before push & tag `v0.4.0`.
 - **2026-12-01:** Completed Phase 11.4a: switched drag-reorder & corner resize in `ProjectList.tsx` to `window` pointer listeners (`attachWindowPointerListeners`, filtering `isPrimary` & `pointerId`, preserving `setPointerCapture` exclusively for card swipe) with full M1–M7 cleanup/ghost-click suppression/auto-close pause, skipped elements with active `style.transform` during hit-tests to avoid FLIP oscillation, replaced `clientY` drop edge in `resolveCardDropTarget` with index-based `"after"`/`"before"`, and added `computeMoveTargetForCardDrop` index-edge unit tests (`tests/frontend-helpers.test.ts`). Verified `npm run build` and `npm test` (71/71) passing.
 - **2026-12-01:** Completed Phase 11.4b: verified V1 and updated `delete_task_in_dir_with` (`google_api.rs`) to treat remote `ApiError::NotFound` (404) as success (+ `delete_task_treats_not_found_as_success` test); routed `handleDeleteSubtask` in `App.tsx` through the unified 4s Undo toast (`"Subtask dihapus"`, `commitDeleteTask`); added `{ type: "undo" }` (`Ctrl+Z`/`Meta+Z`, guarded against typing/palette/QuickCapture/Arrange/Shift/Alt/repeat, only calling `preventDefault` when a toast is active) to `resolvePanelShortcut` (`tauriApi.ts`, `App.tsx`, `tests/frontend-helpers.test.ts`). Verified `cargo check`, `cargo test` (109/109), `npm run build`, and `npm test` (71/71) passing.
+- **2026-12-01:** Completed Phase 11.4c: added atomic `add_project_to_cache_in_dir` (append at end + id dedup + reset `auth_expired`) in `storage.rs`, online-only `create_project` (`POST /users/@me/lists`, `sync_lock()`, `with_auth_retry`, `trim()` & `chars().count() <= 100` validation + Rust unit test) in `google_api.rs`, registered in `lib.rs`, added `createProject` in `tauriApi.ts`, wired `handleCreateProject` (`applyCache` before `handleSelectCategory`) in `App.tsx`, and added the `+` button outside `categoryScrollRef` (disabled offline) + `368px`-clamped Dark Bento popover (DOM-only focus, `isCreating`/`repeat` guard, retry preservation, Layer 1 Esc/auto-close integration) in `ProjectList.tsx`. Verified `cargo check`, `cargo test` (110/110), `npm run build`, and `npm test` (71/71) passing.

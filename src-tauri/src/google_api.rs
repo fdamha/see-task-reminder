@@ -19,6 +19,7 @@ const TASKS_BASE_URL: &str = "https://tasks.googleapis.com/tasks/v1";
 const UNTITLED_FALLBACK: &str = "(Tanpa judul)";
 const MAX_PAGES: usize = 50;
 const COMPLETED_AUTO_DELETE_DAYS: i64 = 7;
+const MAX_PROJECT_TITLE_CHARS: usize = 100;
 
 static HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 static SYNC_LOCK: OnceLock<tauri::async_runtime::Mutex<()>> = OnceLock::new();
@@ -98,6 +99,11 @@ struct GoogleTaskListsResponse {
 struct GoogleTaskList {
     id: Option<String>,
     title: Option<String>,
+}
+
+#[derive(Serialize)]
+struct CreateTaskListPayload<'a> {
+    title: &'a str,
 }
 
 #[derive(Deserialize)]
@@ -240,6 +246,14 @@ pub fn classify_http_error(status: StatusCode, body: &str) -> ApiError {
     }
 }
 
+fn map_google_task_list(item: GoogleTaskList) -> Option<Project> {
+    let id = non_empty_trimmed(item.id.as_deref())?;
+    Some(Project {
+        id,
+        title: title_or_fallback(item.title.as_deref()),
+    })
+}
+
 fn parse_task_lists_page(body: &str) -> Result<(Vec<Project>, Option<String>), ApiError> {
     let page: GoogleTaskListsResponse = serde_json::from_str(body)
         .map_err(|_| ApiError::Other("Respons daftar Task Lists Google tidak valid.".to_string()))?;
@@ -247,13 +261,7 @@ fn parse_task_lists_page(body: &str) -> Result<(Vec<Project>, Option<String>), A
     let projects = page
         .items
         .into_iter()
-        .filter_map(|item| {
-            let id = non_empty_trimmed(item.id.as_deref())?;
-            Some(Project {
-                id,
-                title: title_or_fallback(item.title.as_deref()),
-            })
-        })
+        .filter_map(map_google_task_list)
         .collect();
 
     Ok((projects, non_empty_trimmed(page.next_page_token.as_deref())))
@@ -573,6 +581,39 @@ pub(crate) async fn delete_task_remote(
         return Err(classify_http_error(status, &body));
     }
     Ok(())
+}
+
+pub(crate) async fn create_task_list_remote(
+    token: &str,
+    title: &str,
+) -> Result<Project, ApiError> {
+    let url = Url::parse(&format!("{TASKS_BASE_URL}/users/@me/lists"))
+        .map_err(|_| ApiError::Other("URL Task Lists Google tidak valid.".to_string()))?;
+    let payload = CreateTaskListPayload { title };
+
+    let response = http_client()
+        .post(url)
+        .bearer_auth(token)
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| ApiError::Network(format!("Gagal membuat kategori di Google: {e}")))?;
+
+    let status = response.status();
+    let body = response
+        .text()
+        .await
+        .map_err(|e| ApiError::Network(format!("Gagal membaca respons kategori baru: {e}")))?;
+
+    if !status.is_success() {
+        return Err(classify_http_error(status, &body));
+    }
+
+    let created: GoogleTaskList = serde_json::from_str(&body)
+        .map_err(|_| ApiError::Other("Respons kategori baru Google tidak valid.".to_string()))?;
+
+    map_google_task_list(created)
+        .ok_or_else(|| ApiError::Other("Respons kategori baru Google tidak memiliki ID.".to_string()))
 }
 
 pub(crate) async fn delete_task_list_remote(
@@ -2051,6 +2092,44 @@ pub async fn delete_task(project_id: String, task_id: String) -> Result<WriteRes
             let pid = pid.clone();
             let tid = tid.clone();
             async move { delete_task_remote(&token, &pid, &tid).await }
+        })
+        .await
+    })
+    .await
+}
+
+async fn create_project_in_dir_with<F, Fut>(
+    dir: &Path,
+    title: &str,
+    create_remote: F,
+) -> Result<AppCache, String>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: Future<Output = Result<Project, ApiError>>,
+{
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        return Err("Nama kategori tidak boleh kosong.".to_string());
+    }
+    if trimmed.chars().count() > MAX_PROJECT_TITLE_CHARS {
+        return Err(format!(
+            "Nama kategori maksimal {MAX_PROJECT_TITLE_CHARS} karakter."
+        ));
+    }
+    let project = create_remote(trimmed.to_string())
+        .await
+        .map_err(|err| err.to_string())?;
+    storage::add_project_to_cache_in_dir(dir, project)
+}
+
+#[tauri::command]
+pub async fn create_project(title: String) -> Result<AppCache, String> {
+    let _sync_guard = sync_lock().lock().await;
+    let dir = storage::app_data_dir()?;
+    create_project_in_dir_with(&dir, &title, |trimmed_title| async move {
+        with_auth_retry(move |token| {
+            let trimmed_title = trimmed_title.clone();
+            async move { create_task_list_remote(&token, &trimmed_title).await }
         })
         .await
     })
@@ -3934,6 +4013,80 @@ mod tests {
         assert!(net_err.starts_with("NETWORK_ERROR:"));
         let untouched_after_net = storage::load_cache_from_dir(&dir).expect("load cache");
         assert_eq!(untouched_after_net, seed);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn create_project_validates_appends_and_preserves_cache_on_error() {
+        let dir = make_temp_dir("create_project");
+        let seed = AppCache {
+            projects: vec![
+                Project {
+                    id: "list-1".to_string(),
+                    title: "Kerja".to_string(),
+                },
+                Project {
+                    id: "list-2".to_string(),
+                    title: "Pribadi".to_string(),
+                },
+            ],
+            auth_expired: true,
+            ..AppCache::default()
+        };
+        storage::save_cache_to_dir(&dir, &seed).expect("save seed");
+
+        // 1. Empty / whitespace rejected without calling remote.
+        let empty_err = tauri::async_runtime::block_on(create_project_in_dir_with(
+            &dir,
+            "   \t\n ",
+            |_| async { panic!("remote must not be called for empty title") },
+        ))
+        .expect_err("empty title must fail");
+        assert_eq!(empty_err, "Nama kategori tidak boleh kosong.");
+
+        // 2. >100 chars (including multibyte emoji) rejected without calling remote.
+        let too_long_emoji = "🔥".repeat(MAX_PROJECT_TITLE_CHARS + 1);
+        let long_err = tauri::async_runtime::block_on(create_project_in_dir_with(
+            &dir,
+            &too_long_emoji,
+            |_| async { panic!("remote must not be called when exceeding 100 chars") },
+        ))
+        .expect_err("101 chars must fail");
+        assert!(long_err.contains("100"));
+
+        // 3. Network error leaves cache unchanged and creates no OfflineOp.
+        let net_err = tauri::async_runtime::block_on(create_project_in_dir_with(
+            &dir,
+            "Proyek Baru",
+            |_| async { Err(ApiError::Network("offline".to_string())) },
+        ))
+        .expect_err("network error must fail");
+        assert!(net_err.starts_with("NETWORK_ERROR:"));
+        let after_net = storage::load_cache_from_dir(&dir).expect("load cache");
+        assert_eq!(after_net, seed);
+        assert!(after_net.offline_queue.is_empty());
+
+        // 4. Success trims input, accepts 100 multibyte chars, appends at end, and clears auth_expired.
+        let exact_100_emoji = "🔥".repeat(MAX_PROJECT_TITLE_CHARS);
+        let padded_title = format!("  {exact_100_emoji}  ");
+        let ok_cache = tauri::async_runtime::block_on(create_project_in_dir_with(
+            &dir,
+            &padded_title,
+            |sent_title| async move {
+                assert_eq!(sent_title.chars().count(), MAX_PROJECT_TITLE_CHARS);
+                Ok(Project {
+                    id: "list-3".to_string(),
+                    title: sent_title,
+                })
+            },
+        ))
+        .expect("100 chars must succeed");
+        assert_eq!(ok_cache.projects.len(), 3);
+        assert_eq!(ok_cache.projects[0].id, "list-1");
+        assert_eq!(ok_cache.projects[1].id, "list-2");
+        assert_eq!(ok_cache.projects[2].id, "list-3");
+        assert!(!ok_cache.auth_expired);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

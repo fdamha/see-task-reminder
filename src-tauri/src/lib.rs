@@ -70,6 +70,7 @@ pub fn run() {
             google_api::complete_task,
             google_api::uncomplete_task,
             google_api::delete_task,
+            google_api::create_project,
             google_api::delete_project,
             google_api::retry_failed_ops,
             google_api::discard_failed_ops,

@@ -16,6 +16,7 @@ import {
   computeSnoozeDueDate,
   countActiveTasks,
   countCompletedStats,
+  createProject,
   createTask,
   deleteProject,
   deleteTask,
@@ -1918,6 +1919,44 @@ function App() {
     [applyCache]
   );
 
+  const handleCreateProject = useCallback(
+    async (title: string): Promise<boolean> => {
+      setErrorMessage(null);
+      const prevIds = new Set(
+        (cacheRef.current?.projects ?? []).map((project) => project.id)
+      );
+      try {
+        const updated = await createProject(title);
+        if (!isMountedRef.current) {
+          return true;
+        }
+        applyCache(updated);
+        setIsOffline(false);
+        const created =
+          updated.projects.find((project) => !prevIds.has(project.id)) ??
+          updated.projects[updated.projects.length - 1];
+        if (created) {
+          handleSelectCategory(created.id);
+        }
+        showToast("Kategori dibuat");
+        flushPendingSync();
+        return true;
+      } catch (err) {
+        if (isMountedRef.current) {
+          handleApiError("Gagal membuat kategori", err);
+        }
+        return false;
+      }
+    },
+    [
+      applyCache,
+      flushPendingSync,
+      handleApiError,
+      handleSelectCategory,
+      showToast,
+    ]
+  );
+
   const handleDeleteProject = useCallback(
     async (projectId: string): Promise<boolean> => {
       setErrorMessage(null);
@@ -3602,6 +3641,7 @@ function App() {
               closeOverlaysSignal={closeOverlaysSignal}
               onSelectCategory={handleSelectCategory}
               onSetProjectColor={handleSetProjectColor}
+              onCreateProject={handleCreateProject}
               onDeleteProject={handleDeleteProject}
               isOffline={isOffline}
               isFocusMode={isFocusMode}

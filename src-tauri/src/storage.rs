@@ -4,7 +4,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use crate::models::{AppCache, CardLayout, FailedOp, OfflineOp, TaskItem};
+use crate::models::{AppCache, CardLayout, FailedOp, OfflineOp, Project, TaskItem};
 
 const APP_DIR_NAME: &str = "SeeTaskReminder";
 const CACHE_FILE_NAME: &str = "cache.json";
@@ -804,6 +804,18 @@ fn op_references_project(op: &OfflineOp, project_id: &str) -> bool {
         | OfflineOp::DeleteTask { project_id: pid, .. }
         | OfflineOp::UpdateTask { project_id: pid, .. } => pid == project_id,
     }
+}
+
+pub fn add_project_to_cache_in_dir(dir: &Path, project: Project) -> Result<AppCache, String> {
+    update_cache_in_dir(dir, |cache| {
+        if let Some(existing) = cache.projects.iter_mut().find(|p| p.id == project.id) {
+            existing.title = project.title;
+        } else {
+            // Append at the end so existing fallback index-based colors do not shift.
+            cache.projects.push(project);
+        }
+        cache.auth_expired = false;
+    })
 }
 
 pub fn remove_project_from_cache_in_dir(
