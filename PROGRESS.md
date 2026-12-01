@@ -3,8 +3,8 @@
 Update this file at the end of every execution session so the next agent (Antigravity, Claude Code, Codex) resumes without re-discovering state.
 
 ## Current Status
-- **Active Phase:** Phase 11 (v0.4.0) — 11.3c complete; next combined review + bump `0.4.0`
-- **Next Action:** Run `code-review` + `ponytail-review` since `c27c40c`, fix findings, and bump version to `0.4.0`
+- **Active Phase:** Phase 11 (v0.4.0) — Complete (`0.4.0` bumped & verified)
+- **Next Action:** Review commits since `c27c40c` and push & tag `v0.4.0` when ready
 
 ## Environment Check (Last Verified)
 - `git`: installed (`2.56.0`) — repo initialized with `.gitignore` and initial commit (`2bb4709`)
@@ -145,3 +145,4 @@ Update this file at the end of every execution session so the next agent (Antigr
 - **2026-12-01:** Completed Phase 11.3b: added Arrange-Mode-only bottom-right corner snap-drag resize handle (`setPointerCapture`, `snapResize`, keyboard arrows, WCAG AA `#1e1f22` preview highlight, pauses wiggle during drag) with local `resizingPreview` state and single `onSetCardLayout` commit on `pointerup` in `ProjectList.tsx`. Verified `npm run build` and `npm test` (69/69) passing.
 - **2026-12-01:** Completed Phase 11.3c: applied `mergeAllTabOrder` on the `Semua` tab with unified live-preview reorder (`liveOrderIds` + `reorderIds`, no ambiguous before/after lines in `grid-flow-dense`, pausing wiggle on dragged card, category-tile drops still calling Google `move_task`, grip drops using 4s Undo toast and Arrange Mode drops feeding session Undo) plus unit tests (`ProjectList.tsx`, `App.tsx`, `tauriApi.ts`, `tests/frontend-helpers.test.ts`). Verified `npm run build` and `npm test` (70/70) passing.
 - **2026-12-01:** Phase 11 review fixes (`code-review` Standards + Spec since `c27c40c` + `ponytail-review`): extracted `enqueueLayoutSave` in `App.tsx` merging only owned UI fields (`cardLayouts`/`allTabOrder`, plus `projectColors`/`starredTaskIds`) without overwriting newer synced `tasks`, guarded `runSync` against in-flight layout saves and deferred sync during Arrange Mode (`isArrangingRef`), fixed Reset-then-Undo `arrangeSnapshotRef` lifecycle, awaited `current.onUndo()` before `flushPendingSync()`, added `manual?: boolean` to `UpdateStatus` (`tauriApi.ts`); gated FLIP `liveOrderChanged` on `!isArranging`, removed 28px live-swap ping-pong, added `(event.buttons & 1) === 0` + task-vanish/Arrange-exit drag cleanup, added `pointer-events-none` on hidden card action overlay buttons, and added `showSkeleton`/`visibleCards.length === 0` to `--row-unit` deps (`ProjectList.tsx`); separated `"idle"` busy toast in `window_ctrl.rs`; made missing-task `set_card_layout_in_dir` a no-op and aligned orphan-subtask top-level detection in `storage.rs`. Verified `cargo check`, `cargo test` (108/108), `npm run build`, and `npm test` (70/70) passing.
+- **2026-12-01:** Bumped application version to `0.4.0` (`package.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json`) and re-verified `cargo check`, `cargo test` (108/108), `npm run build`, and `npm test` (70/70); ready for manual check before push & tag `v0.4.0`.
