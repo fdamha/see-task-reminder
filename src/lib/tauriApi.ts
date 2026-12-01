@@ -4,6 +4,7 @@ import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import type {
   AppCache,
   AuthStatus,
+  CardLayout,
   FailedOp,
   OfflineOp,
   Project,
@@ -959,6 +960,113 @@ export function toggleStarTaskIds(
     };
   }
   return { nextIds: unique, evictedId: null, isStarred: true };
+}
+
+export function setCardLayout(
+  tabKey: string,
+  taskId: string,
+  layout: CardLayout | null
+): Promise<AppCache> {
+  return invoke<AppCache>("set_card_layout", { tabKey, taskId, layout });
+}
+
+export function setBentoLayoutState(params: {
+  tabKey?: string | null;
+  cardLayouts?: Record<string, CardLayout> | null;
+  allTabOrder?: string[] | null;
+}): Promise<AppCache> {
+  return invoke<AppCache>("set_bento_layout_state", {
+    tabKey: params.tabKey ?? null,
+    cardLayouts: params.cardLayouts ?? null,
+    allTabOrder: params.allTabOrder ?? null,
+  });
+}
+
+function clampSpan(value: number): 1 | 2 {
+  if (!Number.isFinite(value)) {
+    return 1;
+  }
+  return Math.round(value) >= 2 ? 2 : 1;
+}
+
+export function clampCardLayout(layout: {
+  colSpan: number;
+  rowSpan: number;
+}): CardLayout {
+  return {
+    colSpan: clampSpan(layout.colSpan),
+    rowSpan: clampSpan(layout.rowSpan),
+  };
+}
+
+export function getEffectiveCardLayout(
+  task: Pick<TaskItem, "id" | "notes">,
+  tabKey: string,
+  cardLayouts?: Record<string, Record<string, CardLayout>>
+): CardLayout {
+  const saved = cardLayouts?.[tabKey]?.[task.id];
+  if (saved) {
+    return clampCardLayout(saved);
+  }
+  const hasNotes = Boolean(task.notes && task.notes.trim().length > 0);
+  return { colSpan: hasNotes ? 2 : 1, rowSpan: 1 };
+}
+
+export function mergeAllTabOrder(
+  allTabOrder: string[] | undefined,
+  visibleIds: string[]
+): string[] {
+  if (!allTabOrder || allTabOrder.length === 0) {
+    return visibleIds.slice();
+  }
+  const visibleSet = new Set(visibleIds);
+  const knownInOrder: string[] = [];
+  const knownSet = new Set<string>();
+  for (const id of allTabOrder) {
+    if (visibleSet.has(id) && !knownSet.has(id)) {
+      knownSet.add(id);
+      knownInOrder.push(id);
+    }
+  }
+  const unknownIds = visibleIds.filter((id) => !knownSet.has(id));
+  return [...unknownIds, ...knownInOrder];
+}
+
+export function computeRowUnit(heights: number[]): number {
+  let minHeight = Infinity;
+  for (const h of heights) {
+    if (Number.isFinite(h) && h > 0 && h < minHeight) {
+      minHeight = h;
+    }
+  }
+  if (!Number.isFinite(minHeight)) {
+    return 56;
+  }
+  return Math.min(80, Math.max(48, minHeight));
+}
+
+function snapAxis(start: 1 | 2, delta: number, unitSize: number): 1 | 2 {
+  const clampedStart = clampSpan(start);
+  if (!Number.isFinite(delta) || !Number.isFinite(unitSize) || unitSize <= 0) {
+    return clampedStart;
+  }
+  const ratio = delta / unitSize;
+  const step =
+    ratio >= 0 ? Math.floor(ratio + 0.5) : -Math.floor(-ratio + 0.5);
+  return clampSpan(clampedStart + step);
+}
+
+export function snapResize(
+  startSpan: CardLayout,
+  dx: number,
+  dy: number,
+  colWidth: number,
+  rowUnit: number
+): CardLayout {
+  return {
+    colSpan: snapAxis(startSpan.colSpan, dx, colWidth),
+    rowSpan: snapAxis(startSpan.rowSpan, dy, rowUnit),
+  };
 }
 
 export function deleteProject(projectId: string): Promise<AppCache> {

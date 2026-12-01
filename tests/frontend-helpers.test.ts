@@ -3,9 +3,11 @@ import { describe, it } from "node:test";
 import {
   applyMoveTaskToList,
   buildCalendarMonthGrid,
+  clampCardLayout,
   clampTaskText,
   computeAdjacentReorderTarget,
   computeMoveTargetForCardDrop,
+  computeRowUnit,
   computeSnoozeDueDate,
   countActiveTasks,
   countCompletedStats,
@@ -20,6 +22,7 @@ import {
   formatMonthYearId,
   formatPickedDateToastLabel,
   getActiveHashAutocomplete,
+  getEffectiveCardLayout,
   getFailedTaskIds,
   getNotchUrgency,
   getTaskCardColorHex,
@@ -27,6 +30,7 @@ import {
   hasActiveDraftOrTyping,
   MAX_NOTES_LENGTH,
   MAX_TITLE_LENGTH,
+  mergeAllTabOrder,
   parseCommandPaletteQuery,
   parseNoteInlineEdit,
   parseNoteQuickAdd,
@@ -43,6 +47,7 @@ import {
   resolveSwipeAction,
   shiftCalendarMonth,
   shouldPauseAutoClose,
+  snapResize,
   toggleStarTaskIds,
   transitionMorphPhase,
 } from "../src/lib/tauriApi.ts";
@@ -1627,6 +1632,113 @@ describe("move & reorder helpers", () => {
         ["p2-y", "p2"],
         ["p1-b", "p3"],
       ]
+    );
+  });
+});
+
+describe("bento layout helpers", () => {
+  it("clampCardLayout clamps colSpan and rowSpan to 1..2", () => {
+    assert.deepEqual(clampCardLayout({ colSpan: 0, rowSpan: -2 }), {
+      colSpan: 1,
+      rowSpan: 1,
+    });
+    assert.deepEqual(clampCardLayout({ colSpan: 3, rowSpan: 5 }), {
+      colSpan: 2,
+      rowSpan: 2,
+    });
+    assert.deepEqual(clampCardLayout({ colSpan: Number.NaN, rowSpan: 2 }), {
+      colSpan: 1,
+      rowSpan: 2,
+    });
+  });
+
+  it("getEffectiveCardLayout resolves per-tab overrides and falls back to G5 defaults", () => {
+    const noteTask = makeTask({ id: "n1", notes: "  Detail catatan  " });
+    const emptyNoteTodo = makeTask({ id: "t1", notes: "   " });
+    const plainTodo = makeTask({ id: "t2", notes: null });
+
+    assert.deepEqual(getEffectiveCardLayout(noteTask, "all"), {
+      colSpan: 2,
+      rowSpan: 1,
+    });
+    assert.deepEqual(getEffectiveCardLayout(emptyNoteTodo, "all"), {
+      colSpan: 1,
+      rowSpan: 1,
+    });
+    assert.deepEqual(getEffectiveCardLayout(plainTodo, "all"), {
+      colSpan: 1,
+      rowSpan: 1,
+    });
+
+    const cardLayouts = {
+      all: { t2: { colSpan: 2 as const, rowSpan: 2 as const } },
+      p1: { t2: { colSpan: 1 as const, rowSpan: 2 as const } },
+    };
+    assert.deepEqual(getEffectiveCardLayout(plainTodo, "all", cardLayouts), {
+      colSpan: 2,
+      rowSpan: 2,
+    });
+    assert.deepEqual(getEffectiveCardLayout(plainTodo, "p1", cardLayouts), {
+      colSpan: 1,
+      rowSpan: 2,
+    });
+    assert.deepEqual(getEffectiveCardLayout(plainTodo, "p2", cardLayouts), {
+      colSpan: 1,
+      rowSpan: 1,
+    });
+  });
+
+  it("mergeAllTabOrder returns visibleIds when empty, places new tasks at top, ignores missing, and dedups", () => {
+    assert.deepEqual(mergeAllTabOrder(undefined, ["a", "b", "c"]), ["a", "b", "c"]);
+    assert.deepEqual(mergeAllTabOrder([], ["a", "b", "c"]), ["a", "b", "c"]);
+
+    assert.deepEqual(
+      mergeAllTabOrder(
+        ["c", "deleted", "a", "c"],
+        ["new-1", "a", "new-2", "b", "c"]
+      ),
+      ["new-1", "new-2", "b", "c", "a"]
+    );
+  });
+
+  it("computeRowUnit takes smallest positive valid height, clamps 48..80, and falls back to 56", () => {
+    assert.equal(computeRowUnit([]), 56);
+    assert.equal(computeRowUnit([0, -10, Number.NaN]), 56);
+    assert.equal(computeRowUnit([30, 62]), 48);
+    assert.equal(computeRowUnit([95, 110]), 80);
+    assert.equal(computeRowUnit([72, 54, 68]), 54);
+  });
+
+  it("snapResize snaps at half-cell thresholds and clamps to 1..2", () => {
+    const colW = 170;
+    const rowU = 56;
+
+    // 1x1 expanding right/down
+    assert.deepEqual(
+      snapResize({ colSpan: 1, rowSpan: 1 }, 84, 27, colW, rowU),
+      { colSpan: 1, rowSpan: 1 }
+    );
+    assert.deepEqual(
+      snapResize({ colSpan: 1, rowSpan: 1 }, 85, 28, colW, rowU),
+      { colSpan: 2, rowSpan: 2 }
+    );
+    assert.deepEqual(
+      snapResize({ colSpan: 1, rowSpan: 1 }, 500, 500, colW, rowU),
+      { colSpan: 2, rowSpan: 2 }
+    );
+
+    // 2x2 shrinking left/up
+    assert.deepEqual(
+      snapResize({ colSpan: 2, rowSpan: 2 }, -84, -27, colW, rowU),
+      { colSpan: 2, rowSpan: 2 }
+    );
+    assert.deepEqual(
+      snapResize({ colSpan: 2, rowSpan: 2 }, -85, -28, colW, rowU),
+      { colSpan: 1, rowSpan: 1 }
+    );
+    assert.deepEqual(
+      snapResize({ colSpan: 2, rowSpan: 2 }, -500, -500, colW, rowU),
+      { colSpan: 1, rowSpan: 1 }
     );
   });
 });

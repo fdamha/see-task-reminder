@@ -1,10 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use crate::models::{AppCache, FailedOp, OfflineOp, TaskItem};
+use crate::models::{AppCache, CardLayout, FailedOp, OfflineOp, TaskItem};
 
 const APP_DIR_NAME: &str = "SeeTaskReminder";
 const CACHE_FILE_NAME: &str = "cache.json";
@@ -56,17 +56,27 @@ pub fn save_cache_to_dir(dir: &Path, cache: &AppCache) -> Result<(), String> {
     write_cache_unlocked(dir, cache)
 }
 
-pub fn update_cache_in_dir<F>(dir: &Path, mutate: F) -> Result<AppCache, String>
+fn try_update_cache_in_dir<F>(dir: &Path, mutate: F) -> Result<AppCache, String>
 where
-    F: FnOnce(&mut AppCache),
+    F: FnOnce(&mut AppCache) -> Result<(), String>,
 {
     let _guard = CACHE_WRITE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut cache = load_cache_from_dir(dir)?;
-    mutate(&mut cache);
+    mutate(&mut cache)?;
     write_cache_unlocked(dir, &cache)?;
     Ok(cache)
+}
+
+pub fn update_cache_in_dir<F>(dir: &Path, mutate: F) -> Result<AppCache, String>
+where
+    F: FnOnce(&mut AppCache),
+{
+    try_update_cache_in_dir(dir, |cache| {
+        mutate(cache);
+        Ok(())
+    })
 }
 
 pub fn update_cache_auth_expired_in_dir(dir: &Path, expired: bool) -> Result<(), String> {
@@ -652,7 +662,7 @@ pub fn cancel_offline_create_in_dir(
         purge_task_refs_from_failed(&mut cache.failed_ops, task_id);
     }
     remove_task_and_children(&mut cache.tasks, task_id);
-    prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
+    prune_local_ui_state(&mut cache);
     write_cache_unlocked(dir, &cache)?;
     Ok(Some(cache))
 }
@@ -746,7 +756,7 @@ pub fn discard_failed_ops_in_dir(dir: &Path) -> Result<AppCache, String> {
                 remove_task_and_children(&mut cache.tasks, &temp_id);
             }
         }
-        prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
+        prune_local_ui_state(cache);
     })
 }
 
@@ -805,6 +815,7 @@ pub fn remove_project_from_cache_in_dir(
         cache.tasks.retain(|t| t.project_id != project_id);
         cache.project_colors.remove(project_id);
         cache.expanded_projects.remove(project_id);
+        cache.card_layouts.remove(project_id);
         cache
             .offline_queue
             .retain(|op| !op_references_project(op, project_id));
@@ -814,7 +825,7 @@ pub fn remove_project_from_cache_in_dir(
         if cache.last_used_project_id.as_deref() == Some(project_id) {
             cache.last_used_project_id = cache.projects.first().map(|p| p.id.clone());
         }
-        prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
+        prune_local_ui_state(cache);
         cache.auth_expired = false;
     })
 }
@@ -854,6 +865,175 @@ pub fn remap_starred_task_id(starred: &mut Vec<String>, temp_id: &str, real_id: 
 
 pub fn prune_starred_task_ids(starred: &mut Vec<String>, tasks: &[TaskItem]) {
     starred.retain(|id| tasks.iter().any(|t| t.id == *id && !t.completed));
+}
+
+pub fn clamp_card_layout(layout: CardLayout) -> CardLayout {
+    CardLayout {
+        col_span: layout.col_span.clamp(1, 2),
+        row_span: layout.row_span.clamp(1, 2),
+    }
+}
+
+pub fn prune_local_ui_state(cache: &mut AppCache) {
+    prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
+
+    let top_level_ids: HashSet<&str> = cache
+        .tasks
+        .iter()
+        .filter(|t| t.parent_id.is_none())
+        .map(|t| t.id.as_str())
+        .collect();
+    let project_ids: HashSet<&str> = cache.projects.iter().map(|p| p.id.as_str()).collect();
+
+    cache.card_layouts.retain(|tab_key, tab_map| {
+        if tab_key != "all" && !project_ids.contains(tab_key.as_str()) {
+            return false;
+        }
+        tab_map.retain(|task_id, _| top_level_ids.contains(task_id.as_str()));
+        !tab_map.is_empty()
+    });
+
+    let mut seen = HashSet::new();
+    cache
+        .all_tab_order
+        .retain(|id| top_level_ids.contains(id.as_str()) && seen.insert(id.clone()));
+}
+
+pub fn remap_local_ui_state_task_id(cache: &mut AppCache, old_id: &str, new_id: &str) {
+    if old_id == new_id {
+        return;
+    }
+    remap_starred_task_id(&mut cache.starred_task_ids, old_id, new_id);
+
+    for tab_map in cache.card_layouts.values_mut() {
+        if let Some(layout) = tab_map.remove(old_id) {
+            tab_map.entry(new_id.to_string()).or_insert(layout);
+        }
+    }
+
+    let mut changed = false;
+    for id in cache.all_tab_order.iter_mut() {
+        if id == old_id {
+            *id = new_id.to_string();
+            changed = true;
+        }
+    }
+    if changed {
+        let mut seen = HashSet::new();
+        cache.all_tab_order.retain(|id| seen.insert(id.clone()));
+    }
+}
+
+pub fn carry_over_card_layout_on_category_move(
+    cache: &mut AppCache,
+    old_project_id: &str,
+    new_project_id: &str,
+    old_task_id: &str,
+    new_task_id: &str,
+) {
+    if old_project_id == new_project_id {
+        return;
+    }
+    let moved_layout = if let Some(old_tab) = cache.card_layouts.get_mut(old_project_id) {
+        let removed = old_tab.remove(old_task_id);
+        if old_tab.is_empty() {
+            cache.card_layouts.remove(old_project_id);
+        }
+        removed
+    } else {
+        None
+    };
+    if let Some(layout) = moved_layout {
+        cache
+            .card_layouts
+            .entry(new_project_id.to_string())
+            .or_default()
+            .entry(new_task_id.to_string())
+            .or_insert(layout);
+    }
+}
+
+fn is_valid_tab_key(cache: &AppCache, tab_key: &str) -> bool {
+    !tab_key.is_empty() && (tab_key == "all" || cache.projects.iter().any(|p| p.id == tab_key))
+}
+
+pub fn set_card_layout_in_dir(
+    dir: &Path,
+    tab_key: String,
+    task_id: String,
+    layout: Option<CardLayout>,
+) -> Result<AppCache, String> {
+    let tab_key = tab_key.trim().to_string();
+    let task_id = task_id.trim().to_string();
+    try_update_cache_in_dir(dir, |cache| {
+        if !is_valid_tab_key(cache, &tab_key) {
+            return Err(format!("Invalid layout tab key: {tab_key}"));
+        }
+        let is_valid_top_level = !task_id.is_empty()
+            && cache
+                .tasks
+                .iter()
+                .any(|t| t.id == task_id && t.parent_id.is_none());
+        if !is_valid_top_level {
+            return Err(format!(
+                "Invalid or non-top-level task for layout: {task_id}"
+            ));
+        }
+
+        match layout {
+            Some(next) => {
+                cache
+                    .card_layouts
+                    .entry(tab_key)
+                    .or_default()
+                    .insert(task_id, clamp_card_layout(next));
+            }
+            None => {
+                if let Some(tab_map) = cache.card_layouts.get_mut(&tab_key) {
+                    tab_map.remove(&task_id);
+                    if tab_map.is_empty() {
+                        cache.card_layouts.remove(&tab_key);
+                    }
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
+pub fn set_bento_layout_state_in_dir(
+    dir: &Path,
+    tab_key: Option<String>,
+    card_layouts: Option<HashMap<String, CardLayout>>,
+    all_tab_order: Option<Vec<String>>,
+) -> Result<AppCache, String> {
+    try_update_cache_in_dir(dir, |cache| {
+        if let Some(layouts_map) = card_layouts {
+            let key = tab_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "tabKey is required when updating cardLayouts".to_string())?
+                .to_string();
+            if !is_valid_tab_key(cache, &key) {
+                return Err(format!("Invalid layout tab key: {key}"));
+            }
+            if layouts_map.is_empty() {
+                cache.card_layouts.remove(&key);
+            } else {
+                let clamped: HashMap<String, CardLayout> = layouts_map
+                    .into_iter()
+                    .map(|(tid, layout)| (tid, clamp_card_layout(layout)))
+                    .collect();
+                cache.card_layouts.insert(key, clamped);
+            }
+        }
+        if let Some(order) = all_tab_order {
+            cache.all_tab_order = order;
+        }
+        prune_local_ui_state(cache);
+        Ok(())
+    })
 }
 
 pub fn set_starred_task_ids_in_dir(
@@ -938,6 +1118,26 @@ pub fn set_starred_task_ids(task_ids: Vec<String>) -> Result<AppCache, String> {
     set_starred_task_ids_in_dir(&dir, task_ids)
 }
 
+#[tauri::command]
+pub fn set_card_layout(
+    tab_key: String,
+    task_id: String,
+    layout: Option<CardLayout>,
+) -> Result<AppCache, String> {
+    let dir = app_data_dir()?;
+    set_card_layout_in_dir(&dir, tab_key, task_id, layout)
+}
+
+#[tauri::command]
+pub fn set_bento_layout_state(
+    tab_key: Option<String>,
+    card_layouts: Option<HashMap<String, CardLayout>>,
+    all_tab_order: Option<Vec<String>>,
+) -> Result<AppCache, String> {
+    let dir = app_data_dir()?;
+    set_bento_layout_state_in_dir(&dir, tab_key, card_layouts, all_tab_order)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -988,6 +1188,8 @@ mod tests {
             auth_expired: false,
             notch_y_ratio: None,
             starred_task_ids: vec![],
+            card_layouts: HashMap::new(),
+            all_tab_order: vec![],
         };
 
         save_cache_to_dir(&dir, &initial).expect("initial save");
@@ -2387,6 +2589,269 @@ mod tests {
         let after_proj_del =
             remove_project_from_cache_in_dir(&dir, "p2").expect("remove project p2");
         assert!(after_proj_del.offline_queue.is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn card_layouts_and_all_tab_order_backward_compatible_deserialization() {
+        let dir = make_temp_dir("bento_compat");
+        let legacy_json = r#"{
+            "projects": [{ "id": "p1", "title": "Kerja" }],
+            "tasks": [],
+            "expandedProjects": {},
+            "projectColors": {},
+            "offlineQueue": [],
+            "authExpired": false
+        }"#;
+        fs::write(dir.join(CACHE_FILE_NAME), legacy_json).expect("write legacy cache");
+
+        let loaded = load_cache_from_dir(&dir).expect("load legacy cache");
+        assert!(loaded.card_layouts.is_empty());
+        assert!(loaded.all_tab_order.is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prune_local_ui_state_preserves_completed_and_cleans_missing_subtasks_and_projects() {
+        let dir = make_temp_dir("prune_local_ui_state");
+        let mut t_done = make_test_task("t-done", "p1", None);
+        t_done.completed = true;
+        t_done.completed_at = Some("2026-12-01T00:00:00Z".to_string());
+
+        let mut cache = AppCache {
+            projects: vec![
+                Project {
+                    id: "p1".to_string(),
+                    title: "Kerja".to_string(),
+                },
+                Project {
+                    id: "p2".to_string(),
+                    title: "Pribadi".to_string(),
+                },
+            ],
+            tasks: vec![
+                make_test_task("t1", "p1", None),
+                make_test_task("t1-sub", "p1", Some("t1")),
+                t_done,
+                make_test_task("t2", "p2", None),
+            ],
+            starred_task_ids: vec!["t1".to_string(), "t-done".to_string(), "missing".to_string()],
+            card_layouts: HashMap::from([
+                (
+                    "all".to_string(),
+                    HashMap::from([
+                        ("t1".to_string(), CardLayout { col_span: 2, row_span: 1 }),
+                        ("t-done".to_string(), CardLayout { col_span: 1, row_span: 2 }),
+                        ("t1-sub".to_string(), CardLayout { col_span: 2, row_span: 2 }),
+                        ("missing".to_string(), CardLayout { col_span: 2, row_span: 1 }),
+                    ]),
+                ),
+                (
+                    "p1".to_string(),
+                    HashMap::from([
+                        ("t1".to_string(), CardLayout { col_span: 1, row_span: 2 }),
+                        ("t-done".to_string(), CardLayout { col_span: 2, row_span: 2 }),
+                    ]),
+                ),
+                (
+                    "p2".to_string(),
+                    HashMap::from([("missing-only".to_string(), CardLayout { col_span: 2, row_span: 1 })]),
+                ),
+                (
+                    "deleted-proj".to_string(),
+                    HashMap::from([("t2".to_string(), CardLayout { col_span: 2, row_span: 1 })]),
+                ),
+            ]),
+            all_tab_order: vec![
+                "t-done".to_string(),
+                "missing".to_string(),
+                "t1".to_string(),
+                "t1-sub".to_string(),
+                "t1".to_string(),
+                "t2".to_string(),
+            ],
+            ..AppCache::default()
+        };
+
+        prune_local_ui_state(&mut cache);
+
+        assert_eq!(cache.starred_task_ids, vec!["t1"]);
+        assert_eq!(
+            cache.all_tab_order,
+            vec!["t-done", "t1", "t2"]
+        );
+        assert_eq!(cache.card_layouts.len(), 2);
+        assert!(cache.card_layouts["all"].contains_key("t1"));
+        assert!(cache.card_layouts["all"].contains_key("t-done"));
+        assert!(!cache.card_layouts["all"].contains_key("t1-sub"));
+        assert!(!cache.card_layouts["all"].contains_key("missing"));
+        assert!(cache.card_layouts["p1"].contains_key("t-done"));
+        assert!(!cache.card_layouts.contains_key("p2"));
+        assert!(!cache.card_layouts.contains_key("deleted-proj"));
+
+        // Deleting project p1 via remove_project_from_cache_in_dir drops card_layouts["p1"] and p1 tasks.
+        save_cache_to_dir(&dir, &cache).expect("save cache");
+        let after_del = remove_project_from_cache_in_dir(&dir, "p1").expect("remove p1");
+        assert!(!after_del.card_layouts.contains_key("p1"));
+        assert_eq!(after_del.all_tab_order, vec!["t2"]);
+        assert!(!after_del.card_layouts.contains_key("all"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remap_local_ui_state_task_id_updates_all_tabs_and_dedups_preserving_first() {
+        let mut cache = AppCache {
+            starred_task_ids: vec!["real-1".to_string(), "offline-1".to_string()],
+            card_layouts: HashMap::from([
+                (
+                    "all".to_string(),
+                    HashMap::from([
+                        ("offline-1".to_string(), CardLayout { col_span: 2, row_span: 2 }),
+                    ]),
+                ),
+                (
+                    "p1".to_string(),
+                    HashMap::from([
+                        ("offline-1".to_string(), CardLayout { col_span: 1, row_span: 2 }),
+                        ("real-1".to_string(), CardLayout { col_span: 2, row_span: 1 }),
+                    ]),
+                ),
+            ]),
+            all_tab_order: vec![
+                "t0".to_string(),
+                "real-1".to_string(),
+                "offline-1".to_string(),
+                "t2".to_string(),
+            ],
+            ..AppCache::default()
+        };
+
+        remap_local_ui_state_task_id(&mut cache, "offline-1", "real-1");
+
+        assert_eq!(cache.starred_task_ids, vec!["real-1"]);
+        assert_eq!(
+            cache.card_layouts["all"].get("real-1"),
+            Some(&CardLayout { col_span: 2, row_span: 2 })
+        );
+        assert!(!cache.card_layouts["all"].contains_key("offline-1"));
+        // Existing real-1 layout wins over offline-1 when both exist.
+        assert_eq!(
+            cache.card_layouts["p1"].get("real-1"),
+            Some(&CardLayout { col_span: 2, row_span: 1 })
+        );
+        assert!(!cache.card_layouts["p1"].contains_key("offline-1"));
+        assert_eq!(cache.all_tab_order, vec!["t0", "real-1", "t2"]);
+    }
+
+    #[test]
+    fn carry_over_card_layout_on_category_move_transfers_without_overwriting() {
+        let mut cache = AppCache {
+            card_layouts: HashMap::from([
+                (
+                    "all".to_string(),
+                    HashMap::from([("t1".to_string(), CardLayout { col_span: 2, row_span: 1 })]),
+                ),
+                (
+                    "p1".to_string(),
+                    HashMap::from([("t1".to_string(), CardLayout { col_span: 1, row_span: 2 })]),
+                ),
+            ]),
+            ..AppCache::default()
+        };
+
+        carry_over_card_layout_on_category_move(&mut cache, "p1", "p2", "t1", "t1-new");
+        assert!(!cache.card_layouts.contains_key("p1"));
+        assert_eq!(
+            cache.card_layouts["p2"].get("t1-new"),
+            Some(&CardLayout { col_span: 1, row_span: 2 })
+        );
+        assert_eq!(
+            cache.card_layouts["all"].get("t1"),
+            Some(&CardLayout { col_span: 2, row_span: 1 })
+        );
+    }
+
+    #[test]
+    fn set_card_layout_and_set_bento_layout_state_clamp_validate_and_reset() {
+        let dir = make_temp_dir("bento_commands");
+        let seed = AppCache {
+            projects: vec![Project {
+                id: "p1".to_string(),
+                title: "Kerja".to_string(),
+            }],
+            tasks: vec![
+                make_test_task("t1", "p1", None),
+                make_test_task("t2", "p1", None),
+                make_test_task("t1-sub", "p1", Some("t1")),
+            ],
+            ..AppCache::default()
+        };
+        save_cache_to_dir(&dir, &seed).expect("save seed");
+
+        // Validation errors on invalid tab_key or subtask/missing task_id.
+        assert!(set_card_layout_in_dir(
+            &dir,
+            "unknown-proj".to_string(),
+            "t1".to_string(),
+            Some(CardLayout { col_span: 2, row_span: 1 }),
+        )
+        .is_err());
+        assert!(set_card_layout_in_dir(
+            &dir,
+            "all".to_string(),
+            "t1-sub".to_string(),
+            Some(CardLayout { col_span: 2, row_span: 1 }),
+        )
+        .is_err());
+
+        // Clamps out-of-range spans to 1..=2.
+        let updated = set_card_layout_in_dir(
+            &dir,
+            "all".to_string(),
+            "t1".to_string(),
+            Some(CardLayout { col_span: 5, row_span: 0 }),
+        )
+        .expect("set clamped layout");
+        assert_eq!(
+            updated.card_layouts["all"].get("t1"),
+            Some(&CardLayout { col_span: 2, row_span: 1 })
+        );
+
+        // Removing layout via None drops empty tab map.
+        let cleared_one = set_card_layout_in_dir(&dir, "all".to_string(), "t1".to_string(), None)
+            .expect("clear layout");
+        assert!(!cleared_one.card_layouts.contains_key("all"));
+
+        // set_bento_layout_state updates order and per-tab map, then resets tab cleanly.
+        let state_updated = set_bento_layout_state_in_dir(
+            &dir,
+            Some("all".to_string()),
+            Some(HashMap::from([
+                ("t1".to_string(), CardLayout { col_span: 9, row_span: 3 }),
+                ("missing".to_string(), CardLayout { col_span: 1, row_span: 1 }),
+            ])),
+            Some(vec!["t2".to_string(), "t1".to_string(), "t2".to_string()]),
+        )
+        .expect("set bento state");
+        assert_eq!(
+            state_updated.card_layouts["all"].get("t1"),
+            Some(&CardLayout { col_span: 2, row_span: 2 })
+        );
+        assert!(!state_updated.card_layouts["all"].contains_key("missing"));
+        assert_eq!(state_updated.all_tab_order, vec!["t2", "t1"]);
+
+        let reset_all = set_bento_layout_state_in_dir(
+            &dir,
+            Some("all".to_string()),
+            Some(HashMap::new()),
+            Some(vec![]),
+        )
+        .expect("reset all tab");
+        assert!(!reset_all.card_layouts.contains_key("all"));
+        assert!(reset_all.all_tab_order.is_empty());
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -741,7 +741,7 @@ fn remap_task_id_across_cache(cache: &mut AppCache, old_id: &str, new_id: &str) 
             task.parent_id = Some(new_id.to_string());
         }
     }
-    storage::remap_starred_task_id(&mut cache.starred_task_ids, old_id, new_id);
+    storage::remap_local_ui_state_task_id(cache, old_id, new_id);
     let id_remap = HashMap::from([(old_id.to_string(), new_id.to_string())]);
     for queued in &mut cache.offline_queue {
         *queued = storage::remap_offline_op_ids(queued, &id_remap);
@@ -824,6 +824,13 @@ where
                                     project_id,
                                     dest,
                                 );
+                                storage::carry_over_card_layout_on_category_move(
+                                    cache,
+                                    project_id,
+                                    dest,
+                                    &final_id,
+                                    &final_id,
+                                );
                             }
                             storage::apply_move_task_to_cache(
                                 &mut cache.tasks,
@@ -861,7 +868,7 @@ where
                         }
                         _ => {}
                     }
-                    storage::prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
+                    storage::prune_local_ui_state(cache);
                 })
                 .map_err(ApiError::Other)?;
             }
@@ -978,7 +985,7 @@ where
                     true,
                     Some(completed_at),
                 );
-                storage::prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
+                storage::prune_local_ui_state(cache);
                 cache.auth_expired = false;
             })?;
             Ok(WriteResult {
@@ -995,7 +1002,7 @@ where
                     true,
                     Some(completed_at),
                 );
-                storage::prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
+                storage::prune_local_ui_state(cache);
                 cache.failed_ops.push(FailedOp {
                     op: OfflineOp::CompleteTask {
                         project_id,
@@ -1024,7 +1031,7 @@ where
                     true,
                     Some(completed_at),
                 );
-                storage::prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
+                storage::prune_local_ui_state(cache);
             })?;
             Ok(WriteResult {
                 cache,
@@ -1115,7 +1122,7 @@ where
             let cache = storage::update_cache_in_dir(dir, |cache| {
                 storage::drop_queued_child_creates(&mut cache.offline_queue, &task_id);
                 storage::remove_task_and_children(&mut cache.tasks, &task_id);
-                storage::prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
+                storage::prune_local_ui_state(cache);
                 cache.auth_expired = false;
             })?;
             Ok(WriteResult {
@@ -1128,7 +1135,7 @@ where
             let cache = storage::update_cache_in_dir(dir, |cache| {
                 storage::drop_queued_child_creates(&mut cache.offline_queue, &task_id);
                 storage::remove_task_and_children(&mut cache.tasks, &task_id);
-                storage::prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
+                storage::prune_local_ui_state(cache);
                 cache.failed_ops.push(FailedOp {
                     op: OfflineOp::DeleteTask {
                         project_id,
@@ -1152,7 +1159,7 @@ where
                 }
                 storage::enqueue_delete(&mut cache.offline_queue, project_id, task_id.clone());
                 storage::remove_task_and_children(&mut cache.tasks, &task_id);
-                storage::prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
+                storage::prune_local_ui_state(cache);
             })?;
             Ok(WriteResult {
                 cache,
@@ -1271,7 +1278,7 @@ async fn sync_google_data_locked(dir: &Path) -> Result<AppCache, String> {
         storage::apply_pending_offline_ops(&mut tasks, &cache.offline_queue);
         cache.projects = projects;
         cache.tasks = tasks;
-        storage::prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
+        storage::prune_local_ui_state(cache);
         cache.last_synced_at = Some(synced_at);
         cache.auth_expired = false;
     })
@@ -1595,7 +1602,7 @@ where
             let _ = storage::update_cache_in_dir(dir, |cache| {
                 storage::drop_queued_child_creates(&mut cache.offline_queue, &task_id);
                 storage::remove_task_and_children(&mut cache.tasks, &task_id);
-                storage::prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
+                storage::prune_local_ui_state(cache);
                 cache.auth_expired = false;
             })?;
             Err("NOT_FOUND: Item sudah dihapus di Google Tasks.".to_string())
@@ -1750,6 +1757,13 @@ where
                     &project_id,
                     next_proj,
                 );
+                storage::carry_over_card_layout_on_category_move(
+                    cache,
+                    &project_id,
+                    next_proj,
+                    &task_id,
+                    &task_id,
+                );
             }
             storage::apply_move_task_to_cache(
                 &mut cache.tasks,
@@ -1773,11 +1787,20 @@ where
             storage::enqueue_move(
                 &mut cache.offline_queue,
                 op_id,
-                project_id,
+                project_id.clone(),
                 task_id.clone(),
                 dest.clone(),
                 prev.clone(),
             );
+            if let Some(ref next_proj) = dest {
+                storage::carry_over_card_layout_on_category_move(
+                    cache,
+                    &project_id,
+                    next_proj,
+                    &task_id,
+                    &task_id,
+                );
+            }
             storage::apply_move_task_to_cache(
                 &mut cache.tasks,
                 &task_id,
@@ -1850,6 +1873,13 @@ where
                         &project_id,
                         next_proj,
                     );
+                    storage::carry_over_card_layout_on_category_move(
+                        cache,
+                        &project_id,
+                        next_proj,
+                        &final_id,
+                        &final_id,
+                    );
                 }
                 storage::apply_move_task_to_cache(
                     &mut cache.tasks,
@@ -1869,7 +1899,7 @@ where
                 storage::drop_queued_child_creates(&mut cache.offline_queue, &task_id);
                 storage::remove_task_and_children(&mut cache.tasks, &task_id);
                 storage::clear_previous_task_id_refs(&mut cache.offline_queue, &task_id);
-                storage::prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
+                storage::prune_local_ui_state(cache);
                 cache.auth_expired = false;
             })?;
             Err("NOT_FOUND: Item sudah dihapus di Google Tasks.".to_string())
@@ -1878,6 +1908,15 @@ where
             let failed_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
             let op_id = next_offline_id("move");
             let cache = storage::update_cache_in_dir(dir, |cache| {
+                if let Some(ref next_proj) = dest {
+                    storage::carry_over_card_layout_on_category_move(
+                        cache,
+                        &project_id,
+                        next_proj,
+                        &task_id,
+                        &task_id,
+                    );
+                }
                 storage::apply_move_task_to_cache(
                     &mut cache.tasks,
                     &task_id,
@@ -1908,6 +1947,15 @@ where
             let cache = storage::update_cache_in_dir(dir, |cache| {
                 if !is_network {
                     cache.auth_expired = true;
+                }
+                if let Some(ref next_proj) = dest {
+                    storage::carry_over_card_layout_on_category_move(
+                        cache,
+                        &project_id,
+                        next_proj,
+                        &task_id,
+                        &task_id,
+                    );
                 }
                 storage::enqueue_move(
                     &mut cache.offline_queue,
@@ -4488,6 +4536,159 @@ mod tests {
         let reloaded = storage::load_cache_from_dir(&dir).expect("reload");
         assert!(reloaded.offline_queue.is_empty());
         assert_eq!(reloaded.failed_ops.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn move_task_carries_over_card_layout_and_remaps_all_tab_state() {
+        let dir = make_temp_dir("move_bento_carry_over");
+        let seed = AppCache {
+            projects: vec![
+                Project {
+                    id: "list-1".to_string(),
+                    title: "List 1".to_string(),
+                },
+                Project {
+                    id: "list-2".to_string(),
+                    title: "List 2".to_string(),
+                },
+            ],
+            tasks: vec![
+                make_api_test_task("r1", "list-1", None),
+                make_api_test_task("r2", "list-1", None),
+            ],
+            card_layouts: HashMap::from([
+                (
+                    "all".to_string(),
+                    HashMap::from([
+                        (
+                            "r1".to_string(),
+                            crate::models::CardLayout {
+                                col_span: 2,
+                                row_span: 2,
+                            },
+                        ),
+                        (
+                            "r2".to_string(),
+                            crate::models::CardLayout {
+                                col_span: 2,
+                                row_span: 1,
+                            },
+                        ),
+                    ]),
+                ),
+                (
+                    "list-1".to_string(),
+                    HashMap::from([
+                        (
+                            "r1".to_string(),
+                            crate::models::CardLayout {
+                                col_span: 1,
+                                row_span: 2,
+                            },
+                        ),
+                        (
+                            "r2".to_string(),
+                            crate::models::CardLayout {
+                                col_span: 2,
+                                row_span: 1,
+                            },
+                        ),
+                    ]),
+                ),
+            ]),
+            all_tab_order: vec!["r2".to_string(), "r1".to_string()],
+            ..AppCache::default()
+        };
+        storage::save_cache_to_dir(&dir, &seed).expect("save seed");
+
+        // Online cross-list move with new Google ID remaps all-tab layout/order and carries over list-1 -> list-2.
+        let online_res = tauri::async_runtime::block_on(move_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            "r1".to_string(),
+            Some("list-2".to_string()),
+            None,
+            |_, _, dest, _| async move {
+                Ok(make_api_test_task(
+                    "real-r1",
+                    dest.as_deref().unwrap_or("list-2"),
+                    None,
+                ))
+            },
+        ))
+        .expect("online cross-list move");
+        assert_eq!(
+            online_res.cache.card_layouts["list-2"].get("real-r1"),
+            Some(&crate::models::CardLayout {
+                col_span: 1,
+                row_span: 2
+            })
+        );
+        assert!(!online_res.cache.card_layouts["list-1"].contains_key("r1"));
+        assert!(!online_res.cache.card_layouts["list-1"].contains_key("real-r1"));
+        assert_eq!(
+            online_res.cache.card_layouts["all"].get("real-r1"),
+            Some(&crate::models::CardLayout {
+                col_span: 2,
+                row_span: 2
+            })
+        );
+        assert_eq!(online_res.cache.all_tab_order, vec!["r2", "real-r1"]);
+
+        // Offline cross-list move carries over immediately and survives flush with ID remap.
+        let offline_res = tauri::async_runtime::block_on(move_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            "r2".to_string(),
+            Some("list-2".to_string()),
+            None,
+            |_, _, _, _| async { Err(ApiError::Network("offline".to_string())) },
+        ))
+        .expect("offline cross-list move");
+        assert!(offline_res.queued_offline);
+        assert!(!offline_res.cache.card_layouts.contains_key("list-1"));
+        assert_eq!(
+            offline_res.cache.card_layouts["list-2"].get("r2"),
+            Some(&crate::models::CardLayout {
+                col_span: 2,
+                row_span: 1
+            })
+        );
+
+        tauri::async_runtime::block_on(flush_offline_queue_with(&dir, |op| async move {
+            match op {
+                OfflineOp::MoveTask {
+                    destination_project_id,
+                    ..
+                } => Ok(Some(make_api_test_task(
+                    "real-r2",
+                    destination_project_id.as_deref().unwrap_or("list-2"),
+                    None,
+                ))),
+                other => panic!("unexpected op {other:?}"),
+            }
+        }))
+        .expect("flush offline move");
+
+        let flushed = storage::load_cache_from_dir(&dir).expect("reload flushed");
+        assert_eq!(
+            flushed.card_layouts["list-2"].get("real-r2"),
+            Some(&crate::models::CardLayout {
+                col_span: 2,
+                row_span: 1
+            })
+        );
+        assert!(!flushed.card_layouts["list-2"].contains_key("r2"));
+        assert_eq!(
+            flushed.card_layouts["all"].get("real-r2"),
+            Some(&crate::models::CardLayout {
+                col_span: 2,
+                row_span: 1
+            })
+        );
+        assert_eq!(flushed.all_tab_order, vec!["real-r2", "real-r1"]);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -3,8 +3,8 @@
 Update this file at the end of every execution session so the next agent (Antigravity, Claude Code, Codex) resumes without re-discovering state.
 
 ## Current Status
-- **Active Phase:** Phase 11 (v0.4.0) — 11.1d complete; next 11.2
-- **Next Action:** Execute Phase 11.2 (local Bento layout state, prune consolidation, remap, & helpers/tests)
+- **Active Phase:** Phase 11 (v0.4.0) — 11.2 complete; next 11.3a
+- **Next Action:** Execute Phase 11.3a (Bento grid render, right-click size menu, `>Atur Layout` in `Ctrl+K`, & Arrange Mode)
 
 ## Environment Check (Last Verified)
 - `git`: installed (`2.56.0`) — repo initialized with `.gitignore` and initial commit (`2bb4709`)
@@ -84,7 +84,7 @@ Update this file at the end of every execution session so the next agent (Antigr
 - [x] 11.1b Tray "Cek Update" feedback: Rust Windows toast when closed, `app.updater()` error status, busy feedback, & shortened error/available toast when open
 - [x] 11.1c Lock `bundle.windows.nsis.installMode: "currentUser"` in `src-tauri/tauri.conf.json`
 - [x] 11.1d To-Do & Note card polish: floating `absolute` action overlay (`isStarred` safe) + tight top subtask layout & `line-clamp-2`
-- [ ] 11.2 Local Bento layout state (`cardLayouts` per tab `1×1`–`2×2` + `allTabOrder`, `prune_local_ui_state`, `remap_task_id_across_cache`, category-move layout carry-over, 2 atomic commands, pure helpers + tests)
+- [x] 11.2 Local Bento layout state (`cardLayouts` per tab `1×1`–`2×2` + `allTabOrder`, `prune_local_ui_state`, `remap_task_id_across_cache`, category-move layout carry-over, 2 atomic commands, pure helpers + tests)
 - [ ] 11.3a Bento grid render (`grid-flow-dense`, auto `--row-unit` 48–80px), right-click "Ukuran Kotak" & "Atur layout...", `>Atur Layout` in `Ctrl+K`, & Arrange Mode (wiggle on inner layer, session Undo, tab Reset)
 - [ ] 11.3b Corner snap-drag resize in Arrange Mode (local preview during drag, single commit on pointerup)
 - [ ] 11.3c Free cross-category live-preview reorder in `Semua` (`allTabOrder`, 4s Undo on grip / session Undo in Arrange Mode) + bump `0.4.0`
@@ -140,3 +140,4 @@ Update this file at the end of every execution session so the next agent (Antigr
 - **2026-12-01:** Completed Phase 11.1b: handled `app.updater()` errors via `set_update_status` in `window_ctrl.rs`, added async Windows toast feedback (`show_update_toast` when closed, including busy guard, check results, and download completion/error) + `manual` flag and message truncation unit test, and surfaced ≤80-char error and manual-available toasts in `App.tsx` when open. Verified `cargo check`, `cargo test` (102/102), `npm run build`, and `npm test` (62/62) passing.
 - **2026-12-01:** Completed Phase 11.1c: explicitly locked `bundle.windows.nsis.installMode: "currentUser"` in `src-tauri/tauri.conf.json` while keeping `plugins.updater.windows.installMode: "passive"` untouched. Verified `cargo check` passes Tauri v2 schema validation.
 - **2026-12-01:** Completed Phase 11.1d: replaced top-right `flex shrink-0` action buttons on Note and To-Do cards with a card-colored floating `absolute` overlay (`renderCardActionOverlay`, `isStarred`-safe with `pr-5`, zero `box-shadow`, keyboard/grip-safe), removed `justify-between` from To-Do cards with `mt-auto` on the footer for tight top subtask spacing, and switched `renderSubtasks` text from `truncate` to `whitespace-normal break-words line-clamp-2` (unclamped when expanded) in `ProjectList.tsx`. Verified `npm run build` and `npm test` (62/62) passing.
+- **2026-12-01:** Completed Phase 11.2: added backward-compatible `CardLayout` (`1×1`–`2×2`), per-tab `card_layouts`, and `all_tab_order` on `AppCache` (`models.rs`, `types.ts`); consolidated all `prune_starred_task_ids` call sites into `storage::prune_local_ui_state` (preserving completed task layouts/order, dropping deleted tasks & removed project tabs), wired `remap_local_ui_state_task_id` into `remap_task_id_across_cache` and `carry_over_card_layout_on_category_move` into `move_task`/offline flush (`storage.rs`, `google_api.rs`), registered atomic `set_card_layout` & `set_bento_layout_state` (`lib.rs`, `tauriApi.ts`), and added pure helpers (`clampCardLayout`, `getEffectiveCardLayout`, `mergeAllTabOrder`, `computeRowUnit`, `snapResize`) with Rust & TS unit tests. Verified `cargo check`, `cargo test` (108/108), `npm run build`, and `npm test` (67/67) passing.

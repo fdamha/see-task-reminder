@@ -96,6 +96,13 @@ pub struct FailedOp {
     pub failed_at: String,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CardLayout {
+    pub col_span: u8,
+    pub row_span: u8,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppCache {
@@ -114,6 +121,10 @@ pub struct AppCache {
     pub notch_y_ratio: Option<f64>,
     #[serde(default)]
     pub starred_task_ids: Vec<String>,
+    #[serde(default)]
+    pub card_layouts: HashMap<String, HashMap<String, CardLayout>>,
+    #[serde(default)]
+    pub all_tab_order: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

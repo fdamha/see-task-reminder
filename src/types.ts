@@ -68,6 +68,11 @@ export interface UpdateTaskPatch {
   due?: string | null;
 }
 
+export interface CardLayout {
+  colSpan: 1 | 2;
+  rowSpan: 1 | 2;
+}
+
 export interface AppCache {
   projects: Project[];
   tasks: TaskItem[];
@@ -80,6 +85,8 @@ export interface AppCache {
   authExpired: boolean;
   notchYRatio?: number | null;
   starredTaskIds?: string[];
+  cardLayouts?: Record<string, Record<string, CardLayout>>;
+  allTabOrder?: string[];
 }
 
 export interface AuthStatus {

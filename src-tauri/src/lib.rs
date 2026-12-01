@@ -59,6 +59,8 @@ pub fn run() {
             storage::save_cache,
             storage::set_project_color,
             storage::set_starred_task_ids,
+            storage::set_card_layout,
+            storage::set_bento_layout_state,
             google_auth::google_login,
             google_auth::get_auth_status,
             google_api::sync_google_data,
