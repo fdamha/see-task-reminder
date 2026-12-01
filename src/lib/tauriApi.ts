@@ -706,6 +706,7 @@ export function resolveEscapeAction(state: {
 export type PanelShortcutAction =
   | { type: "none" }
   | { type: "toggle-command-palette" }
+  | { type: "undo" }
   | { type: "select-category"; index: number }
   | { type: "focus-quick-add" }
   | { type: "toggle-focused-card" };
@@ -714,6 +715,7 @@ export function resolvePanelShortcut(input: {
   key: string;
   ctrlKey: boolean;
   altKey: boolean;
+  shiftKey: boolean;
   metaKey: boolean;
   isComposing: boolean;
   repeat: boolean;
@@ -721,6 +723,7 @@ export function resolvePanelShortcut(input: {
   isCommandPaletteOpen: boolean;
   isQuickCaptureOpen: boolean;
   isTypingTarget: boolean;
+  isArranging?: boolean;
   isCardFocused: boolean;
   categoryCount: number;
 }): PanelShortcutAction {
@@ -739,13 +742,19 @@ export function resolvePanelShortcut(input: {
   ) {
     return { type: "toggle-command-palette" };
   }
+  if (input.isCommandPaletteOpen || input.isTypingTarget) {
+    return { type: "none" };
+  }
   if (
-    input.isCommandPaletteOpen ||
-    input.isTypingTarget ||
-    input.ctrlKey ||
-    input.altKey ||
-    input.metaKey
+    (input.ctrlKey || input.metaKey) &&
+    !input.altKey &&
+    !input.shiftKey &&
+    !input.isArranging &&
+    input.key.toLowerCase() === "z"
   ) {
+    return { type: "undo" };
+  }
+  if (input.ctrlKey || input.altKey || input.metaKey) {
     return { type: "none" };
   }
   if (input.key >= "1" && input.key <= "9") {

@@ -1213,23 +1213,6 @@ function App() {
     [applyWriteResult, handleApiError]
   );
 
-  const handleDeleteSubtask = useCallback(
-    async (subtask: TaskItem) => {
-      const wasPendingOfflineCreate =
-        cacheRef.current?.offlineQueue.some(
-          (op) => op.type === "createTask" && op.tempId === subtask.id
-        ) ?? false;
-      setErrorMessage(null);
-      try {
-        const result = await deleteTask(subtask.projectId, subtask.id);
-        applyWriteResult(result, { skipOnlineReset: wasPendingOfflineCreate });
-      } catch (err) {
-        handleApiError("Gagal menghapus subtask", err);
-      }
-    },
-    [applyWriteResult, handleApiError]
-  );
-
   const handleUpdateTask = useCallback(
     async (
       projectId: string,
@@ -1589,6 +1572,19 @@ function App() {
         label: "Item dihapus",
         deferredTask: task,
         onCommit: () => commitDeleteTask(task),
+        onUndo: () => {},
+      });
+    },
+    [commitDeleteTask, pushUndoToast]
+  );
+
+  const handleDeleteSubtask = useCallback(
+    (subtask: TaskItem) => {
+      pushUndoToast({
+        kind: "delete",
+        label: "Subtask dihapus",
+        deferredTask: subtask,
+        onCommit: () => commitDeleteTask(subtask),
         onUndo: () => {},
       });
     },
@@ -3200,6 +3196,7 @@ function App() {
         key: event.key,
         ctrlKey: event.ctrlKey,
         altKey: event.altKey,
+        shiftKey: event.shiftKey,
         metaKey: event.metaKey,
         isComposing: event.isComposing,
         repeat: event.repeat,
@@ -3207,11 +3204,20 @@ function App() {
         isCommandPaletteOpen: isCommandPaletteOpenRef.current,
         isQuickCaptureOpen: isQuickCaptureOpenRef.current,
         isTypingTarget,
+        isArranging: isArrangingRef.current,
         isCardFocused,
         categoryCount: categoryIds.length,
       });
 
       if (action.type === "none") {
+        return;
+      }
+      if (action.type === "undo") {
+        if (!activeUndoToastRef.current) {
+          return;
+        }
+        event.preventDefault();
+        void handleUndoToastClick();
         return;
       }
       event.preventDefault();
@@ -3264,6 +3270,7 @@ function App() {
     handleFocusQuickAdd,
     handleSelectCategory,
     handleUncompleteTask,
+    handleUndoToastClick,
   ]);
 
   if (isQuickCaptureOpen) {

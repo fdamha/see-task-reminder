@@ -3,8 +3,8 @@
 Update this file at the end of every execution session so the next agent (Antigravity, Claude Code, Codex) resumes without re-discovering state.
 
 ## Current Status
-- **Active Phase:** Phase 11 (v0.4.0) — 11.1–11.4a complete; executing 11.4b–11.4c before push & tag v0.4.0
-- **Next Action:** Execute Phase 11.4b (subtask delete 4s Undo + `Ctrl+Z` panel shortcut + V1 404 verification)
+- **Active Phase:** Phase 11 (v0.4.0) — 11.1–11.4b complete; executing 11.4c before combined review & manual QA for v0.4.0
+- **Next Action:** Execute Phase 11.4c (create category backend `create_project` + `+` button/popover UI)
 
 ## Environment Check (Last Verified)
 - `git`: installed (`2.56.0`) — repo initialized with `.gitignore` and initial commit (`2bb4709`)
@@ -89,7 +89,7 @@ Update this file at the end of every execution session so the next agent (Antigr
 - [x] 11.3b Corner snap-drag resize in Arrange Mode (local preview during drag, single commit on pointerup)
 - [x] 11.3c Free cross-category live-preview reorder in `Semua` (`allTabOrder`, 4s Undo on grip / session Undo in Arrange Mode) + bump `0.4.0`
 - [x] 11.4a Fix drag-reorder & corner resize (`window` pointer listeners to eliminate `lostpointercapture` on DOM reorder + horizontal/vertical drop & resize fixes)
-- [ ] 11.4b Subtask delete 4s Undo toast + `Ctrl+Z` panel Undo shortcut (guarded when typing)
+- [x] 11.4b Subtask delete 4s Undo toast + `Ctrl+Z` panel Undo shortcut (guarded when typing)
 - [ ] 11.4c Create category (`POST /users/@me/lists` online-only `create_project` holding `sync_lock()` + `+` button/popover in category bar)
 
 ## Handoff Log
@@ -150,3 +150,4 @@ Update this file at the end of every execution session so the next agent (Antigr
 - **2026-12-01:** Phase 11 review fixes (`code-review` Standards + Spec since `c27c40c` + `ponytail-review`): extracted `enqueueLayoutSave` in `App.tsx` merging only owned UI fields (`cardLayouts`/`allTabOrder`, plus `projectColors`/`starredTaskIds`) without overwriting newer synced `tasks`, guarded `runSync` against in-flight layout saves and deferred sync during Arrange Mode (`isArrangingRef`), fixed Reset-then-Undo `arrangeSnapshotRef` lifecycle, awaited `current.onUndo()` before `flushPendingSync()`, added `manual?: boolean` to `UpdateStatus` (`tauriApi.ts`); gated FLIP `liveOrderChanged` on `!isArranging`, removed 28px live-swap ping-pong, added `(event.buttons & 1) === 0` + task-vanish/Arrange-exit drag cleanup, added `pointer-events-none` on hidden card action overlay buttons, and added `showSkeleton`/`visibleCards.length === 0` to `--row-unit` deps (`ProjectList.tsx`); separated `"idle"` busy toast in `window_ctrl.rs`; made missing-task `set_card_layout_in_dir` a no-op and aligned orphan-subtask top-level detection in `storage.rs`. Verified `cargo check`, `cargo test` (108/108), `npm run build`, and `npm test` (70/70) passing.
 - **2026-12-01:** Bumped application version to `0.4.0` (`package.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json`) and re-verified `cargo check`, `cargo test` (108/108), `npm run build`, and `npm test` (70/70); ready for manual check before push & tag `v0.4.0`.
 - **2026-12-01:** Completed Phase 11.4a: switched drag-reorder & corner resize in `ProjectList.tsx` to `window` pointer listeners (`attachWindowPointerListeners`, filtering `isPrimary` & `pointerId`, preserving `setPointerCapture` exclusively for card swipe) with full M1–M7 cleanup/ghost-click suppression/auto-close pause, skipped elements with active `style.transform` during hit-tests to avoid FLIP oscillation, replaced `clientY` drop edge in `resolveCardDropTarget` with index-based `"after"`/`"before"`, and added `computeMoveTargetForCardDrop` index-edge unit tests (`tests/frontend-helpers.test.ts`). Verified `npm run build` and `npm test` (71/71) passing.
+- **2026-12-01:** Completed Phase 11.4b: verified V1 and updated `delete_task_in_dir_with` (`google_api.rs`) to treat remote `ApiError::NotFound` (404) as success (+ `delete_task_treats_not_found_as_success` test); routed `handleDeleteSubtask` in `App.tsx` through the unified 4s Undo toast (`"Subtask dihapus"`, `commitDeleteTask`); added `{ type: "undo" }` (`Ctrl+Z`/`Meta+Z`, guarded against typing/palette/QuickCapture/Arrange/Shift/Alt/repeat, only calling `preventDefault` when a toast is active) to `resolvePanelShortcut` (`tauriApi.ts`, `App.tsx`, `tests/frontend-helpers.test.ts`). Verified `cargo check`, `cargo test` (109/109), `npm run build`, and `npm test` (71/71) passing.

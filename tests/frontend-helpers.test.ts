@@ -1220,11 +1220,12 @@ describe("resolvePanelShortcut & tiered Escape with palette/date-picker", () => 
     );
   });
 
-  it("resolves Ctrl+K, 1-9, N, and Space only under valid panel states", () => {
+  it("resolves Ctrl+K, Ctrl+Z, 1-9, N, and Space only under valid panel states", () => {
     const base = {
       key: "n",
       ctrlKey: false,
       altKey: false,
+      shiftKey: false,
       metaKey: false,
       isComposing: false,
       repeat: false,
@@ -1232,6 +1233,7 @@ describe("resolvePanelShortcut & tiered Escape with palette/date-picker", () => 
       isCommandPaletteOpen: false,
       isQuickCaptureOpen: false,
       isTypingTarget: false,
+      isArranging: false,
       isCardFocused: false,
       categoryCount: 4,
     };
@@ -1247,6 +1249,48 @@ describe("resolvePanelShortcut & tiered Escape with palette/date-picker", () => 
     );
     assert.deepEqual(
       resolvePanelShortcut({ ...base, key: "k", ctrlKey: true, isQuickCaptureOpen: true }),
+      { type: "none" }
+    );
+
+    // Ctrl+Z / Meta+Z triggers panel undo only when panel is open and unobstructed
+    assert.deepEqual(
+      resolvePanelShortcut({ ...base, key: "z", ctrlKey: true }),
+      { type: "undo" }
+    );
+    assert.deepEqual(
+      resolvePanelShortcut({ ...base, key: "Z", metaKey: true }),
+      { type: "undo" }
+    );
+    assert.deepEqual(
+      resolvePanelShortcut({ ...base, key: "z", ctrlKey: true, isPanelOpen: false }),
+      { type: "none" }
+    );
+    assert.deepEqual(
+      resolvePanelShortcut({ ...base, key: "z", ctrlKey: true, isTypingTarget: true }),
+      { type: "none" }
+    );
+    assert.deepEqual(
+      resolvePanelShortcut({ ...base, key: "z", ctrlKey: true, isCommandPaletteOpen: true }),
+      { type: "none" }
+    );
+    assert.deepEqual(
+      resolvePanelShortcut({ ...base, key: "z", ctrlKey: true, isQuickCaptureOpen: true }),
+      { type: "none" }
+    );
+    assert.deepEqual(
+      resolvePanelShortcut({ ...base, key: "z", ctrlKey: true, isArranging: true }),
+      { type: "none" }
+    );
+    assert.deepEqual(
+      resolvePanelShortcut({ ...base, key: "z", ctrlKey: true, shiftKey: true }),
+      { type: "none" }
+    );
+    assert.deepEqual(
+      resolvePanelShortcut({ ...base, key: "z", ctrlKey: true, altKey: true }),
+      { type: "none" }
+    );
+    assert.deepEqual(
+      resolvePanelShortcut({ ...base, key: "z", ctrlKey: true, repeat: true }),
       { type: "none" }
     );
 

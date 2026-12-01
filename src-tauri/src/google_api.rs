@@ -1118,7 +1118,7 @@ where
     }
 
     match delete_remote(project_id.clone(), task_id.clone()).await {
-        Ok(()) => {
+        Ok(()) | Err(ApiError::NotFound(_)) => {
             let cache = storage::update_cache_in_dir(dir, |cache| {
                 storage::drop_queued_child_creates(&mut cache.offline_queue, &task_id);
                 storage::remove_task_and_children(&mut cache.tasks, &task_id);
@@ -2613,6 +2613,39 @@ mod tests {
                 task_id: "remote-55".to_string(),
             }]
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn delete_task_treats_not_found_as_success() {
+        let dir = make_temp_dir("delete_not_found");
+        let mut cache = AppCache::default();
+        cache.auth_expired = true;
+        cache.tasks.push(TaskItem {
+            id: "sub-404".to_string(),
+            project_id: "list-1".to_string(),
+            title: "Subtask sudah terhapus di remote".to_string(),
+            notes: None,
+            due_date: None,
+            parent_id: Some("parent-1".to_string()),
+            completed: false,
+            completed_at: None,
+        });
+        storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
+
+        let result = tauri::async_runtime::block_on(delete_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            "sub-404".to_string(),
+            |_, _| async { Err(ApiError::NotFound("Not Found".to_string())) },
+        ))
+        .expect("404 delete should succeed");
+
+        assert!(!result.queued_offline);
+        assert!(!result.cache.auth_expired);
+        assert!(result.cache.tasks.is_empty());
+        assert!(result.cache.offline_queue.is_empty());
+        assert!(result.cache.failed_ops.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
