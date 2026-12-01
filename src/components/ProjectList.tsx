@@ -9,17 +9,22 @@ import {
 } from "react";
 import {
   buildCalendarMonthGrid,
+  CARD_LAYOUT_PRESETS,
   clampTaskText,
   computeAdjacentReorderTarget,
   computeMoveTargetForCardDrop,
+  computeRowUnit,
   computeSnoozeDueDate,
   daysUntilAutoDelete,
   didCompleteLastSubtask,
   evaluateSwipeMove,
   exceededPointerSlop,
   formatMonthYearId,
+  getEffectiveCardLayout,
   getLocalDateString,
+  getNextCardLayoutPreset,
   getTaskCardColorHex,
+  hashTaskId,
   MAX_NOTES_LENGTH,
   MAX_TITLE_LENGTH,
   parseNoteInlineEdit,
@@ -34,7 +39,7 @@ import {
   type ProjectColorId,
   type SnoozeChoice,
 } from "../lib/tauriApi";
-import type { Project, TaskItem, UpdateTaskPatch } from "../types";
+import type { CardLayout, Project, TaskItem, UpdateTaskPatch } from "../types";
 
 interface ProjectListProps {
   projects: Project[];
@@ -56,6 +61,17 @@ interface ProjectListProps {
   completedTodayCount: number;
   showAllDoneCheck: boolean;
   starredTaskIds: string[];
+  cardLayouts?: Record<string, Record<string, CardLayout>>;
+  layoutVersion?: number;
+  isArranging?: boolean;
+  onSetCardLayout?: (
+    tabKey: string,
+    taskId: string,
+    layout: CardLayout | null
+  ) => void;
+  onEnterArrangeMode?: () => void;
+  onExitArrangeMode?: () => void;
+  onResetTabLayout?: () => void;
   onEditingDraftChange: (draft: EditingDraft | null) => void;
   onSelectCategory: (categoryId: string) => void;
   onSetProjectColor: (projectId: string, color: string | null) => void;
@@ -248,6 +264,13 @@ export function ProjectList({
   completedTodayCount,
   showAllDoneCheck,
   starredTaskIds,
+  cardLayouts,
+  layoutVersion = 0,
+  isArranging = false,
+  onSetCardLayout,
+  onEnterArrangeMode,
+  onExitArrangeMode,
+  onResetTabLayout,
   onEditingDraftChange,
   onSelectCategory,
   onSetProjectColor,
@@ -360,9 +383,10 @@ export function ProjectList({
   );
   const prevFlipKeyRef = useRef<{
     externalSyncSeq: number;
+    layoutVersion: number;
     activeCategory: string;
     panelOpenSeq: number;
-  }>({ externalSyncSeq, activeCategory, panelOpenSeq });
+  }>({ externalSyncSeq, layoutVersion, activeCategory, panelOpenSeq });
   const flipCleanupRef = useRef<(() => void) | null>(null);
   const isSavingEditRef = useRef<boolean>(false);
   const editingDraftRef = useRef<EditingDraft | null>(editingDraft);
@@ -692,15 +716,18 @@ export function ProjectList({
     const scrollEl = bentoScrollRef.current;
     const prevMeta = prevFlipKeyRef.current;
     const canFlip =
-      externalSyncSeq > prevMeta.externalSyncSeq &&
+      (externalSyncSeq > prevMeta.externalSyncSeq ||
+        layoutVersion > prevMeta.layoutVersion) &&
       prevMeta.activeCategory === activeCategory &&
       prevMeta.panelOpenSeq === panelOpenSeq &&
+      !isArranging &&
       !isFocusMode &&
       !prefersReducedMotion() &&
       !showSkeleton;
 
     prevFlipKeyRef.current = {
       externalSyncSeq,
+      layoutVersion,
       activeCategory,
       panelOpenSeq,
     };
@@ -805,11 +832,33 @@ export function ProjectList({
   }, [
     visibleCards,
     externalSyncSeq,
+    layoutVersion,
     activeCategory,
     panelOpenSeq,
+    isArranging,
     isFocusMode,
     showSkeleton,
   ]);
+
+  useEffect(() => {
+    const gridEl = bentoScrollRef.current;
+    if (!gridEl) {
+      return;
+    }
+    if (activeCategory === "completed") {
+      gridEl.style.removeProperty("--row-unit");
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      gridEl.style.setProperty("--row-unit", "0px");
+      const heights = Array.from(
+        gridEl.querySelectorAll<HTMLElement>('[data-row-span="1"]')
+      ).map((el) => el.offsetHeight);
+      const unit = computeRowUnit(heights);
+      gridEl.style.setProperty("--row-unit", `${unit}px`);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [panelOpenSeq, activeCategory, layoutVersion]);
 
   const starredIdSet = useMemo(
     () => new Set(starredTaskIds),
@@ -840,6 +889,9 @@ export function ProjectList({
   }, [starredTaskIds, topLevelTasks]);
 
   const handleToggleTopLevel = (task: TaskItem) => {
+    if (isArranging) {
+      return;
+    }
     setIsStaggerActive(false);
     if (promptCompleteParentId === task.id) {
       clearParentCompletePrompt();
@@ -852,6 +904,9 @@ export function ProjectList({
   };
 
   const handleToggleSubtaskClick = (sub: TaskItem) => {
+    if (isArranging) {
+      return;
+    }
     setIsStaggerActive(false);
     if (sub.completed && promptCompleteParentId === sub.parentId) {
       clearParentCompletePrompt();
@@ -874,10 +929,13 @@ export function ProjectList({
     taskId: string
   ) => {
     event.preventDefault();
+    if (isArranging) {
+      return;
+    }
     setColorPopover(null);
     setDatePicker(null);
-    const menuWidth = 188;
-    const menuHeight = 256;
+    const menuWidth = 196;
+    const menuHeight = activeCategory === "completed" ? 256 : 352;
     const x = Math.max(8, Math.min(event.clientX, window.innerWidth - menuWidth));
     const y = Math.max(8, Math.min(event.clientY, window.innerHeight - menuHeight));
     setContextMenu({ taskId, x, y });
@@ -888,6 +946,9 @@ export function ProjectList({
     task: TaskItem
   ) => {
     event.stopPropagation();
+    if (isArranging) {
+      return;
+    }
     setContextMenu(null);
     setColorPopover(null);
     if (datePicker?.taskId === task.id) {
@@ -921,6 +982,9 @@ export function ProjectList({
   };
 
   const startInlineEdit = (task: TaskItem) => {
+    if (isArranging) {
+      return;
+    }
     setIsStaggerActive(false);
     setContextMenu(null);
     const trimmedNotes = task.notes?.trim();
@@ -1303,6 +1367,8 @@ export function ProjectList({
               <div className="flex min-w-0 flex-1 items-start gap-1.5 text-left text-[10.5px] leading-tight">
                 <button
                   type="button"
+                  tabIndex={isArranging ? -1 : undefined}
+                  aria-disabled={isArranging || undefined}
                   onClick={() => handleToggleSubtaskClick(sub)}
                   aria-pressed={sub.completed}
                   aria-label={
@@ -1362,21 +1428,27 @@ export function ProjectList({
                   </div>
                 ) : (
                   <span
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`Edit subtask ${sub.title}`}
+                    role={isArranging ? undefined : "button"}
+                    tabIndex={isArranging ? -1 : 0}
+                    aria-label={isArranging ? undefined : `Edit subtask ${sub.title}`}
                     onDoubleClick={(e) => {
+                      if (isArranging) {
+                        return;
+                      }
                       e.stopPropagation();
                       startInlineEdit(sub);
                     }}
                     onKeyDown={(e) => {
+                      if (isArranging) {
+                        return;
+                      }
                       if (e.key === "Enter" || e.key === "F2") {
                         e.preventDefault();
                         e.stopPropagation();
                         startInlineEdit(sub);
                       }
                     }}
-                    title="Double-click atau tekan Enter untuk edit"
+                    title={isArranging ? undefined : "Double-click atau tekan Enter untuk edit"}
                     className={`min-w-0 flex-1 whitespace-normal break-words rounded-xs pt-[1px] focus-visible:outline-2 focus-visible:outline-[#1e1f22] ${
                       isExpanded ? "" : "line-clamp-2"
                     } ${sub.completed ? "line-through opacity-75" : ""}`}
@@ -1391,6 +1463,7 @@ export function ProjectList({
                 )}
               </div>
 
+              {!isArranging && (
               <button
                 type="button"
                 onClick={() => {
@@ -1410,6 +1483,7 @@ export function ProjectList({
                   <path d="M4.2 2.8L8 6.6l3.8-3.8 1.4 1.4L9.4 8l3.8 3.8-1.4 1.4L8 9.4l-3.8 3.8-1.4-1.4L6.6 8 2.8 4.2l1.4-1.4z" />
                 </svg>
               </button>
+              )}
             </div>
           );
         })}
@@ -1547,7 +1621,11 @@ export function ProjectList({
     canDrag: boolean,
     isNoteCard: boolean,
     isStarred: boolean
-  ) => (
+  ) => {
+    if (isArranging) {
+      return null;
+    }
+    return (
     <div
       className={`pointer-events-auto absolute top-1.5 right-1.5 z-10 flex items-center gap-0.5 rounded-full px-0.5 transition-opacity ${
         isStarred
@@ -1606,13 +1684,27 @@ export function ProjectList({
         {renderStarButton(task)}
       </div>
     </div>
-  );
+    );
+  };
 
   const renderDueDatePill = (
     task: TaskItem,
     dueBadge: ReturnType<typeof formatDueBadge>
   ) => {
     if (dueBadge) {
+      if (isArranging) {
+        return (
+          <span
+            className={`shrink-0 rounded-full px-1.5 py-0.5 text-[8.5px] font-bold ${
+              dueBadge.urgency === "overdue"
+                ? "bg-[#991b1b] text-white"
+                : "bg-[#1e1f22]/15 text-[#1e1f22]"
+            }`}
+          >
+            {dueBadge.label}
+          </span>
+        );
+      }
       return (
         <button
           type="button"
@@ -1630,7 +1722,7 @@ export function ProjectList({
         </button>
       );
     }
-    if (!task.completed) {
+    if (!task.completed && !isArranging) {
       return (
         <button
           type="button"
@@ -2222,9 +2314,41 @@ export function ProjectList({
         </div>
       )}
 
+      {isArranging && activeCategory !== "completed" && (
+        <div
+          role="region"
+          aria-label="Mode atur layout"
+          className="mt-1.5 flex shrink-0 items-center justify-between gap-2 rounded-xl bg-[#202226] px-2.5 py-1.5 text-[10.5px] text-[#ecece8]"
+        >
+          <span className="truncate font-medium text-[#ecece8]">
+            Mode Atur · Esc selesai
+          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onResetTabLayout?.()}
+              className="rounded-full bg-[#2e3138] px-2.5 py-0.5 font-semibold text-[#ecece8] transition hover:bg-[#3a3e47] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+            >
+              Reset
+            </button>
+            <button
+              type="button"
+              onClick={() => onExitArrangeMode?.()}
+              className="rounded-full bg-[#f4d18c] px-2.5 py-0.5 font-bold text-[#1e1f22] transition hover:bg-[#ecc474] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+            >
+              Selesai
+            </button>
+          </div>
+        </div>
+      )}
+
       <div
         ref={bentoScrollRef}
-        className="bento-scroll relative mt-1.5 min-h-0 flex-1 overflow-y-auto grid grid-cols-2 auto-rows-min content-start gap-1.5"
+        className={`bento-scroll relative mt-1.5 min-h-0 flex-1 overflow-y-auto grid grid-cols-2 content-start gap-1.5 ${
+          activeCategory === "completed"
+            ? "auto-rows-min"
+            : "grid-flow-dense auto-rows-[minmax(var(--row-unit,56px),auto)]"
+        } ${isArranging ? "select-none" : ""}`}
       >
         {showAllDoneCheck && !isFocusMode && (
           <div
@@ -2401,8 +2525,17 @@ export function ProjectList({
               ? daysUntilAutoDelete(task.completedAt)
               : null;
 
+            const isCompletedTab = activeCategory === "completed";
+            const layout = isCompletedTab
+              ? { colSpan: (hasNotes ? 2 : 1) as 1 | 2, rowSpan: 1 as const }
+              : getEffectiveCardLayout(task, activeCategory, cardLayouts);
+            const colSpanClass =
+              layout.colSpan === 2 ? "col-span-2" : "col-span-1";
+            const rowSpanClass =
+              layout.rowSpan === 2 ? "row-span-2" : "row-span-1";
             const isEditingCard = editingDraft?.taskId === task.id;
-            const canExpandSubtasks = totalSub > 0 && !isEditingCard;
+            const canExpandSubtasks =
+              totalSub > 0 && !isEditingCard && !isArranging;
             const hasOpenOverlay = Boolean(
               contextMenu ||
                 colorPopover ||
@@ -2411,11 +2544,12 @@ export function ProjectList({
                 inlineSubtaskTargetId
             );
             const canDragCard =
-              activeCategory !== "completed" &&
+              !isCompletedTab &&
               !task.completed &&
-              !isEditingCard;
+              !isEditingCard &&
+              !isArranging;
             const canSwipeCard =
-              canDragCard && !hasOpenOverlay && !dragState;
+              canDragCard && !hasOpenOverlay && !dragState && !isArranging;
             const isBeingDragged = dragState?.task.id === task.id;
             const cardDropEdge =
               dragState?.target?.kind === "card" &&
@@ -2436,12 +2570,13 @@ export function ProjectList({
                 key={task.id}
                 tabIndex={0}
                 data-task-card-id={task.id}
+                data-row-span={!isCompletedTab ? layout.rowSpan : undefined}
                 onClick={(e) =>
                   handleCardSingleClick(e, task.id, canExpandSubtasks)
                 }
                 onContextMenu={(e) => openCardContextMenu(e, task.id)}
                 onDoubleClick={(e) => {
-                  if (!isInteractiveTarget(e.target)) {
+                  if (!isArranging && !isInteractiveTarget(e.target)) {
                     startInlineEdit(task);
                   }
                 }}
@@ -2458,9 +2593,9 @@ export function ProjectList({
                   touchAction: canSwipeCard ? "pan-y" : undefined,
                   animationDelay: shouldAnimate ? `${delayMs}ms` : undefined,
                 }}
-                className={`group relative flex flex-col rounded-xl focus-visible:outline-2 focus-visible:outline-[#ecece8] focus-visible:outline-offset-1 ${
-                  hasNotes ? "col-span-2" : "col-span-1"
-                } ${canExpandSubtasks ? "cursor-pointer" : ""} ${
+                className={`group relative flex flex-col rounded-xl focus-visible:outline-2 focus-visible:outline-[#ecece8] focus-visible:outline-offset-1 ${colSpanClass} ${rowSpanClass} ${
+                  canExpandSubtasks ? "cursor-pointer" : ""
+                } ${
                   shouldAnimate ? "bento-item-in" : ""
                 } ${isHighlighted ? "ring-2 ring-[#ecece8]" : ""} ${
                   isBeingDragged
@@ -2491,8 +2626,20 @@ export function ProjectList({
                   </div>
                 )}
                 <div
+                  style={{
+                    animationDelay:
+                      isArranging && !isCompletedTab && !isFocusMode
+                        ? `-${hashTaskId(task.id) % 240}ms`
+                        : undefined,
+                  }}
                   className={`relative flex flex-1 flex-col rounded-xl ${
                     isSwipeActive ? "overflow-hidden select-none" : ""
+                  } ${
+                    isArranging && !isCompletedTab
+                      ? isFocusMode
+                        ? "bento-arrange-static"
+                        : "bento-arrange-wiggle"
+                      : ""
                   }`}
                 >
                   {isSwipeActive && (
@@ -2553,11 +2700,17 @@ export function ProjectList({
                       <>
                         <div
                           className={`mb-1 flex min-w-0 items-center gap-1.5 ${
-                            isStarred ? "pr-5" : ""
+                            isArranging && !isCompletedTab
+                              ? "pr-9"
+                              : isStarred
+                                ? "pr-5"
+                                : ""
                           }`}
                         >
                           <button
                               type="button"
+                              tabIndex={isArranging ? -1 : undefined}
+                              aria-disabled={isArranging || undefined}
                               onClick={() => handleToggleTopLevel(task)}
                               aria-pressed={task.completed}
                               aria-label={
@@ -2609,6 +2762,23 @@ export function ProjectList({
                               </span>
                             )}
                         </div>
+
+                        {isArranging && !isCompletedTab && (
+                          <button
+                            type="button"
+                            data-no-expand
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const next = getNextCardLayoutPreset(layout);
+                              onSetCardLayout?.(activeCategory, task.id, next);
+                            }}
+                            aria-label={`Ubah ukuran kotak ${task.title}, saat ini ${layout.colSpan}×${layout.rowSpan}`}
+                            title="Klik untuk ubah ukuran kotak"
+                            className="absolute top-1.5 right-1.5 z-10 inline-flex items-center rounded-full border border-[#1e1f22]/25 bg-white/60 px-1.5 py-0.5 text-[9.5px] font-bold tabular-nums text-[#1e1f22] transition hover:bg-white/85 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+                          >
+                            {layout.colSpan}×{layout.rowSpan}
+                          </button>
+                        )}
 
                         {renderCardActionOverlay(
                           task,
@@ -2667,11 +2837,13 @@ export function ProjectList({
                               {task.title}
                             </h3>
                             <p
-                              className={`select-text whitespace-pre-line text-[11px] font-normal leading-snug text-[#1e1f22]/90 ${
-                                task.completed ? "line-through opacity-75" : ""
-                              }`}
+                              className={`whitespace-pre-line text-[11px] font-normal leading-snug text-[#1e1f22]/90 ${
+                                isArranging ? "select-none" : "select-text"
+                              } ${task.completed ? "line-through opacity-75" : ""}`}
                             >
-                              {renderLinkedText(task.notes ?? "")}
+                              {isArranging
+                                ? task.notes ?? ""
+                                : renderLinkedText(task.notes ?? "")}
                             </p>
                           </>
                         )}
@@ -2682,11 +2854,17 @@ export function ProjectList({
                       <>
                         <div
                           className={`flex min-w-0 items-start gap-2 text-left ${
-                            isStarred ? "pr-5" : ""
+                            isArranging && !isCompletedTab
+                              ? "pr-9"
+                              : isStarred
+                                ? "pr-5"
+                                : ""
                           }`}
                         >
                           <button
                               type="button"
+                              tabIndex={isArranging ? -1 : undefined}
+                              aria-disabled={isArranging || undefined}
                               onClick={() => handleToggleTopLevel(task)}
                               aria-pressed={task.completed}
                               aria-label={
@@ -2758,6 +2936,23 @@ export function ProjectList({
                               </span>
                             )}
                         </div>
+
+                        {isArranging && !isCompletedTab && (
+                          <button
+                            type="button"
+                            data-no-expand
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const next = getNextCardLayoutPreset(layout);
+                              onSetCardLayout?.(activeCategory, task.id, next);
+                            }}
+                            aria-label={`Ubah ukuran kotak ${task.title}, saat ini ${layout.colSpan}×${layout.rowSpan}`}
+                            title="Klik untuk ubah ukuran kotak"
+                            className="absolute top-1.5 right-1.5 z-10 inline-flex items-center rounded-full border border-[#1e1f22]/25 bg-white/60 px-1.5 py-0.5 text-[9.5px] font-bold tabular-nums text-[#1e1f22] transition hover:bg-white/85 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+                          >
+                            {layout.colSpan}×{layout.rowSpan}
+                          </button>
+                        )}
 
                         {renderCardActionOverlay(
                           task,
@@ -2952,6 +3147,96 @@ export function ProjectList({
             </span>
             <span>Hapus</span>
           </button>
+
+          {activeCategory !== "completed" && !contextTask.completed && (() => {
+            const currentLayout = getEffectiveCardLayout(
+              contextTask,
+              activeCategory,
+              cardLayouts
+            );
+            const hasCustomLayout = Boolean(
+              cardLayouts?.[activeCategory]?.[contextTask.id]
+            );
+            return (
+              <>
+                <div
+                  role="group"
+                  aria-label="Ukuran kotak"
+                  className="my-1 border-y border-white/10 py-1.5"
+                >
+                  <div className="mb-1 flex items-center justify-between px-2">
+                    <span className="text-[10px] font-semibold text-[#b4b8c2]">
+                      Ukuran Kotak
+                    </span>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={!hasCustomLayout}
+                      onClick={() => {
+                        onSetCardLayout?.(activeCategory, contextTask.id, null);
+                        setContextMenu(null);
+                      }}
+                      className="rounded px-1.5 py-0.5 text-[9.5px] font-semibold text-[#b4b8c2] transition hover:bg-[#353840] hover:text-[#ecece8] focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-45"
+                    >
+                      Reset
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1 px-1">
+                    {CARD_LAYOUT_PRESETS.map((preset) => {
+                      const isActivePreset =
+                        currentLayout.colSpan === preset.colSpan &&
+                        currentLayout.rowSpan === preset.rowSpan;
+                      return (
+                        <button
+                          key={`${preset.colSpan}x${preset.rowSpan}`}
+                          type="button"
+                          role="menuitem"
+                          aria-pressed={isActivePreset}
+                          onClick={() => {
+                            onSetCardLayout?.(
+                              activeCategory,
+                              contextTask.id,
+                              preset
+                            );
+                            setContextMenu(null);
+                          }}
+                          className={`rounded-lg py-1 text-center text-[10.5px] tabular-nums transition focus-visible:outline-2 focus-visible:outline-[#ecece8] ${
+                            isActivePreset
+                              ? "bg-[#f4d18c] font-bold text-[#1e1f22]"
+                              : "bg-[#353840]/70 font-medium text-[#ecece8] hover:bg-[#444854]"
+                          }`}
+                        >
+                          {preset.colSpan}×{preset.rowSpan}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setContextMenu(null);
+                    onEnterArrangeMode?.();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-[#353840] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+                >
+                  <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#a7e3d6] text-[#1e1f22]">
+                    <svg
+                      className="h-2.5 w-2.5"
+                      viewBox="0 0 16 16"
+                      fill="currentColor"
+                      aria-hidden="true"
+                    >
+                      <path d="M2 2h5v5H2V2zm7 0h5v5H9V2zM2 9h5v5H2V9zm7 0h5v5H9V9z" />
+                    </svg>
+                  </span>
+                  <span>Atur layout...</span>
+                </button>
+              </>
+            );
+          })()}
         </div>
       )}
 

@@ -72,6 +72,8 @@ import {
   resolveRestartAction,
   retryFailedOps,
   revealFileInExplorer,
+  setBentoLayoutState,
+  setCardLayout,
   setFocusMode,
   setPanelHeight,
   setPinned,
@@ -95,7 +97,7 @@ import {
   type SyncSource,
   type UpdateStatus,
 } from "./lib/tauriApi";
-import type { AppCache, TaskItem, UpdateTaskPatch } from "./types";
+import type { AppCache, CardLayout, TaskItem, UpdateTaskPatch } from "./types";
 import "./App.css";
 
 const NOTCH_LONG_PRESS_MS = 400;
@@ -128,7 +130,64 @@ function formatUpdateErrorToast(prefix: string, rawMessage?: string): string {
   return `${prefix}: ${truncated}...`;
 }
 
-type UndoToastKind = "complete" | "delete" | "snooze" | "edit" | "move" | "star";
+type UndoToastKind =
+  | "complete"
+  | "delete"
+  | "snooze"
+  | "edit"
+  | "move"
+  | "star"
+  | "layout";
+
+interface ArrangeSessionSnapshot {
+  tabKey: string;
+  cardLayouts: Record<string, CardLayout>;
+  allTabOrder: string[];
+}
+
+function cloneTabCardLayouts(
+  tabLayouts?: Record<string, CardLayout>
+): Record<string, CardLayout> {
+  const copy: Record<string, CardLayout> = {};
+  if (!tabLayouts) {
+    return copy;
+  }
+  for (const [taskId, layout] of Object.entries(tabLayouts)) {
+    copy[taskId] = { colSpan: layout.colSpan, rowSpan: layout.rowSpan };
+  }
+  return copy;
+}
+
+function didTabLayoutChange(
+  snapshot: ArrangeSessionSnapshot,
+  cache: AppCache | null
+): boolean {
+  const currentLayouts = cache?.cardLayouts?.[snapshot.tabKey] ?? {};
+  const prevKeys = Object.keys(snapshot.cardLayouts);
+  const currKeys = Object.keys(currentLayouts);
+  if (prevKeys.length !== currKeys.length) {
+    return true;
+  }
+  for (const key of prevKeys) {
+    const a = snapshot.cardLayouts[key];
+    const b = currentLayouts[key];
+    if (!b || a.colSpan !== b.colSpan || a.rowSpan !== b.rowSpan) {
+      return true;
+    }
+  }
+  if (snapshot.tabKey === "all") {
+    const currentOrder = cache?.allTabOrder ?? [];
+    if (snapshot.allTabOrder.length !== currentOrder.length) {
+      return true;
+    }
+    for (let i = 0; i < snapshot.allTabOrder.length; i += 1) {
+      if (snapshot.allTabOrder[i] !== currentOrder[i]) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 interface ActiveUndoToast {
   id: number;
@@ -186,6 +245,8 @@ function App() {
   const [isQuickCaptureOpen, setIsQuickCaptureOpen] = useState<boolean>(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] =
     useState<boolean>(false);
+  const [isArranging, setIsArranging] = useState<boolean>(false);
+  const [layoutVersion, setLayoutVersion] = useState<number>(0);
   const [qcText, setQcText] = useState<string>("");
   const [qcDismissedDateKey, setQcDismissedDateKey] = useState<string | null>(
     null
@@ -198,6 +259,16 @@ function App() {
   isQuickCaptureOpenRef.current = isQuickCaptureOpen;
   const isCommandPaletteOpenRef = useRef<boolean>(false);
   isCommandPaletteOpenRef.current = isCommandPaletteOpen;
+  const isArrangingRef = useRef<boolean>(false);
+  isArrangingRef.current = isArranging;
+  const activeCategoryRef = useRef<string>(activeCategory);
+  activeCategoryRef.current = activeCategory;
+  const arrangeSnapshotRef = useRef<ArrangeSessionSnapshot | null>(null);
+  const arrangeResetDoneRef = useRef<boolean>(false);
+  const layoutSaveSeqRef = useRef<number>(0);
+  const exitArrangeModeRef = useRef<
+    (options?: { showSessionUndo?: boolean }) => void
+  >(() => {});
   const qcInputRef = useRef<HTMLInputElement | null>(null);
   const quickAddInputRef = useRef<HTMLTextAreaElement | null>(null);
   const panelMainRef = useRef<HTMLElement | null>(null);
@@ -1509,12 +1580,248 @@ function App() {
     [commitDeleteTask, pushUndoToast]
   );
 
-  const handleSelectCategory = useCallback((categoryId: string) => {
-    setActiveCategory(categoryId);
-    if (categoryId !== "all" && categoryId !== "completed") {
-      setSelectedProjectId(categoryId);
+  const restoreTabLayoutSnapshot = useCallback(
+    async (snapshot: ArrangeSessionSnapshot) => {
+      const prev = cacheRef.current;
+      if (!prev) {
+        return;
+      }
+      const nextCardLayouts = { ...(prev.cardLayouts ?? {}) };
+      if (Object.keys(snapshot.cardLayouts).length === 0) {
+        delete nextCardLayouts[snapshot.tabKey];
+      } else {
+        nextCardLayouts[snapshot.tabKey] = cloneTabCardLayouts(
+          snapshot.cardLayouts
+        );
+      }
+      const nextAllTabOrder =
+        snapshot.tabKey === "all" ? [...snapshot.allTabOrder] : prev.allTabOrder;
+      applyCache({
+        ...prev,
+        cardLayouts: nextCardLayouts,
+        allTabOrder: nextAllTabOrder,
+      });
+      setLayoutVersion((v) => v + 1);
+
+      const seq = layoutSaveSeqRef.current + 1;
+      layoutSaveSeqRef.current = seq;
+      const run = saveQueueRef.current
+        .catch(() => {})
+        .then(async () => {
+          const updated = await setBentoLayoutState({
+            tabKey: snapshot.tabKey,
+            cardLayouts: cloneTabCardLayouts(snapshot.cardLayouts),
+            allTabOrder:
+              snapshot.tabKey === "all" ? [...snapshot.allTabOrder] : null,
+          });
+          if (isMountedRef.current && layoutSaveSeqRef.current === seq) {
+            applyCache(updated);
+          }
+        });
+      saveQueueRef.current = run.catch(() => {});
+      try {
+        await run;
+      } catch (err) {
+        if (isMountedRef.current) {
+          setErrorMessage(`Gagal memulihkan layout: ${String(err)}`);
+          loadCache().then(applyCache).catch(() => {});
+        }
+      }
+    },
+    [applyCache]
+  );
+
+  const exitArrangeMode = useCallback(
+    (options?: { showSessionUndo?: boolean }) => {
+      if (!isArrangingRef.current) {
+        return;
+      }
+      const snapshot = arrangeSnapshotRef.current;
+      const resetDone = arrangeResetDoneRef.current;
+      arrangeSnapshotRef.current = null;
+      arrangeResetDoneRef.current = false;
+      isArrangingRef.current = false;
+      setIsArranging(false);
+
+      if (
+        options?.showSessionUndo !== false &&
+        snapshot &&
+        !resetDone &&
+        didTabLayoutChange(snapshot, cacheRef.current)
+      ) {
+        pushUndoToast({
+          kind: "layout",
+          label: "Layout diperbarui",
+          onUndo: () => {
+            void restoreTabLayoutSnapshot(snapshot);
+          },
+        });
+      }
+    },
+    [pushUndoToast, restoreTabLayoutSnapshot]
+  );
+
+  exitArrangeModeRef.current = exitArrangeMode;
+
+  const enterArrangeMode = useCallback(() => {
+    const tabKey = activeCategoryRef.current;
+    if (tabKey === "completed") {
+      showToast("Mode Atur tidak tersedia di Completed");
+      return;
     }
-  }, []);
+    const draft = editingDraftRef.current;
+    if (draft !== null) {
+      if (draft.text.trim().length > 0) {
+        showToast("Selesaikan edit dulu");
+        return;
+      }
+      handleEditingDraftChange(null);
+    }
+    commitActiveUndoToast();
+    setCloseOverlaysSignal((n) => n + 1);
+
+    const current = cacheRef.current;
+    arrangeSnapshotRef.current = {
+      tabKey,
+      cardLayouts: cloneTabCardLayouts(current?.cardLayouts?.[tabKey]),
+      allTabOrder: [...(current?.allTabOrder ?? [])],
+    };
+    arrangeResetDoneRef.current = false;
+    isArrangingRef.current = true;
+    setIsArranging(true);
+  }, [commitActiveUndoToast, handleEditingDraftChange, showToast]);
+
+  const handleToggleArrangeMode = useCallback(() => {
+    if (isArrangingRef.current) {
+      exitArrangeMode({ showSessionUndo: true });
+    } else {
+      enterArrangeMode();
+    }
+  }, [enterArrangeMode, exitArrangeMode]);
+
+  const handleSetCardLayout = useCallback(
+    (tabKey: string, taskId: string, layout: CardLayout | null) => {
+      const prev = cacheRef.current;
+      if (!prev || tabKey === "completed") {
+        return;
+      }
+      const nextCardLayouts = { ...(prev.cardLayouts ?? {}) };
+      const tabMap = cloneTabCardLayouts(nextCardLayouts[tabKey]);
+      if (layout) {
+        tabMap[taskId] = { colSpan: layout.colSpan, rowSpan: layout.rowSpan };
+        nextCardLayouts[tabKey] = tabMap;
+      } else {
+        delete tabMap[taskId];
+        if (Object.keys(tabMap).length === 0) {
+          delete nextCardLayouts[tabKey];
+        } else {
+          nextCardLayouts[tabKey] = tabMap;
+        }
+      }
+      applyCache({ ...prev, cardLayouts: nextCardLayouts });
+      if (isArrangingRef.current) {
+        arrangeResetDoneRef.current = false;
+      }
+      setLayoutVersion((v) => v + 1);
+
+      const seq = layoutSaveSeqRef.current + 1;
+      layoutSaveSeqRef.current = seq;
+      const run = saveQueueRef.current
+        .catch(() => {})
+        .then(async () => {
+          const updated = await setCardLayout(tabKey, taskId, layout);
+          if (isMountedRef.current && layoutSaveSeqRef.current === seq) {
+            applyCache(updated);
+          }
+        });
+      saveQueueRef.current = run.catch(() => {});
+      run.catch((err) => {
+        if (isMountedRef.current) {
+          setErrorMessage(`Gagal menyimpan ukuran kartu: ${String(err)}`);
+          loadCache().then(applyCache).catch(() => {});
+        }
+      });
+    },
+    [applyCache]
+  );
+
+  const handleResetTabLayout = useCallback(() => {
+    const tabKey = activeCategoryRef.current;
+    const prev = cacheRef.current;
+    if (!prev || tabKey === "completed") {
+      return;
+    }
+    const preResetSnapshot: ArrangeSessionSnapshot = {
+      tabKey,
+      cardLayouts: cloneTabCardLayouts(prev.cardLayouts?.[tabKey]),
+      allTabOrder: [...(prev.allTabOrder ?? [])],
+    };
+    const nextCardLayouts = { ...(prev.cardLayouts ?? {}) };
+    delete nextCardLayouts[tabKey];
+    const nextAllTabOrder = tabKey === "all" ? [] : prev.allTabOrder;
+
+    applyCache({
+      ...prev,
+      cardLayouts: nextCardLayouts,
+      allTabOrder: nextAllTabOrder,
+    });
+    setLayoutVersion((v) => v + 1);
+    arrangeResetDoneRef.current = true;
+    arrangeSnapshotRef.current = {
+      tabKey,
+      cardLayouts: {},
+      allTabOrder: tabKey === "all" ? [] : [...(prev.allTabOrder ?? [])],
+    };
+
+    const seq = layoutSaveSeqRef.current + 1;
+    layoutSaveSeqRef.current = seq;
+    const run = saveQueueRef.current
+      .catch(() => {})
+      .then(async () => {
+        const updated = await setBentoLayoutState({
+          tabKey,
+          cardLayouts: {},
+          allTabOrder: tabKey === "all" ? [] : null,
+        });
+        if (isMountedRef.current && layoutSaveSeqRef.current === seq) {
+          applyCache(updated);
+        }
+      });
+    saveQueueRef.current = run.catch(() => {});
+    run.catch((err) => {
+      if (isMountedRef.current) {
+        setErrorMessage(`Gagal mereset layout: ${String(err)}`);
+        loadCache().then(applyCache).catch(() => {});
+      }
+    });
+
+    pushUndoToast({
+      kind: "layout",
+      label: "Layout direset",
+      onUndo: () => {
+        void restoreTabLayoutSnapshot(preResetSnapshot);
+      },
+    });
+  }, [applyCache, pushUndoToast, restoreTabLayoutSnapshot]);
+
+  useEffect(() => {
+    if (activeCategory === "completed" && isArrangingRef.current) {
+      exitArrangeMode({ showSessionUndo: true });
+    }
+  }, [activeCategory, exitArrangeMode]);
+
+  const handleSelectCategory = useCallback(
+    (categoryId: string) => {
+      if (isArrangingRef.current && categoryId !== activeCategoryRef.current) {
+        exitArrangeMode({ showSessionUndo: true });
+      }
+      setActiveCategory(categoryId);
+      if (categoryId !== "all" && categoryId !== "completed") {
+        setSelectedProjectId(categoryId);
+      }
+    },
+    [exitArrangeMode]
+  );
 
   const handleSetProjectColor = useCallback(
     async (projectId: string, color: string | null) => {
@@ -1740,6 +2047,7 @@ function App() {
               hasOpenMenuRef.current ||
               hasOpenQuickAddMenuRef.current ||
               isCommandPaletteOpenRef.current,
+            isArranging: isArrangingRef.current,
           })
         ) {
           return;
@@ -1957,6 +2265,7 @@ function App() {
           hasOpenQuickAddMenuRef.current = false;
           isCommandPaletteOpenRef.current = false;
           setIsCommandPaletteOpen(false);
+          exitArrangeModeRef.current({ showSessionUndo: false });
           isSidebarHoveredRef.current = false;
           isPinnedRef.current = false;
           setIsPinned(false);
@@ -2471,6 +2780,7 @@ function App() {
           hasOpenQuickAddMenuRef.current ||
           editingDraftRef.current !== null,
         hasCommandPalette: isCommandPaletteOpenRef.current,
+        isArranging: isArrangingRef.current,
         isQuickAddFocused,
         isPinned: isPinnedRef.current,
       });
@@ -2485,10 +2795,22 @@ function App() {
           setIsCommandPaletteOpen(false);
           return;
         }
-        if (editingDraftRef.current !== null) {
-          editingDraftRef.current = null;
-          setEditingDraft(null);
-          flushPendingSyncRef.current();
+        if (
+          hasOpenMenuRef.current ||
+          hasOpenQuickAddMenuRef.current ||
+          editingDraftRef.current !== null
+        ) {
+          if (editingDraftRef.current !== null) {
+            editingDraftRef.current = null;
+            setEditingDraft(null);
+            flushPendingSyncRef.current();
+          }
+          setCloseOverlaysSignal((n) => n + 1);
+          return;
+        }
+        if (isArrangingRef.current) {
+          exitArrangeModeRef.current({ showSessionUndo: true });
+          return;
         }
         setCloseOverlaysSignal((n) => n + 1);
         return;
@@ -2619,7 +2941,14 @@ function App() {
       setPanelHeight(desiredHeight).catch(() => {});
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [morphPhase, panelOpenSeq, activeCategory, hasLoadedCache]);
+  }, [
+    morphPhase,
+    panelOpenSeq,
+    activeCategory,
+    hasLoadedCache,
+    layoutVersion,
+    isArranging,
+  ]);
 
   const visibleTasks = useMemo(() => {
     const base = cache?.tasks ?? [];
@@ -2674,6 +3003,17 @@ function App() {
     const projects = cache?.projects ?? [];
     const colors = cache?.projectColors ?? {};
     const list: PaletteActionItem[] = [
+      {
+        id: "arrange-layout",
+        label: "Atur Layout",
+        hint: isArranging
+          ? "Aktif · Esc"
+          : activeCategory === "completed"
+            ? "Tidak tersedia"
+            : undefined,
+        keywords: "atur layout bento grid ukuran susun arrange",
+        onExecute: handleToggleArrangeMode,
+      },
       {
         id: "pin",
         label: isPinned ? "Lepas pin panel" : "Pin panel",
@@ -2755,6 +3095,7 @@ function App() {
     );
     return list;
   }, [
+    activeCategory,
     cache?.projectColors,
     cache?.projects,
     handleCheckForUpdate,
@@ -2762,7 +3103,9 @@ function App() {
     handleRefresh,
     handleSelectCategory,
     handleSetFocusMode,
+    handleToggleArrangeMode,
     handleTogglePin,
+    isArranging,
     isFocusMode,
     isPinned,
   ]);
@@ -2825,6 +3168,9 @@ function App() {
         return;
       }
       if (action.type === "toggle-focused-card" && activeEl instanceof HTMLElement) {
+        if (isArrangingRef.current) {
+          return;
+        }
         const taskId = activeEl.getAttribute("data-task-card-id");
         if (!taskId) {
           return;
@@ -3185,6 +3531,13 @@ function App() {
               completedTodayCount={completedStats.today}
               showAllDoneCheck={showAllDoneCheck}
               starredTaskIds={visibleStarredTaskIds}
+              cardLayouts={cache?.cardLayouts}
+              layoutVersion={layoutVersion}
+              isArranging={isArranging}
+              onSetCardLayout={handleSetCardLayout}
+              onEnterArrangeMode={enterArrangeMode}
+              onExitArrangeMode={() => exitArrangeMode({ showSessionUndo: true })}
+              onResetTabLayout={handleResetTabLayout}
               onCompleteTask={handleCompleteTask}
               onUncompleteTask={handleUncompleteTask}
               onToggleStarTask={handleToggleStarTask}

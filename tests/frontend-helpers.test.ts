@@ -24,6 +24,7 @@ import {
   getActiveHashAutocomplete,
   getEffectiveCardLayout,
   getFailedTaskIds,
+  getNextCardLayoutPreset,
   getNotchUrgency,
   getTaskCardColorHex,
   getTaskCurrentPreviousId,
@@ -1739,6 +1740,49 @@ describe("bento layout helpers", () => {
     assert.deepEqual(
       snapResize({ colSpan: 2, rowSpan: 2 }, -500, -500, colW, rowU),
       { colSpan: 1, rowSpan: 1 }
+    );
+  });
+
+  it("getNextCardLayoutPreset cycles 1x1 -> 2x1 -> 1x2 -> 2x2 -> 1x1", () => {
+    assert.deepEqual(getNextCardLayoutPreset({ colSpan: 1, rowSpan: 1 }), {
+      colSpan: 2,
+      rowSpan: 1,
+    });
+    assert.deepEqual(getNextCardLayoutPreset({ colSpan: 2, rowSpan: 1 }), {
+      colSpan: 1,
+      rowSpan: 2,
+    });
+    assert.deepEqual(getNextCardLayoutPreset({ colSpan: 1, rowSpan: 2 }), {
+      colSpan: 2,
+      rowSpan: 2,
+    });
+    assert.deepEqual(getNextCardLayoutPreset({ colSpan: 2, rowSpan: 2 }), {
+      colSpan: 1,
+      rowSpan: 1,
+    });
+  });
+
+  it("treats isArranging as Layer 1 Escape and pauses auto-close", () => {
+    assert.equal(
+      resolveEscapeAction({
+        isOpen: true,
+        isComposing: false,
+        repeat: false,
+        hasOpenOverlay: false,
+        isArranging: true,
+        isQuickAddFocused: true,
+        isPinned: false,
+      }),
+      "close-overlay"
+    );
+    assert.equal(
+      shouldPauseAutoClose({
+        isPinned: false,
+        isHovered: false,
+        isTyping: false,
+        isArranging: true,
+      }),
+      true
     );
   });
 });

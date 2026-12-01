@@ -558,7 +558,7 @@ export const PROJECT_CARD_SHADES: Record<ProjectColorId, readonly string[]> = {
   teal: ["#90dccb", "#a7e3d6", "#bae9df", "#ceefe8"],
 };
 
-function hashTaskId(taskId: string): number {
+export function hashTaskId(taskId: string): number {
   let hash = 2166136261;
   for (let i = 0; i < taskId.length; i += 1) {
     hash ^= taskId.charCodeAt(i);
@@ -683,13 +683,14 @@ export function resolveEscapeAction(state: {
   repeat: boolean;
   hasOpenOverlay: boolean;
   hasCommandPalette?: boolean;
+  isArranging?: boolean;
   isQuickAddFocused: boolean;
   isPinned: boolean;
 }): EscapeAction {
   if (!state.isOpen || state.isComposing || state.repeat) {
     return "ignore";
   }
-  if (state.hasOpenOverlay || state.hasCommandPalette) {
+  if (state.hasOpenOverlay || state.hasCommandPalette || state.isArranging) {
     return "close-overlay";
   }
   if (state.isQuickAddFocused) {
@@ -768,6 +769,7 @@ export function shouldPauseAutoClose(state: {
   hasPendingUndo?: boolean;
   hasPendingComplete?: boolean;
   hasOpenMenu?: boolean;
+  isArranging?: boolean;
 }): boolean {
   return (
     state.isPinned ||
@@ -775,7 +777,8 @@ export function shouldPauseAutoClose(state: {
     state.isTyping ||
     Boolean(state.hasPendingUndo) ||
     Boolean(state.hasPendingComplete) ||
-    Boolean(state.hasOpenMenu)
+    Boolean(state.hasOpenMenu) ||
+    Boolean(state.isArranging)
   );
 }
 
@@ -997,6 +1000,20 @@ export function clampCardLayout(layout: {
     colSpan: clampSpan(layout.colSpan),
     rowSpan: clampSpan(layout.rowSpan),
   };
+}
+
+export const CARD_LAYOUT_PRESETS: readonly CardLayout[] = [
+  { colSpan: 1, rowSpan: 1 },
+  { colSpan: 2, rowSpan: 1 },
+  { colSpan: 1, rowSpan: 2 },
+  { colSpan: 2, rowSpan: 2 },
+];
+
+export function getNextCardLayoutPreset(current: CardLayout): CardLayout {
+  const idx = CARD_LAYOUT_PRESETS.findIndex(
+    (p) => p.colSpan === current.colSpan && p.rowSpan === current.rowSpan
+  );
+  return CARD_LAYOUT_PRESETS[(idx + 1) % CARD_LAYOUT_PRESETS.length];
 }
 
 export function getEffectiveCardLayout(
