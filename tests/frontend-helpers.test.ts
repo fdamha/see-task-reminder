@@ -1574,6 +1574,99 @@ describe("move & reorder helpers", () => {
     });
   });
 
+  it("computeMoveTargetForCardDrop with index-based edge moves right neighbor, 2 rows down, and past 2x1 note cards", () => {
+    const indexEdge = (cards: TaskItem[], draggedId: string, targetId: string) =>
+      cards.findIndex((t) => t.id === targetId) >
+      cards.findIndex((t) => t.id === draggedId)
+        ? "after"
+        : "before";
+
+    // Right neighbor in same row: [a, b, c, d] -> drag a onto b
+    const gridCards: TaskItem[] = [
+      makeTask({ id: "a", projectId: "p1" }),
+      makeTask({ id: "b", projectId: "p1" }),
+      makeTask({ id: "c", projectId: "p1" }),
+      makeTask({ id: "d", projectId: "p1" }),
+      makeTask({ id: "e", projectId: "p1" }),
+      makeTask({ id: "f", projectId: "p1" }),
+    ];
+    const rightTarget = computeMoveTargetForCardDrop(
+      gridCards,
+      "a",
+      "b",
+      indexEdge(gridCards, "a", "b")
+    );
+    assert.ok(rightTarget);
+    assert.deepEqual(
+      applyMoveTaskToList(
+        gridCards,
+        "a",
+        rightTarget.destinationProjectId,
+        rightTarget.previousTaskId
+      ).map((t) => t.id),
+      ["b", "a", "c", "d", "e", "f"]
+    );
+
+    // 2 rows down in 2-column grid: drag a (row 0) onto e (row 2)
+    const twoRowsTarget = computeMoveTargetForCardDrop(
+      gridCards,
+      "a",
+      "e",
+      indexEdge(gridCards, "a", "e")
+    );
+    assert.ok(twoRowsTarget);
+    assert.deepEqual(
+      applyMoveTaskToList(
+        gridCards,
+        "a",
+        twoRowsTarget.destinationProjectId,
+        twoRowsTarget.previousTaskId
+      ).map((t) => t.id),
+      ["b", "c", "d", "e", "a", "f"]
+    );
+
+    // Past a 2x1 note card: [a, note, b, c] -> drag a onto note and onto b, and c onto note
+    const withNote: TaskItem[] = [
+      makeTask({ id: "a", projectId: "p1" }),
+      makeTask({ id: "note", projectId: "p1", notes: "Catatan 2x1" }),
+      makeTask({ id: "b", projectId: "p1" }),
+      makeTask({ id: "c", projectId: "p1" }),
+    ];
+    const pastNoteDown = computeMoveTargetForCardDrop(
+      withNote,
+      "a",
+      "b",
+      indexEdge(withNote, "a", "b")
+    );
+    assert.ok(pastNoteDown);
+    assert.deepEqual(
+      applyMoveTaskToList(
+        withNote,
+        "a",
+        pastNoteDown.destinationProjectId,
+        pastNoteDown.previousTaskId
+      ).map((t) => t.id),
+      ["note", "b", "a", "c"]
+    );
+
+    const pastNoteUp = computeMoveTargetForCardDrop(
+      withNote,
+      "c",
+      "note",
+      indexEdge(withNote, "c", "note")
+    );
+    assert.ok(pastNoteUp);
+    assert.deepEqual(
+      applyMoveTaskToList(
+        withNote,
+        "c",
+        pastNoteUp.destinationProjectId,
+        pastNoteUp.previousTaskId
+      ).map((t) => t.id),
+      ["a", "c", "note", "b"]
+    );
+  });
+
   it("computeAdjacentReorderTarget moves one step up or down across visible cards", () => {
     const visible: TaskItem[] = [
       makeTask({ id: "t1", projectId: "p1" }),

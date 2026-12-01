@@ -187,6 +187,49 @@ type DragDropTarget =
   | { kind: "card"; taskId: string; edge: "before" | "after" }
   | null;
 
+function attachWindowPointerListeners(
+  pointerId: number,
+  onMove: (event: PointerEvent) => void,
+  onUpOrCancel: (event: PointerEvent) => void,
+  onBlur: () => void
+): () => void {
+  const handleMove = (event: PointerEvent) => {
+    if (!event.isPrimary || event.pointerId !== pointerId) {
+      return;
+    }
+    onMove(event);
+  };
+  const handleEnd = (event: PointerEvent) => {
+    if (!event.isPrimary || event.pointerId !== pointerId) {
+      return;
+    }
+    onUpOrCancel(event);
+  };
+  window.addEventListener("pointermove", handleMove);
+  window.addEventListener("pointerup", handleEnd);
+  window.addEventListener("pointercancel", handleEnd);
+  window.addEventListener("blur", onBlur);
+  return () => {
+    window.removeEventListener("pointermove", handleMove);
+    window.removeEventListener("pointerup", handleEnd);
+    window.removeEventListener("pointercancel", handleEnd);
+    window.removeEventListener("blur", onBlur);
+  };
+}
+
+function suppressNextGhostClicks(): void {
+  const stop = (event: MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  window.addEventListener("click", stop, { capture: true, once: true });
+  window.addEventListener("dblclick", stop, { capture: true, once: true });
+  window.setTimeout(() => {
+    window.removeEventListener("click", stop, { capture: true });
+    window.removeEventListener("dblclick", stop, { capture: true });
+  }, 0);
+}
+
 const SHORT_MONTHS = [
   "Jan",
   "Feb",
@@ -393,27 +436,44 @@ export function ProjectList({
   const dragGestureRef = useRef<{
     task: TaskItem;
     pointerId: number;
-    handleEl: HTMLElement;
     startX: number;
     startY: number;
     active: boolean;
     target: DragDropTarget;
     initialOrderIds: string[] | null;
     lastSwapTargetId: string | null;
+    detach: () => void;
   } | null>(null);
-  const suppressHandleClickTaskIdRef = useRef<string | null>(null);
   const suppressResizeClickTaskIdRef = useRef<string | null>(null);
   const resizeGestureRef = useRef<{
     taskId: string;
     pointerId: number;
-    handleEl: HTMLButtonElement;
     startX: number;
     startY: number;
     startSpan: CardLayout;
     colWidth: number;
     rowUnit: number;
     movedPastSlop: boolean;
+    detach: () => void;
   } | null>(null);
+  const dragHandlersRef = useRef<{
+    move: (event: PointerEvent) => void;
+    end: (event: PointerEvent) => void;
+    cancel: () => void;
+  }>({
+    move: () => {},
+    end: () => {},
+    cancel: () => {},
+  });
+  const resizeHandlersRef = useRef<{
+    move: (event: PointerEvent) => void;
+    end: (event: PointerEvent) => void;
+    cancel: () => void;
+  }>({
+    move: () => {},
+    end: () => {},
+    cancel: () => {},
+  });
   const suppressClickTaskIdRef = useRef<string | null>(null);
   const swipeSnapTimerRef = useRef<number | null>(null);
   const prevCardRectsRef = useRef<Map<string, { left: number; top: number }>>(
@@ -500,43 +560,23 @@ export function ProjectList({
   const cancelCardDrag = useCallback(() => {
     const active = dragGestureRef.current;
     dragGestureRef.current = null;
-    suppressHandleClickTaskIdRef.current = null;
     if (active) {
-      try {
-        if (active.handleEl.hasPointerCapture(active.pointerId)) {
-          active.handleEl.releasePointerCapture(active.pointerId);
-        }
-      } catch {
-        // Ignore if capture was already released.
-      }
+      active.detach();
     }
     document.body.classList.remove("is-dragging-card");
     updateLiveOrderIds(null);
     setDragState(null);
   }, [updateLiveOrderIds]);
 
-  const releaseResizeCapture = useCallback(
-    (handleEl: HTMLButtonElement, pointerId: number) => {
-      try {
-        if (handleEl.hasPointerCapture(pointerId)) {
-          handleEl.releasePointerCapture(pointerId);
-        }
-      } catch {
-        // Ignore if capture was already released.
-      }
-    },
-    []
-  );
-
   const cancelCardResize = useCallback(() => {
     const active = resizeGestureRef.current;
     resizeGestureRef.current = null;
     suppressResizeClickTaskIdRef.current = null;
     if (active) {
-      releaseResizeCapture(active.handleEl, active.pointerId);
+      active.detach();
     }
     setResizingPreview(null);
-  }, [releaseResizeCapture]);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -548,39 +588,18 @@ export function ProjectList({
         window.clearTimeout(swipeSnapTimerRef.current);
         swipeSnapTimerRef.current = null;
       }
+      const activeDrag = dragGestureRef.current;
+      dragGestureRef.current = null;
+      activeDrag?.detach();
       const activeResize = resizeGestureRef.current;
       resizeGestureRef.current = null;
-      if (activeResize) {
-        releaseResizeCapture(activeResize.handleEl, activeResize.pointerId);
-      }
+      activeResize?.detach();
       document.body.classList.remove("is-dragging-card");
       flipCleanupRef.current?.();
       flipCleanupRef.current = null;
       onMenuOpenChangeRef.current?.(false);
     };
-  }, [releaseResizeCapture]);
-
-  useEffect(() => {
-    if (!dragState) {
-      return;
-    }
-    const onWindowBlur = () => {
-      cancelCardDrag();
-    };
-    window.addEventListener("blur", onWindowBlur);
-    return () => window.removeEventListener("blur", onWindowBlur);
-  }, [dragState, cancelCardDrag]);
-
-  useEffect(() => {
-    if (!resizingPreview) {
-      return;
-    }
-    const onWindowBlur = () => {
-      cancelCardResize();
-    };
-    window.addEventListener("blur", onWindowBlur);
-    return () => window.removeEventListener("blur", onWindowBlur);
-  }, [resizingPreview, cancelCardResize]);
+  }, []);
 
   useEffect(() => {
     if (!isArranging || activeCategory === "completed") {
@@ -614,7 +633,10 @@ export function ProjectList({
     ) {
       cancelCardDrag();
     }
-    if (resizingPreview && !taskIds.has(resizingPreview.taskId)) {
+    if (
+      (resizingPreview && !taskIds.has(resizingPreview.taskId)) ||
+      (resizeGestureRef.current && !taskIds.has(resizeGestureRef.current.taskId))
+    ) {
       cancelCardResize();
     }
     if (promptCompleteParentId) {
@@ -1389,13 +1411,6 @@ export function ProjectList({
     event: React.PointerEvent<HTMLElement>,
     task: TaskItem
   ) => {
-    if (
-      dragGestureRef.current?.task.id === task.id &&
-      dragGestureRef.current.pointerId === event.pointerId
-    ) {
-      handleDragPointerMove(event, task);
-      return;
-    }
     const taskId = task.id;
     const gesture = swipeGestureRef.current;
     if (
@@ -1467,13 +1482,6 @@ export function ProjectList({
     event: React.PointerEvent<HTMLElement>,
     task: TaskItem
   ) => {
-    if (
-      dragGestureRef.current?.task.id === task.id &&
-      dragGestureRef.current.pointerId === event.pointerId
-    ) {
-      handleDragPointerUpOrCancel(event, task);
-      return;
-    }
     const gesture = swipeGestureRef.current;
     if (
       !gesture ||
@@ -2012,24 +2020,30 @@ export function ProjectList({
 
   const resolveCardDropTarget = (
     elements: Element[],
-    clientY: number,
     draggedTask: TaskItem
   ): DragDropTarget => {
+    const draggedIndex = visibleCards.findIndex((t) => t.id === draggedTask.id);
+    if (draggedIndex < 0) {
+      return null;
+    }
     for (const el of elements) {
       const cardEl = el.closest("[data-task-card-id]");
       if (!cardEl || !bentoScrollRef.current?.contains(cardEl)) {
+        continue;
+      }
+      if ((cardEl as HTMLElement).style.transform) {
         continue;
       }
       const cardId = cardEl.getAttribute("data-task-card-id");
       if (!cardId || cardId === draggedTask.id) {
         return null;
       }
-      if (!visibleCards.some((t) => t.id === cardId)) {
+      const targetIndex = visibleCards.findIndex((t) => t.id === cardId);
+      if (targetIndex < 0) {
         continue;
       }
-      const rect = cardEl.getBoundingClientRect();
       const edge: "before" | "after" =
-        clientY < rect.top + rect.height / 2 ? "before" : "after";
+        targetIndex > draggedIndex ? "after" : "before";
       const moveTarget = computeMoveTargetForCardDrop(
         visibleCards,
         draggedTask.id,
@@ -2088,20 +2102,23 @@ export function ProjectList({
     if (event.button !== 0 || !event.isPrimary) {
       return;
     }
+    if (dragGestureRef.current) {
+      cancelCardDrag();
+    }
     setContextMenu(null);
     setColorPopover(null);
     setDatePicker(null);
     setMoveMenu(null);
     setIsStaggerActive(false);
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    } catch {
-      // Ignore if pointer capture is unavailable.
-    }
+    const detach = attachWindowPointerListeners(
+      event.pointerId,
+      (e) => dragHandlersRef.current.move(e),
+      (e) => dragHandlersRef.current.end(e),
+      () => dragHandlersRef.current.cancel()
+    );
     dragGestureRef.current = {
       task,
       pointerId: event.pointerId,
-      handleEl: event.currentTarget,
       startX: event.clientX,
       startY: event.clientY,
       active: false,
@@ -2109,19 +2126,13 @@ export function ProjectList({
       initialOrderIds:
         activeCategory === "all" ? visibleCards.map((t) => t.id) : null,
       lastSwapTargetId: null,
+      detach,
     };
   };
 
-  const handleDragPointerMove = (
-    event: React.PointerEvent<HTMLElement>,
-    task: TaskItem
-  ) => {
+  const handleDragPointerMove = (event: PointerEvent) => {
     const gesture = dragGestureRef.current;
-    if (
-      !gesture ||
-      gesture.task.id !== task.id ||
-      gesture.pointerId !== event.pointerId
-    ) {
+    if (!gesture || !event.isPrimary || gesture.pointerId !== event.pointerId) {
       return;
     }
     if ((event.buttons & 1) === 0) {
@@ -2140,7 +2151,6 @@ export function ProjectList({
         return;
       }
       gesture.active = true;
-      suppressHandleClickTaskIdRef.current = task.id;
       document.body.classList.add("is-dragging-card");
     }
 
@@ -2183,6 +2193,9 @@ export function ProjectList({
         if (!cardEl || !bentoScrollRef.current?.contains(cardEl)) {
           continue;
         }
+        if ((cardEl as HTMLElement).style.transform) {
+          continue;
+        }
         const cardId = cardEl.getAttribute("data-task-card-id");
         if (!cardId) {
           break;
@@ -2209,7 +2222,7 @@ export function ProjectList({
       }
       hitTarget = null;
     } else {
-      hitTarget = resolveCardDropTarget(elements, event.clientY, gesture.task);
+      hitTarget = resolveCardDropTarget(elements, gesture.task);
     }
 
     gesture.target = hitTarget;
@@ -2221,45 +2234,23 @@ export function ProjectList({
     });
   };
 
-  const handleDragPointerUpOrCancel = (
-    event: React.PointerEvent<HTMLElement>,
-    task: TaskItem
-  ) => {
+  const handleDragPointerUpOrCancel = (event: PointerEvent) => {
     const gesture = dragGestureRef.current;
-    if (
-      !gesture ||
-      gesture.task.id !== task.id ||
-      gesture.pointerId !== event.pointerId
-    ) {
+    if (!gesture || !event.isPrimary || gesture.pointerId !== event.pointerId) {
       return;
     }
     const finalLiveOrder = liveOrderIdsRef.current;
     dragGestureRef.current = null;
-    try {
-      if (gesture.handleEl.hasPointerCapture(gesture.pointerId)) {
-        gesture.handleEl.releasePointerCapture(gesture.pointerId);
-      }
-    } catch {
-      // Ignore if pointer capture was already released.
-    }
+    gesture.detach();
     document.body.classList.remove("is-dragging-card");
     updateLiveOrderIds(null);
     setDragState(null);
 
-    if (!gesture.active) {
+    if (!gesture.active || event.type !== "pointerup") {
       return;
     }
 
-    suppressHandleClickTaskIdRef.current = task.id;
-    window.setTimeout(() => {
-      if (suppressHandleClickTaskIdRef.current === task.id) {
-        suppressHandleClickTaskIdRef.current = null;
-      }
-    }, 0);
-
-    if (event.type !== "pointerup") {
-      return;
-    }
+    suppressNextGhostClicks();
 
     if (gesture.target?.kind === "category") {
       void onMoveTask(gesture.task, gesture.target.projectId, null);
@@ -2333,16 +2324,8 @@ export function ProjectList({
         type="button"
         data-drag-handle
         onPointerDown={(e) => handleDragPointerDown(e, task)}
-        onPointerMove={(e) => handleDragPointerMove(e, task)}
-        onPointerUp={(e) => handleDragPointerUpOrCancel(e, task)}
-        onPointerCancel={(e) => handleDragPointerUpOrCancel(e, task)}
-        onLostPointerCapture={(e) => handleDragPointerUpOrCancel(e, task)}
         onClick={(e) => {
           e.stopPropagation();
-          if (suppressHandleClickTaskIdRef.current === task.id) {
-            suppressHandleClickTaskIdRef.current = null;
-            return;
-          }
           openMoveMenu(e, task);
         }}
         onDoubleClick={(e) => e.stopPropagation()}
@@ -2394,12 +2377,10 @@ export function ProjectList({
       return;
     }
     event.preventDefault();
-    setIsStaggerActive(false);
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    } catch {
-      // Ignore if pointer capture is unavailable.
+    if (resizeGestureRef.current) {
+      cancelCardResize();
     }
+    setIsStaggerActive(false);
     const gridEl = bentoScrollRef.current;
     const colWidth =
       gridEl && gridEl.clientWidth > 0 ? gridEl.clientWidth / 2 : 170;
@@ -2409,30 +2390,29 @@ export function ProjectList({
     const rowUnit =
       Number.isFinite(parsedRowUnit) && parsedRowUnit > 0 ? parsedRowUnit : 56;
 
+    const detach = attachWindowPointerListeners(
+      event.pointerId,
+      (e) => resizeHandlersRef.current.move(e),
+      (e) => resizeHandlersRef.current.end(e),
+      () => resizeHandlersRef.current.cancel()
+    );
     resizeGestureRef.current = {
       taskId: task.id,
       pointerId: event.pointerId,
-      handleEl: event.currentTarget,
       startX: event.clientX,
       startY: event.clientY,
       startSpan,
       colWidth,
       rowUnit,
       movedPastSlop: false,
+      detach,
     };
     setResizingPreview({ taskId: task.id, layout: startSpan });
   };
 
-  const handleResizePointerMove = (
-    event: React.PointerEvent<HTMLButtonElement>,
-    taskId: string
-  ) => {
+  const handleResizePointerMove = (event: PointerEvent) => {
     const gesture = resizeGestureRef.current;
-    if (
-      !gesture ||
-      gesture.taskId !== taskId ||
-      gesture.pointerId !== event.pointerId
-    ) {
+    if (!gesture || !event.isPrimary || gesture.pointerId !== event.pointerId) {
       return;
     }
     if ((event.buttons & 1) === 0) {
@@ -2457,6 +2437,7 @@ export function ProjectList({
       gesture.colWidth,
       gesture.rowUnit
     );
+    const taskId = gesture.taskId;
     setResizingPreview((prev) =>
       prev &&
       prev.taskId === taskId &&
@@ -2467,22 +2448,16 @@ export function ProjectList({
     );
   };
 
-  const handleResizePointerUpOrCancel = (
-    event: React.PointerEvent<HTMLButtonElement>,
-    taskId: string
-  ) => {
+  const handleResizePointerUpOrCancel = (event: PointerEvent) => {
     const gesture = resizeGestureRef.current;
-    if (
-      !gesture ||
-      gesture.taskId !== taskId ||
-      gesture.pointerId !== event.pointerId
-    ) {
+    if (!gesture || !event.isPrimary || gesture.pointerId !== event.pointerId) {
       return;
     }
     resizeGestureRef.current = null;
-    releaseResizeCapture(gesture.handleEl, gesture.pointerId);
+    gesture.detach();
     setResizingPreview(null);
 
+    const taskId = gesture.taskId;
     if (gesture.movedPastSlop) {
       suppressResizeClickTaskIdRef.current = taskId;
       window.setTimeout(() => {
@@ -2493,6 +2468,10 @@ export function ProjectList({
     }
 
     if (event.type !== "pointerup") {
+      return;
+    }
+
+    if (!visibleCards.some((t) => t.id === taskId)) {
       return;
     }
 
@@ -2509,6 +2488,17 @@ export function ProjectList({
     ) {
       onSetCardLayout?.(activeCategory, taskId, finalLayout);
     }
+  };
+
+  dragHandlersRef.current = {
+    move: handleDragPointerMove,
+    end: handleDragPointerUpOrCancel,
+    cancel: cancelCardDrag,
+  };
+  resizeHandlersRef.current = {
+    move: handleResizePointerMove,
+    end: handleResizePointerUpOrCancel,
+    cancel: cancelCardResize,
   };
 
   const renderArrangeControls = (
@@ -2542,10 +2532,6 @@ export function ProjectList({
         data-no-expand
         data-resize-handle
         onPointerDown={(e) => handleResizePointerDown(e, task, effectiveLayout)}
-        onPointerMove={(e) => handleResizePointerMove(e, task.id)}
-        onPointerUp={(e) => handleResizePointerUpOrCancel(e, task.id)}
-        onPointerCancel={(e) => handleResizePointerUpOrCancel(e, task.id)}
-        onLostPointerCapture={(e) => handleResizePointerUpOrCancel(e, task.id)}
         onClick={(e) => {
           e.stopPropagation();
           if (suppressResizeClickTaskIdRef.current === task.id) {
