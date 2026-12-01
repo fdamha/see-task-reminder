@@ -3,8 +3,8 @@
 Update this file at the end of every execution session so the next agent (Antigravity, Claude Code, Codex) resumes without re-discovering state.
 
 ## Current Status
-- **Active Phase:** Phase 11 (v0.4.0) — 11.1b complete; next 11.1c
-- **Next Action:** Execute Phase 11.1c (NSIS installMode: "currentUser")
+- **Active Phase:** Phase 11 (v0.4.0) — 11.1c complete; next 11.1d
+- **Next Action:** Execute Phase 11.1d (floating action overlay & tight subtask layout)
 
 ## Environment Check (Last Verified)
 - `git`: installed (`2.56.0`) — repo initialized with `.gitignore` and initial commit (`2bb4709`)
@@ -82,7 +82,7 @@ Update this file at the end of every execution session so the next agent (Antigr
 ### Phase 11 — v0.4.0: Bugfix Polish & Custom Bento Layout (`/grill-me` + Second Opinion)
 - [x] 11.1a Notch-click auto-close fix: move `onMouseEnter`/`onMouseLeave` + add `onMouseMove` to outer wrapper in `App.tsx` (keep `focus=false`)
 - [x] 11.1b Tray "Cek Update" feedback: Rust Windows toast when closed, `app.updater()` error status, busy feedback, & shortened error/available toast when open
-- [ ] 11.1c Lock `bundle.windows.nsis.installMode: "currentUser"` in `src-tauri/tauri.conf.json`
+- [x] 11.1c Lock `bundle.windows.nsis.installMode: "currentUser"` in `src-tauri/tauri.conf.json`
 - [ ] 11.1d To-Do & Note card polish: floating `absolute` action overlay (`isStarred` safe) + tight top subtask layout & `line-clamp-2`
 - [ ] 11.2 Local Bento layout state (`cardLayouts` per tab `1×1`–`2×2` + `allTabOrder`, `prune_local_ui_state`, `remap_task_id_across_cache`, category-move layout carry-over, 2 atomic commands, pure helpers + tests)
 - [ ] 11.3a Bento grid render (`grid-flow-dense`, auto `--row-unit` 48–80px), right-click "Ukuran Kotak" & "Atur layout...", `>Atur Layout` in `Ctrl+K`, & Arrange Mode (wiggle on inner layer, session Undo, tab Reset)
@@ -138,3 +138,4 @@ Update this file at the end of every execution session so the next agent (Antigr
 - **2026-12-01:** Bumped application version to `0.3.0` (`package.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json`) and re-verified `cargo check`, `cargo test` (101/101), `npm run build`, and `npm test` (62/62); ready to push & tag `v0.3.0`.
 - **2026-12-01:** Completed Phase 11.1a: moved `onMouseEnter`/`onMouseLeave` from `<main>` to the outer `pr-[10px]` wrapper and added `onMouseMove` hover recovery in `src/App.tsx` while keeping `expandSidebar(false, true)` (`focus=false`) and 10px gap-click collapse intact. Verified `npm run build` and `npm test` (62/62) passing.
 - **2026-12-01:** Completed Phase 11.1b: handled `app.updater()` errors via `set_update_status` in `window_ctrl.rs`, added async Windows toast feedback (`show_update_toast` when closed, including busy guard, check results, and download completion/error) + `manual` flag and message truncation unit test, and surfaced ≤80-char error and manual-available toasts in `App.tsx` when open. Verified `cargo check`, `cargo test` (102/102), `npm run build`, and `npm test` (62/62) passing.
+- **2026-12-01:** Completed Phase 11.1c: explicitly locked `bundle.windows.nsis.installMode: "currentUser"` in `src-tauri/tauri.conf.json` while keeping `plugins.updater.windows.installMode: "passive"` untouched. Verified `cargo check` passes Tauri v2 schema validation.
