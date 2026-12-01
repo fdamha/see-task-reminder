@@ -874,13 +874,20 @@ pub fn clamp_card_layout(layout: CardLayout) -> CardLayout {
     }
 }
 
+fn is_top_level_task(task: &TaskItem, all_ids: &HashSet<&str>) -> bool {
+    task.parent_id
+        .as_deref()
+        .is_none_or(|pid| !all_ids.contains(pid))
+}
+
 pub fn prune_local_ui_state(cache: &mut AppCache) {
     prune_starred_task_ids(&mut cache.starred_task_ids, &cache.tasks);
 
+    let all_ids: HashSet<&str> = cache.tasks.iter().map(|t| t.id.as_str()).collect();
     let top_level_ids: HashSet<&str> = cache
         .tasks
         .iter()
-        .filter(|t| t.parent_id.is_none())
+        .filter(|t| is_top_level_task(t, &all_ids))
         .map(|t| t.id.as_str())
         .collect();
     let project_ids: HashSet<&str> = cache.projects.iter().map(|p| p.id.as_str()).collect();
@@ -969,12 +976,14 @@ pub fn set_card_layout_in_dir(
         if !is_valid_tab_key(cache, &tab_key) {
             return Err(format!("Invalid layout tab key: {tab_key}"));
         }
-        let is_valid_top_level = !task_id.is_empty()
-            && cache
-                .tasks
-                .iter()
-                .any(|t| t.id == task_id && t.parent_id.is_none());
-        if !is_valid_top_level {
+        if task_id.is_empty() {
+            return Err("Invalid or non-top-level task for layout: ".to_string());
+        }
+        let Some(task) = cache.tasks.iter().find(|t| t.id == task_id) else {
+            return Ok(());
+        };
+        let all_ids: HashSet<&str> = cache.tasks.iter().map(|t| t.id.as_str()).collect();
+        if !is_top_level_task(task, &all_ids) {
             return Err(format!(
                 "Invalid or non-top-level task for layout: {task_id}"
             ));
@@ -2634,6 +2643,7 @@ mod tests {
             tasks: vec![
                 make_test_task("t1", "p1", None),
                 make_test_task("t1-sub", "p1", Some("t1")),
+                make_test_task("t-orphan", "p1", Some("missing-parent")),
                 t_done,
                 make_test_task("t2", "p2", None),
             ],
@@ -2644,6 +2654,7 @@ mod tests {
                     HashMap::from([
                         ("t1".to_string(), CardLayout { col_span: 2, row_span: 1 }),
                         ("t-done".to_string(), CardLayout { col_span: 1, row_span: 2 }),
+                        ("t-orphan".to_string(), CardLayout { col_span: 2, row_span: 1 }),
                         ("t1-sub".to_string(), CardLayout { col_span: 2, row_span: 2 }),
                         ("missing".to_string(), CardLayout { col_span: 2, row_span: 1 }),
                     ]),
@@ -2669,6 +2680,7 @@ mod tests {
                 "missing".to_string(),
                 "t1".to_string(),
                 "t1-sub".to_string(),
+                "t-orphan".to_string(),
                 "t1".to_string(),
                 "t2".to_string(),
             ],
@@ -2680,11 +2692,12 @@ mod tests {
         assert_eq!(cache.starred_task_ids, vec!["t1"]);
         assert_eq!(
             cache.all_tab_order,
-            vec!["t-done", "t1", "t2"]
+            vec!["t-done", "t1", "t-orphan", "t2"]
         );
         assert_eq!(cache.card_layouts.len(), 2);
         assert!(cache.card_layouts["all"].contains_key("t1"));
         assert!(cache.card_layouts["all"].contains_key("t-done"));
+        assert!(cache.card_layouts["all"].contains_key("t-orphan"));
         assert!(!cache.card_layouts["all"].contains_key("t1-sub"));
         assert!(!cache.card_layouts["all"].contains_key("missing"));
         assert!(cache.card_layouts["p1"].contains_key("t-done"));
@@ -2786,12 +2799,13 @@ mod tests {
                 make_test_task("t1", "p1", None),
                 make_test_task("t2", "p1", None),
                 make_test_task("t1-sub", "p1", Some("t1")),
+                make_test_task("t-orphan", "p1", Some("deleted-parent")),
             ],
             ..AppCache::default()
         };
         save_cache_to_dir(&dir, &seed).expect("save seed");
 
-        // Validation errors on invalid tab_key or subtask/missing task_id.
+        // Validation errors on invalid tab_key, empty task_id, or non-orphan subtask.
         assert!(set_card_layout_in_dir(
             &dir,
             "unknown-proj".to_string(),
@@ -2806,6 +2820,31 @@ mod tests {
             Some(CardLayout { col_span: 2, row_span: 1 }),
         )
         .is_err());
+
+        // Missing task_id is a no-op Ok (e.g. deleted or remapped during concurrent sync).
+        let noop_missing = set_card_layout_in_dir(
+            &dir,
+            "all".to_string(),
+            "deleted-during-sync".to_string(),
+            Some(CardLayout { col_span: 2, row_span: 1 }),
+        )
+        .expect("missing task should no-op");
+        assert!(!noop_missing.card_layouts.contains_key("all"));
+
+        // Orphan subtasks behave as top-level cards for layout persistence.
+        let orphan_updated = set_card_layout_in_dir(
+            &dir,
+            "all".to_string(),
+            "t-orphan".to_string(),
+            Some(CardLayout { col_span: 2, row_span: 1 }),
+        )
+        .expect("set orphan layout");
+        assert_eq!(
+            orphan_updated.card_layouts["all"].get("t-orphan"),
+            Some(&CardLayout { col_span: 2, row_span: 1 })
+        );
+        set_card_layout_in_dir(&dir, "all".to_string(), "t-orphan".to_string(), None)
+            .expect("clear orphan layout");
 
         // Clamps out-of-range spans to 1..=2.
         let updated = set_card_layout_in_dir(

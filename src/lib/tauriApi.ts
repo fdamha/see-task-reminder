@@ -183,6 +183,7 @@ export interface UpdateStatus {
   status: UpdateStatusKind;
   version?: string;
   message?: string;
+  manual?: boolean;
 }
 
 export function getUpdateState(): Promise<UpdateStatus> {

@@ -1394,8 +1394,14 @@ fn handle_tray_menu_event(app: &AppHandle, id: &str) {
                                         };
                                         show_update_toast(&app_clone, &msg);
                                     }
-                                    "upToDate" | "idle" => {
+                                    "upToDate" => {
                                         show_update_toast(&app_clone, "Sudah versi terbaru");
+                                    }
+                                    "idle" => {
+                                        show_update_toast(
+                                            &app_clone,
+                                            "Sedang memeriksa update...",
+                                        );
                                     }
                                     "error" => {
                                         show_update_toast(

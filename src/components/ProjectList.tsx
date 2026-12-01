@@ -400,7 +400,6 @@ export function ProjectList({
     target: DragDropTarget;
     initialOrderIds: string[] | null;
     lastSwapTargetId: string | null;
-    lastSwapY: number;
   } | null>(null);
   const suppressHandleClickTaskIdRef = useRef<string | null>(null);
   const suppressResizeClickTaskIdRef = useRef<string | null>(null);
@@ -590,6 +589,10 @@ export function ProjectList({
   }, [isArranging, activeCategory, cancelCardResize]);
 
   useEffect(() => {
+    cancelCardDrag();
+  }, [isArranging, cancelCardDrag]);
+
+  useEffect(() => {
     setConfirmDeleteProjectId(null);
   }, [colorPopover?.projectId]);
 
@@ -604,6 +607,12 @@ export function ProjectList({
     }
     if (moveMenu && !taskIds.has(moveMenu.taskId)) {
       setMoveMenu(null);
+    }
+    if (
+      (dragState && !taskIds.has(dragState.task.id)) ||
+      (dragGestureRef.current && !taskIds.has(dragGestureRef.current.task.id))
+    ) {
+      cancelCardDrag();
     }
     if (resizingPreview && !taskIds.has(resizingPreview.taskId)) {
       cancelCardResize();
@@ -622,6 +631,8 @@ export function ProjectList({
     inlineSubtaskTargetId,
     datePicker,
     moveMenu,
+    dragState,
+    cancelCardDrag,
     resizingPreview,
     cancelCardResize,
     promptCompleteParentId,
@@ -862,9 +873,9 @@ export function ProjectList({
     const draggingTaskId = dragState?.task.id ?? null;
     const canFlip =
       ((externalSyncSeq > prevMeta.externalSyncSeq ||
-        layoutVersion > prevMeta.layoutVersion) &&
-        !isArranging ||
+        layoutVersion > prevMeta.layoutVersion ||
         liveOrderChanged) &&
+        !isArranging) &&
       prevMeta.activeCategory === activeCategory &&
       prevMeta.panelOpenSeq === panelOpenSeq &&
       !isFocusMode &&
@@ -989,12 +1000,14 @@ export function ProjectList({
     dragState?.task.id,
   ]);
 
+  const isEmptyVisibleCards = visibleCards.length === 0;
+
   useEffect(() => {
     const gridEl = bentoScrollRef.current;
     if (!gridEl) {
       return;
     }
-    if (activeCategory === "completed") {
+    if (activeCategory === "completed" || showSkeleton || isEmptyVisibleCards) {
       gridEl.style.removeProperty("--row-unit");
       return;
     }
@@ -1007,7 +1020,13 @@ export function ProjectList({
       gridEl.style.setProperty("--row-unit", `${unit}px`);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [panelOpenSeq, activeCategory, layoutVersion]);
+  }, [
+    panelOpenSeq,
+    activeCategory,
+    layoutVersion,
+    showSkeleton,
+    isEmptyVisibleCards,
+  ]);
 
   const starredIdSet = useMemo(
     () => new Set(starredTaskIds),
@@ -1384,6 +1403,17 @@ export function ProjectList({
       gesture.taskId !== taskId ||
       gesture.pointerId !== event.pointerId
     ) {
+      return;
+    }
+    if ((event.buttons & 1) === 0) {
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        try {
+          event.currentTarget.releasePointerCapture(event.pointerId);
+        } catch {
+          // Ignore if capture was already released.
+        }
+      }
+      clearSwipeState();
       return;
     }
     const rawDx = event.clientX - gesture.startX;
@@ -1776,10 +1806,10 @@ export function ProjectList({
             ? "Lepas dari Fokus hari ini"
             : "Sematkan ke Fokus hari ini"
         }
-        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22] ${
+        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22] ${
           isStarred
-            ? "bg-[#1e1f22] text-[#f4d18c] opacity-100 hover:opacity-90"
-            : "bg-[#1e1f22]/18 text-[#1e1f22] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-[#1e1f22] hover:text-[#f4d18c]"
+            ? "pointer-events-auto bg-[#1e1f22] text-[#f4d18c] opacity-100 hover:opacity-90"
+            : "pointer-events-none bg-[#1e1f22]/18 text-[#1e1f22] opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 hover:bg-[#1e1f22] hover:text-[#f4d18c]"
         }`}
       >
         <svg
@@ -1808,10 +1838,10 @@ export function ProjectList({
     }
     return (
     <div
-      className={`pointer-events-auto absolute top-1.5 right-1.5 z-10 flex items-center gap-0.5 rounded-full px-0.5 transition-opacity ${
+      className={`absolute top-1.5 right-1.5 z-10 flex items-center gap-0.5 rounded-full px-0.5 transition-opacity ${
         isStarred
-          ? "opacity-100"
-          : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+          ? "pointer-events-auto opacity-100"
+          : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
       }`}
     >
       <span
@@ -1827,7 +1857,7 @@ export function ProjectList({
             onClick={() => handleCopyCard(task)}
             aria-label={`Salin catatan ${task.title}`}
             title="Salin"
-            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#1e1f22] text-[#ecece8] opacity-0 transition hover:scale-105 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+            className="pointer-events-none flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#1e1f22] text-[#ecece8] opacity-0 transition hover:scale-105 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
           >
             <svg
               className="h-2.5 w-2.5"
@@ -1851,7 +1881,7 @@ export function ProjectList({
               : `Hapus tugas ${task.title}`
           }
           title="Hapus"
-          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#1e1f22] text-[#ecece8] opacity-0 transition hover:bg-[#b91c1c] hover:text-white group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+          className="pointer-events-none flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#1e1f22] text-[#ecece8] opacity-0 transition hover:bg-[#b91c1c] hover:text-white group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
         >
           <svg
             className="h-2.5 w-2.5"
@@ -2079,7 +2109,6 @@ export function ProjectList({
       initialOrderIds:
         activeCategory === "all" ? visibleCards.map((t) => t.id) : null,
       lastSwapTargetId: null,
-      lastSwapY: event.clientY,
     };
   };
 
@@ -2093,6 +2122,10 @@ export function ProjectList({
       gesture.task.id !== task.id ||
       gesture.pointerId !== event.pointerId
     ) {
+      return;
+    }
+    if ((event.buttons & 1) === 0) {
+      cancelCardDrag();
       return;
     }
     if (!gesture.active) {
@@ -2165,15 +2198,11 @@ export function ProjectList({
         if (!baseOrder.includes(cardId)) {
           continue;
         }
-        if (
-          gesture.lastSwapTargetId !== cardId ||
-          Math.abs(event.clientY - gesture.lastSwapY) >= 28
-        ) {
+        if (gesture.lastSwapTargetId !== cardId) {
           const nextOrder = reorderIds(baseOrder, gesture.task.id, cardId);
           if (nextOrder.some((id, idx) => id !== baseOrder[idx])) {
             updateLiveOrderIds(nextOrder);
             gesture.lastSwapTargetId = cardId;
-            gesture.lastSwapY = event.clientY;
           }
         }
         break;
@@ -2333,7 +2362,7 @@ export function ProjectList({
         }}
         aria-label={`Ubah urutan atau pindah kategori ${task.title}`}
         title="Seret untuk geser/pindah kategori (klik atau panah untuk menu)"
-        className="flex h-5 w-4 shrink-0 cursor-grab items-center justify-center rounded-md text-[#1e1f22] opacity-0 transition hover:bg-[#1e1f22]/16 active:cursor-grabbing group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+        className="pointer-events-none flex h-5 w-4 shrink-0 cursor-grab items-center justify-center rounded-md text-[#1e1f22] opacity-0 transition hover:bg-[#1e1f22]/16 active:cursor-grabbing group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
       >
         <svg
           className="h-3 w-3"
@@ -2404,6 +2433,10 @@ export function ProjectList({
       gesture.taskId !== taskId ||
       gesture.pointerId !== event.pointerId
     ) {
+      return;
+    }
+    if ((event.buttons & 1) === 0) {
+      cancelCardResize();
       return;
     }
     if (

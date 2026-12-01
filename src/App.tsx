@@ -469,7 +469,8 @@ function App() {
       if (
         syncInFlightRef.current ||
         activeUndoToastRef.current !== null ||
-        editingDraftRef.current !== null
+        editingDraftRef.current !== null ||
+        isArrangingRef.current
       ) {
         pendingSyncRef.current = coalescePendingSync(
           activeSyncSourceRef.current,
@@ -487,7 +488,8 @@ function App() {
         while (source !== null) {
           if (
             activeUndoToastRef.current !== null ||
-            editingDraftRef.current !== null
+            editingDraftRef.current !== null ||
+            isArrangingRef.current
           ) {
             pendingSyncRef.current = coalescePendingSync(
               null,
@@ -516,6 +518,7 @@ function App() {
 
           try {
             const prevSnapshot = cacheRef.current;
+            const layoutSeqBeforeSync = layoutSaveSeqRef.current;
             const updated = await syncNow();
             if (!isMountedRef.current) {
               return;
@@ -575,7 +578,17 @@ function App() {
                 setExternalSyncSeq((seq) => seq + 1);
               }
             }
-            applyCache(updated);
+            const latestBeforeApply = cacheRef.current;
+            const cacheToApply =
+              layoutSaveSeqRef.current !== layoutSeqBeforeSync &&
+              latestBeforeApply
+                ? {
+                    ...updated,
+                    cardLayouts: latestBeforeApply.cardLayouts,
+                    allTabOrder: latestBeforeApply.allTabOrder,
+                  }
+                : updated;
+            applyCache(cacheToApply);
             setIsOffline(false);
             setErrorMessage(null);
           } catch (err) {
@@ -643,6 +656,7 @@ function App() {
       queued &&
       activeUndoToastRef.current === null &&
       editingDraftRef.current === null &&
+      !isArrangingRef.current &&
       isMountedRef.current
     ) {
       pendingSyncRef.current = null;
@@ -1005,7 +1019,8 @@ function App() {
       }
       if (current.onCommit) {
         current.onCommit();
-      } else if (!options?.skipFlush) {
+      }
+      if (!current.deferredTask && !options?.skipFlush) {
         flushPendingSync();
       }
     },
@@ -1041,7 +1056,7 @@ function App() {
     [commitActiveUndoToast]
   );
 
-  const handleUndoToastClick = useCallback(() => {
+  const handleUndoToastClick = useCallback(async () => {
     if (undoTimerRef.current !== null) {
       window.clearTimeout(undoTimerRef.current);
       undoTimerRef.current = null;
@@ -1052,7 +1067,7 @@ function App() {
     }
     activeUndoToastRef.current = null;
     setActiveUndoToast(null);
-    void current.onUndo();
+    await current.onUndo();
     flushPendingSync();
   }, [flushPendingSync]);
 
@@ -1158,7 +1173,7 @@ function App() {
         activeUndoToastRef.current?.kind === "complete" &&
         activeUndoToastRef.current.deferredTask?.id === taskId
       ) {
-        handleUndoToastClick();
+        await handleUndoToastClick();
         return;
       }
       const current = cacheRef.current;
@@ -1580,6 +1595,38 @@ function App() {
     [commitDeleteTask, pushUndoToast]
   );
 
+  const enqueueLayoutSave = useCallback(
+    (runIpc: () => Promise<AppCache>, errorPrefix: string): Promise<void> => {
+      const seq = layoutSaveSeqRef.current + 1;
+      layoutSaveSeqRef.current = seq;
+      const run = saveQueueRef.current
+        .catch(() => {})
+        .then(async () => {
+          const updated = await runIpc();
+          if (isMountedRef.current && layoutSaveSeqRef.current === seq) {
+            const latest = cacheRef.current;
+            applyCache(
+              latest
+                ? {
+                    ...latest,
+                    cardLayouts: updated.cardLayouts,
+                    allTabOrder: updated.allTabOrder,
+                  }
+                : updated
+            );
+          }
+        });
+      saveQueueRef.current = run.catch(() => {});
+      return run.catch((err) => {
+        if (isMountedRef.current) {
+          setErrorMessage(`${errorPrefix}: ${String(err)}`);
+          loadCache().then(applyCache).catch(() => {});
+        }
+      });
+    },
+    [applyCache]
+  );
+
   const restoreTabLayoutSnapshot = useCallback(
     async (snapshot: ArrangeSessionSnapshot) => {
       const prev = cacheRef.current;
@@ -1603,32 +1650,18 @@ function App() {
       });
       setLayoutVersion((v) => v + 1);
 
-      const seq = layoutSaveSeqRef.current + 1;
-      layoutSaveSeqRef.current = seq;
-      const run = saveQueueRef.current
-        .catch(() => {})
-        .then(async () => {
-          const updated = await setBentoLayoutState({
+      await enqueueLayoutSave(
+        () =>
+          setBentoLayoutState({
             tabKey: snapshot.tabKey,
             cardLayouts: cloneTabCardLayouts(snapshot.cardLayouts),
             allTabOrder:
               snapshot.tabKey === "all" ? [...snapshot.allTabOrder] : null,
-          });
-          if (isMountedRef.current && layoutSaveSeqRef.current === seq) {
-            applyCache(updated);
-          }
-        });
-      saveQueueRef.current = run.catch(() => {});
-      try {
-        await run;
-      } catch (err) {
-        if (isMountedRef.current) {
-          setErrorMessage(`Gagal memulihkan layout: ${String(err)}`);
-          loadCache().then(applyCache).catch(() => {});
-        }
-      }
+          }),
+        "Gagal memulihkan layout"
+      );
     },
-    [applyCache]
+    [applyCache, enqueueLayoutSave]
   );
 
   const exitArrangeMode = useCallback(
@@ -1652,13 +1685,12 @@ function App() {
         pushUndoToast({
           kind: "layout",
           label: "Layout diperbarui",
-          onUndo: () => {
-            void restoreTabLayoutSnapshot(snapshot);
-          },
+          onUndo: () => restoreTabLayoutSnapshot(snapshot),
         });
       }
+      flushPendingSync();
     },
-    [pushUndoToast, restoreTabLayoutSnapshot]
+    [flushPendingSync, pushUndoToast, restoreTabLayoutSnapshot]
   );
 
   exitArrangeModeRef.current = exitArrangeMode;
@@ -1724,32 +1756,19 @@ function App() {
       }
       setLayoutVersion((v) => v + 1);
 
-      const seq = layoutSaveSeqRef.current + 1;
-      layoutSaveSeqRef.current = seq;
-      const run = saveQueueRef.current
-        .catch(() => {})
-        .then(async () => {
-          const updated = await setCardLayout(tabKey, taskId, layout);
-          if (isMountedRef.current && layoutSaveSeqRef.current === seq) {
-            applyCache(updated);
-          }
-        });
-      saveQueueRef.current = run.catch(() => {});
-      run.catch((err) => {
-        if (isMountedRef.current) {
-          setErrorMessage(`Gagal menyimpan ukuran kartu: ${String(err)}`);
-          loadCache().then(applyCache).catch(() => {});
-        }
-      });
+      void enqueueLayoutSave(
+        () => setCardLayout(tabKey, taskId, layout),
+        "Gagal menyimpan ukuran kartu"
+      );
     },
-    [applyCache]
+    [applyCache, enqueueLayoutSave]
   );
 
   const persistAllTabOrder = useCallback(
     (nextOrder: string[], errorPrefix = "Gagal menyimpan urutan tab Semua") => {
       const prev = cacheRef.current;
       if (!prev) {
-        return;
+        return Promise.resolve();
       }
       applyCache({ ...prev, allTabOrder: [...nextOrder] });
       if (isArrangingRef.current) {
@@ -1757,27 +1776,12 @@ function App() {
       }
       setLayoutVersion((v) => v + 1);
 
-      const seq = layoutSaveSeqRef.current + 1;
-      layoutSaveSeqRef.current = seq;
-      const run = saveQueueRef.current
-        .catch(() => {})
-        .then(async () => {
-          const updated = await setBentoLayoutState({
-            allTabOrder: [...nextOrder],
-          });
-          if (isMountedRef.current && layoutSaveSeqRef.current === seq) {
-            applyCache(updated);
-          }
-        });
-      saveQueueRef.current = run.catch(() => {});
-      run.catch((err) => {
-        if (isMountedRef.current) {
-          setErrorMessage(`${errorPrefix}: ${String(err)}`);
-          loadCache().then(applyCache).catch(() => {});
-        }
-      });
+      return enqueueLayoutSave(
+        () => setBentoLayoutState({ allTabOrder: [...nextOrder] }),
+        errorPrefix
+      );
     },
-    [applyCache]
+    [applyCache, enqueueLayoutSave]
   );
 
   const handleReorderAllTab = useCallback(
@@ -1790,17 +1794,16 @@ function App() {
       if (opts.withUndoToast) {
         commitActiveUndoToastRef.current();
       }
-      persistAllTabOrder(nextOrder);
+      void persistAllTabOrder(nextOrder);
       if (opts.withUndoToast) {
         pushUndoToast({
           kind: "layout",
           label: "Urutan diubah",
-          onUndo: () => {
+          onUndo: () =>
             persistAllTabOrder(
               previousAllTabOrder,
               "Gagal memulihkan urutan tab Semua"
-            );
-          },
+            ),
         });
       }
     },
@@ -1821,6 +1824,8 @@ function App() {
     const nextCardLayouts = { ...(prev.cardLayouts ?? {}) };
     delete nextCardLayouts[tabKey];
     const nextAllTabOrder = tabKey === "all" ? [] : prev.allTabOrder;
+    const resetAllTabOrder =
+      tabKey === "all" ? [] : [...(prev.allTabOrder ?? [])];
 
     applyCache({
       ...prev,
@@ -1829,42 +1834,35 @@ function App() {
     });
     setLayoutVersion((v) => v + 1);
     arrangeResetDoneRef.current = true;
-    arrangeSnapshotRef.current = {
-      tabKey,
-      cardLayouts: {},
-      allTabOrder: tabKey === "all" ? [] : [...(prev.allTabOrder ?? [])],
-    };
 
-    const seq = layoutSaveSeqRef.current + 1;
-    layoutSaveSeqRef.current = seq;
-    const run = saveQueueRef.current
-      .catch(() => {})
-      .then(async () => {
-        const updated = await setBentoLayoutState({
+    void enqueueLayoutSave(
+      () =>
+        setBentoLayoutState({
           tabKey,
           cardLayouts: {},
           allTabOrder: tabKey === "all" ? [] : null,
-        });
-        if (isMountedRef.current && layoutSaveSeqRef.current === seq) {
-          applyCache(updated);
-        }
-      });
-    saveQueueRef.current = run.catch(() => {});
-    run.catch((err) => {
-      if (isMountedRef.current) {
-        setErrorMessage(`Gagal mereset layout: ${String(err)}`);
-        loadCache().then(applyCache).catch(() => {});
-      }
-    });
+        }),
+      "Gagal mereset layout"
+    );
 
     pushUndoToast({
       kind: "layout",
       label: "Layout direset",
+      onCommit: () => {
+        if (isArrangingRef.current && arrangeResetDoneRef.current) {
+          arrangeSnapshotRef.current = {
+            tabKey,
+            cardLayouts: {},
+            allTabOrder: resetAllTabOrder,
+          };
+        }
+      },
       onUndo: () => {
-        void restoreTabLayoutSnapshot(preResetSnapshot);
+        arrangeResetDoneRef.current = false;
+        return restoreTabLayoutSnapshot(preResetSnapshot);
       },
     });
-  }, [applyCache, pushUndoToast, restoreTabLayoutSnapshot]);
+  }, [applyCache, enqueueLayoutSave, pushUndoToast, restoreTabLayoutSnapshot]);
 
   useEffect(() => {
     if (activeCategory === "completed" && isArrangingRef.current) {
@@ -1904,7 +1902,14 @@ function App() {
         .catch(() => {})
         .then(async () => {
           const updated = await setProjectColor(projectId, color);
-          applyCache(updated);
+          if (isMountedRef.current) {
+            const latest = cacheRef.current;
+            applyCache(
+              latest
+                ? { ...latest, projectColors: updated.projectColors }
+                : updated
+            );
+          }
         });
       saveQueueRef.current = run.catch(() => {});
       try {
@@ -1978,7 +1983,7 @@ function App() {
     (nextIds: string[]) => {
       const prev = cacheRef.current;
       if (!prev) {
-        return;
+        return Promise.resolve();
       }
       applyCache({ ...prev, starredTaskIds: nextIds });
       const run = saveQueueRef.current
@@ -1986,11 +1991,16 @@ function App() {
         .then(async () => {
           const updated = await setStarredTaskIds(nextIds);
           if (isMountedRef.current) {
-            applyCache(updated);
+            const latest = cacheRef.current;
+            applyCache(
+              latest
+                ? { ...latest, starredTaskIds: updated.starredTaskIds }
+                : updated
+            );
           }
         });
       saveQueueRef.current = run.catch(() => {});
-      run.catch((err) => {
+      return run.catch((err) => {
         if (isMountedRef.current) {
           setErrorMessage(`Gagal menyimpan bintang: ${String(err)}`);
           loadCache().then(applyCache).catch(() => {});
@@ -2030,14 +2040,12 @@ function App() {
         taskId,
         MAX_STARRED_TASKS
       );
-      persistStarredTaskIds(nextIds);
+      void persistStarredTaskIds(nextIds);
       if (evictedId !== null) {
         pushUndoToast({
           kind: "star",
           label: "Bintang terlama dilepas",
-          onUndo: () => {
-            persistStarredTaskIds(prevIds);
-          },
+          onUndo: () => persistStarredTaskIds(prevIds),
         });
       }
     },
@@ -2472,7 +2480,7 @@ function App() {
             );
           } else if (
             next.status === "available" &&
-            (next as UpdateStatus & { manual?: boolean }).manual === true
+            next.manual === true
           ) {
             showToast(
               next.version
