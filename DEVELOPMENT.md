@@ -1,6 +1,6 @@
 # Spesifikasi & Peta Jalan Proyek: Windows Edge-Docked Task Sidebar
 
-> **Status Terkini:** Fase 1–8 selesai (`npm run tauri build` + shortcut `shell:startup` terpasang; lihat [`PROGRESS.md`](PROGRESS.md) untuk daftar centang detail & catatan langkah manual opsional).
+> **Status Terkini:** Fase 1–11 selesai (`v0.4.0` siap rilis — lihat [`PROGRESS.md`](PROGRESS.md) untuk daftar centang detail & catatan langkah manual opsional).
 
 ## 1. Ringkasan Konsep & Arsitektur
 * **Tujuan Utama:** Aplikasi pendamping di Windows yang tersembunyi di tepi layar (*edge-docked sidebar*) untuk mengatasi kebiasaan lupa tugas harian tanpa memakan ruang layar kerja.
@@ -197,7 +197,7 @@ src/
 1. Jalankan `npm run tauri build` untuk mengompilasi `.exe` mandiri.
 2. Tekan `Win + R` -> ketik `shell:startup` -> letakkan *shortcut* `.exe` di folder tersebut agar otomatis berjalan saat Windows menyala.
 
-### Fase 9: v0.2.0 — Notch Klik-Saja, UI Polish & GitHub Auto-Updater (`/grill-me` + Second Opinion) — *(Direncanakan)*
+### Fase 9: v0.2.0 — Notch Klik-Saja, UI Polish & GitHub Auto-Updater (`/grill-me` + Second Opinion) — *(Selesai)*
 *Kerjakan satu sub-fitur per commit secara berurutan (9.1 → 9.3):*
 1. **9.1 Notch Klik-Saja (Tanpa Curi Fokus CAD) & Animasi Hover Gradient** (`App.tsx`, `App.css`, `window_ctrl.rs`, `tauriApi.ts`):
    - Hapus hover-peek 300ms (`isNotchCharging`, `hoverTimerRef`, `HOVER_EXPAND_DELAY_MS`, `.notch-charging::after`); notch hanya terbuka saat **klik kiri singkat** dengan **`focus=false`** (tidak mencuri fokus CAD; fokus baru diambil saat pengguna mengklik di dalam panel), sementara **tahan klik kiri ±400ms** (atau gerak >4px sebelum 400ms membatalkan klik) tetap untuk drag vertikal notch.
@@ -215,7 +215,7 @@ src/
    - **Alur Update Windows (Non-Blocking):** `check()` & `download()` berjalan async di background (`Vec<u8>` disimpan di state Rust) → selesai unduh tampilkan banner **"Update vX.Y.Z siap · Restart sekarang"** (tolak/konfirmasi bila ada draft aktif) → klik memanggil command Rust `install_update` → `update.install(bytes)` keluar dari app & NSIS passive memasang lalu menjalankan ulang app.
    - Tambah `.github/workflows/release.yml` (trigger tag `v*`, `releaseDraft: false`, `includeUpdaterJson: true`, guard tag == versi `tauri.conf.json`).
 
-### Fase 10: v0.3.0 — Interaksi Modern & Produktivitas (`/grill-me`) — *(Direncanakan)*
+### Fase 10: v0.3.0 — Interaksi Modern & Produktivitas (`/grill-me`) — *(Selesai)*
 *Animasi dibatasi ke `transform`/`opacity` ≤ 300ms, mati di Mode Fokus & `prefers-reduced-motion`, tanpa confetti:*
 1. **10.1 Toast Undo Terpadu, Progress Ring, Empty State & Statistik Mini:** satu toast Undo 4 detik dengan bar hitung mundur (menggantikan overlay Undo kartu & banner hapus), progress ring `x/y` subtask + chip *"Selesaikan induk?"* (4 detik, tidak otomatis), empty state SVG statis + tombol Quick-Add, dan statistik *"✓ N hari ini"* di header kiri (mingguan di tooltip).
 2. **10.2 Date Picker Mini, Command Palette (`Ctrl+K`), Pintasan & Buka Folder Data:** klik badge tanggal → popover chip cepat + kalender 1 bulan; `Ctrl+K` (filter judul+notes & awalan `>` untuk aksi); pintasan `1–9`/`N`/`Space` (nonaktif saat mengetik); *"Buka folder data"* via `revealItemInDir`.
@@ -223,6 +223,36 @@ src/
 4. **10.4 Toast Windows saat Wake:** satu toast ringkasan (*"2 terlewat · 3 hari ini"*) bersamaan dengan Wake popup bila ada task terlewat/hari ini (mati di Mode Fokus); klik membuka panel dengan fokus ke tab `Semua` & membatalkan timer Wake 15s.
 5. **10.5 Swipe Kartu + Skeleton & FLIP:** swipe kanan = selesai, kiri = snooze besok (ambang ~40%, hanya kartu induk, tidak aktif di `Completed`); skeleton loading saat tanpa cache, transisi FLIP saat berubah dari luar, dan indikator sync ring tipis.
 6. **10.6 Move & Reorder Backend:** drag kartu ke tile kategori (`destinationTasklist`) & drag-reorder (`previous`) via Google Tasks `move` + `OfflineOp::MoveTask` (`storage.rs`, `google_api.rs`).
+
+### Fase 11: v0.4.0 — Bugfix Polish & Custom Bento Layout (`/grill-me` + Second Opinion) — *(Selesai)*
+*Kerjakan satu sub-fitur per commit secara berurutan (11.1a → 11.1d → 11.2 → 11.3a → 11.3b → 11.3c), lalu bump `0.4.0`. Rujukan analisis lengkap: `agent_analysis/2026-12-01_phase11-review-and-grill.md`.*
+1. **11.1a Bugfix Notch Click Auto-Close** (`App.tsx`):
+   - Pindahkan `onMouseEnter`/`onMouseLeave` dari `<main>` ke `<div>` wrapper luar (`pr-[10px]`) agar zona hover mencakup seluruh window (termasuk gap `10px` kanan) + tambah `onMouseMove` di wrapper yang sama (`if (!isSidebarHoveredRef.current) { isSidebarHoveredRef.current = true; cancelMouseLeaveClose(); cancelClosingMorph(); }`). Jangan memanggil `focus()` (pertahankan `focus=false`).
+2. **11.1b Bugfix Feedback "Cek Update" dari Tray** (`window_ctrl.rs`, `App.tsx`):
+   - Tangani error `app.updater()` agar tetap memanggil `set_update_status("error", msg)`.
+   - Di cabang `TRAY_UPDATE_ID` (dalam `tauri::async_runtime::spawn`), setelah `check_for_update_inner`/`download_update_inner` selesai — dan saat `UpdateOpGuard` sedang sibuk — tampilkan Windows toast (`tauri-plugin-notification`) **hanya bila panel tertutup** (`!state.is_open()`). Terima perilaku klik toast = buka panel (sejalan dengan `register_notification_action_handler`).
+   - Saat panel terbuka (`App.tsx`), tampilkan ringkasan error terpotong ±80 karakter (`Gagal cek update: ...`) dan toast saat `available` ditemukan dari cek manual.
+3. **11.1c NSIS `installMode: "currentUser"`** (`src-tauri/tauri.conf.json`):
+   - Kunci eksplisit `bundle.windows.nsis.installMode: "currentUser"` (terpisah dari `plugins.updater.windows.installMode: "passive"`).
+4. **11.1d Bugfix Kartu To-Do & Catatan: Judul Fill ke Kanan & Subtask Rapat** (`ProjectList.tsx`):
+   - Ubah grup tombol aksi kanan atas (`grip`, `star`, `trash`, plus `copy` di Catatan) menjadi *floating overlay* `position: absolute` (latar warna/shade kartu yang sama + `rounded-full`, tanpa `box-shadow`, tetap `pointer-events-auto` & keyboard-focusable) agar saat idle judul mengisi 100% lebar kartu; beri `pr-5` (atau ikon bintang inline) bila `isStarred` agar tidak menimpa ujung judul.
+   - Hapus `justify-between` di kontainer To-Do dan pindahkan `mt-auto` hanya ke footer bawah agar judul + garis pemisah + subtask rapat di atas; ubah teks subtask di `renderSubtasks` dari `truncate` menjadi `whitespace-normal break-words line-clamp-2` (hapus `line-clamp-2` saat `isExpanded`).
+5. **11.2 State Lokal Bento Layout & Urutan Tab `Semua`** (`models.rs`, `storage.rs`, `google_api.rs`, `lib.rs`, `types.ts`, `tauriApi.ts`, `tests/frontend-helpers.test.ts`):
+   - Tambah `card_layouts: HashMap<String /*tabKey: "all" | projectId*/, HashMap<String /*taskId*/, CardLayout>>` (`col_span: 1 | 2`, `row_span: 1 | 2`, `#[serde(default)]`) dan `all_tab_order: Vec<String>` (`#[serde(default)]`) di `AppCache` (`cache.json`); murni lokal (tanpa `OfflineOp` baru).
+   - Konsolidasikan semua call site `prune_starred_task_ids` menjadi satu helper `storage::prune_local_ui_state(cache)` (prune `card_layouts`/`all_tab_order` **hanya saat task hilang dari `cache.tasks`**, bukan saat `completed`; hapus `card_layouts[projectId]` saat proyek dihapus).
+   - Remap `temp_id -> real_id` pada semua map `card_layouts` & `all_tab_order` (dengan dedup) di `remap_task_id_across_cache` (`google_api.rs`); saat `move_task` pindah kategori di Rust, pindahkan entri `card_layouts[oldProjectId][taskId]` → `card_layouts[newProjectId][taskId]`.
+   - 2 command atomik (ikuti pola lock `set_starred_task_ids`): `set_card_layout(tab_key, task_id, layout: Option<CardLayout>)` dan `set_bento_layout_state(tab_key, card_layouts, all_tab_order)` (untuk order & reset per tab).
+   - Pure helpers + unit test Rust & TS: `clampCardLayout`, `mergeAllTabOrder` (task baru muncul di atas), `computeRowUnit` (clamp `48–80px`, fallback `56px`), dan `snapResize`.
+6. **11.3a Render Grid Bento, Preset Klik Kanan & Mode "Atur Layout"** (`ProjectList.tsx`, `App.tsx`, `App.css`):
+   - Grid `grid-cols-2 grid-flow-dense auto-rows-[minmax(var(--row-unit),auto)]`; ukuran kartu `1×1`, `2×1`, `1×2`, `2×2` (default tanpa entri: Catatan `2×1`, To-Do `1×1`), tinggi melar mengikuti isi (nol scroll di dalam kartu), `--row-unit` otomatis dari tinggi minimum kartu `x×1` (clamp `48–80px`, fallback `56px`, dihitung ulang hanya saat `panelOpenSeq`/ganti tab/`layoutVersion`).
+   - Klik kanan kartu: menu **Ukuran Kotak** (`1×1`, `2×1`, `1×2`, `2×2`, `Reset`) dan **"Atur layout..."**; tambah aksi `>Atur Layout` di Command Palette `Ctrl+K` (tanpa menambah ikon di header `StatusBar`).
+   - Mode **"Atur Layout"** (nonaktif di tab `Completed`; ditolak dengan toast bila ada inline edit draft aktif; `Esc` Lapis 1 keluar mode; reset otomatis saat panel ditutup): banner *"Mode Atur · Esc selesai · Reset"*, chip ukuran di sudut kartu, tombol Reset 1-klik (ukuran + urutan tab aktif + Undo 4s), jeda auto-close, matikan swipe/expand/dblclick/checkbox/seleksi teks, animasi goyang halus (`rotate ±0.6deg` di **elemen anak**, berhenti saat drag, fallback outline putus-putus diam di Mode Fokus/`prefers-reduced-motion`, tanpa FLIP selama bergoyang), serta **1 Undo sesi** saat keluar Mode Atur.
+   - Naikkan `layoutVersion` saat commit agar `set_panel_height` (dan FLIP di luar mode goyang) ikut terbarui.
+7. **11.3b Drag Sudut Kanan-Bawah (Snap Grid) di Mode Atur** (`ProjectList.tsx`, `App.tsx`):
+   - Handle sudut kanan-bawah hanya di Mode Atur (`stopPropagation` + `setPointerCapture`), ubah span sementara di state lokal selama `pointermove` (tanpa IPC/FLIP/`set_panel_height` di tengah drag) dengan badge pratinjau ukuran, lalu commit 1× `set_card_layout` saat `pointerup`.
+8. **11.3c Reorder Bebas Tab `Semua` (Lokal) + Preview Live** (`ProjectList.tsx`, `App.tsx`):
+   - Catatan spesifikasi: **urutan di tab `Semua` adalah lokal (`allTabOrder`), tidak disinkronkan ke Google**.
+   - Di tab `Semua`, drag-reorder (baik lewat Mode Atur maupun grip di mode normal) memakai **preview reorder live** (tanpa garis indikator before/after yang ambigu di `grid-flow-dense`) dan menyimpan ke `allTabOrder` (tidak memanggil `move_task`); grip di mode normal memakai Undo 4s per drop, sedangkan di Mode Atur masuk Undo sesi. Drop ke **tile kategori** tetap memindahkan kategori via Google `move_task`. Di tab Kategori spesifik, reorder tetap sinkron ke Google `move_task`.
 
 ---
 
