@@ -999,6 +999,23 @@ async fn prune_expired_completed_tasks_with<F, Fut>(
     }
 }
 
+const QUEUED_BEHIND_MOVE: &str = "menunggu MoveTask dalam antrean";
+
+// Until a queued move flushes, the server still has the task (and its subtasks) in the old list,
+// so a direct write would 404 and be mistaken for "already gone".
+fn waits_for_queued_move(dir: &Path, task_id: &str) -> Result<bool, String> {
+    let cache = storage::load_cache_from_dir(dir)?;
+    let parent_id = cache
+        .tasks
+        .iter()
+        .find(|t| t.id == task_id)
+        .and_then(|t| t.parent_id.as_deref());
+    Ok(cache.offline_queue.iter().any(|op| {
+        matches!(op, OfflineOp::MoveTask { task_id: moved, .. }
+            if moved == task_id || Some(moved.as_str()) == parent_id)
+    }))
+}
+
 async fn complete_task_in_dir_with<F, Fut>(
     dir: &Path,
     project_id: String,
@@ -1017,7 +1034,12 @@ where
     }
 
     let completed_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
-    match complete_remote(project_id.clone(), task_id.clone()).await {
+    let remote = if waits_for_queued_move(dir, &task_id)? {
+        Err(ApiError::Network(QUEUED_BEHIND_MOVE.to_string()))
+    } else {
+        complete_remote(project_id.clone(), task_id.clone()).await
+    };
+    match remote {
         Ok(()) => {
             let cache = storage::update_cache_in_dir(dir, |cache| {
                 storage::mark_task_completed(
@@ -1093,7 +1115,12 @@ where
     F: FnOnce(String, String) -> Fut,
     Fut: Future<Output = Result<(), ApiError>>,
 {
-    match uncomplete_remote(project_id.clone(), task_id.clone()).await {
+    let remote = if waits_for_queued_move(dir, &task_id)? {
+        Err(ApiError::Network(QUEUED_BEHIND_MOVE.to_string()))
+    } else {
+        uncomplete_remote(project_id.clone(), task_id.clone()).await
+    };
+    match remote {
         Ok(()) => {
             let cache = storage::update_cache_in_dir(dir, |cache| {
                 storage::mark_task_completed(&mut cache.tasks, &task_id, false, None);
@@ -1158,7 +1185,12 @@ where
         });
     }
 
-    match delete_remote(project_id.clone(), task_id.clone()).await {
+    let remote = if waits_for_queued_move(dir, &task_id)? {
+        Err(ApiError::Network(QUEUED_BEHIND_MOVE.to_string()))
+    } else {
+        delete_remote(project_id.clone(), task_id.clone()).await
+    };
+    match remote {
         Ok(()) | Err(ApiError::NotFound(_)) => {
             let cache = storage::update_cache_in_dir(dir, |cache| {
                 storage::drop_queued_child_creates(&mut cache.offline_queue, &task_id);
@@ -1616,15 +1648,19 @@ where
         });
     }
 
-    match update_remote(
-        project_id.clone(),
-        task_id.clone(),
-        normalized_title.clone(),
-        normalized_notes.clone(),
-        normalized_due.clone(),
-    )
-    .await
-    {
+    let remote = if waits_for_queued_move(dir, &task_id)? {
+        Err(ApiError::Network(QUEUED_BEHIND_MOVE.to_string()))
+    } else {
+        update_remote(
+            project_id.clone(),
+            task_id.clone(),
+            normalized_title.clone(),
+            normalized_notes.clone(),
+            normalized_due.clone(),
+        )
+        .await
+    };
+    match remote {
         Ok(updated) => {
             let cache = storage::update_cache_in_dir(dir, |cache| {
                 if let Some(existing) = cache.tasks.iter_mut().find(|t| t.id == task_id) {
@@ -2692,6 +2728,56 @@ mod tests {
                 task_id: "remote-55".to_string(),
             }]
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn writes_wait_behind_queued_move_instead_of_hitting_remote() {
+        let dir = make_temp_dir("write_behind_move");
+        let task = |id: &str, parent: Option<&str>| TaskItem {
+            id: id.to_string(),
+            project_id: "list-new".to_string(),
+            title: id.to_string(),
+            notes: None,
+            due_date: None,
+            parent_id: parent.map(str::to_string),
+            completed: false,
+            completed_at: None,
+        };
+        let mut cache = AppCache::default();
+        cache.tasks = vec![task("moved", None), task("child", Some("moved"))];
+        cache.offline_queue.push(OfflineOp::MoveTask {
+            id: "move-1".to_string(),
+            project_id: "list-old".to_string(),
+            task_id: "moved".to_string(),
+            destination_project_id: Some("list-new".to_string()),
+            previous_task_id: None,
+        });
+        storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
+
+        let child = tauri::async_runtime::block_on(complete_task_in_dir_with(
+            &dir,
+            "list-new".to_string(),
+            "child".to_string(),
+            |_, _| async { panic!("remote must not be called") },
+        ))
+        .expect("complete queues");
+        assert!(child.queued_offline);
+        assert_eq!(child.cache.offline_queue.len(), 2);
+
+        let deleted = tauri::async_runtime::block_on(delete_task_in_dir_with(
+            &dir,
+            "list-new".to_string(),
+            "moved".to_string(),
+            |_, _| async { panic!("remote must not be called") },
+        ))
+        .expect("delete queues");
+        // The move is dropped, so the delete must target the list the server still uses.
+        assert!(deleted.cache.offline_queue.iter().any(|op| matches!(
+            op,
+            OfflineOp::DeleteTask { project_id, task_id }
+                if project_id == "list-old" && task_id == "moved"
+        )));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
