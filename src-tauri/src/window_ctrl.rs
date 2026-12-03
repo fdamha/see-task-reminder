@@ -47,7 +47,7 @@ const TRAY_UPDATE_ID: &str = "tray_check_update";
 const TRAY_VERSION_ID: &str = "tray_version";
 const TRAY_QUIT_ID: &str = "tray_quit";
 
-#[cfg(any(not(debug_assertions), test))]
+#[cfg(any(desktop, test))]
 const AUTOSTART_INIT_MARKER: &str = ".autostart-initialized";
 #[cfg(desktop)]
 const UPDATER_INITIAL_DELAY: Duration = Duration::from_secs(15);
@@ -880,10 +880,12 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
 
     #[cfg(all(desktop, not(debug_assertions)))]
     if let Ok(dir) = crate::storage::app_data_dir() {
-        ensure_autostart_initialized_in_dir(&dir, || {
-            use tauri_plugin_autostart::ManagerExt;
-            app.autolaunch().enable().is_ok()
-        });
+        use tauri_plugin_autostart::ManagerExt;
+        ensure_autostart_initialized_in_dir(
+            &dir,
+            || app.autolaunch().is_enabled().unwrap_or(false),
+            || app.autolaunch().enable().is_ok(),
+        );
     }
 
     setup_tray(app)?;
@@ -904,13 +906,24 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-#[cfg(any(not(debug_assertions), test))]
-fn ensure_autostart_initialized_in_dir<F>(dir: &std::path::Path, enable_fn: F) -> bool
+#[cfg(any(all(desktop, not(debug_assertions)), test))]
+fn ensure_autostart_initialized_in_dir<E, F>(
+    dir: &std::path::Path,
+    is_enabled_fn: E,
+    enable_fn: F,
+) -> bool
 where
+    E: FnOnce() -> bool,
     F: FnOnce() -> bool,
 {
     let marker = dir.join(AUTOSTART_INIT_MARKER);
-    if marker.exists() {
+    if matches!(
+        std::fs::read_to_string(&marker).ok().as_deref().map(str::trim),
+        Some("off")
+    ) {
+        return false;
+    }
+    if is_enabled_fn() {
         return false;
     }
     if !enable_fn() {
@@ -1298,11 +1311,16 @@ fn handle_tray_menu_event(app: &AppHandle, id: &str) {
             {
                 use tauri_plugin_autostart::ManagerExt;
                 let currently_enabled = app.autolaunch().is_enabled().unwrap_or(false);
-                let _ = if currently_enabled {
-                    app.autolaunch().disable()
+                let toggled = if currently_enabled {
+                    app.autolaunch().disable().map(|_| "off")
                 } else {
-                    app.autolaunch().enable()
+                    app.autolaunch().enable().map(|_| "1")
                 };
+                if let Ok(marker_state) = toggled {
+                    if let Ok(dir) = crate::storage::app_data_dir() {
+                        let _ = std::fs::write(dir.join(AUTOSTART_INIT_MARKER), marker_state);
+                    }
+                }
                 let next_enabled = app
                     .autolaunch()
                     .is_enabled()
@@ -2541,30 +2559,47 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join(AUTOSTART_INIT_MARKER);
 
         let mut calls = 0;
-        let failed = ensure_autostart_initialized_in_dir(&dir, || {
+        let failed = ensure_autostart_initialized_in_dir(&dir, || false, || {
             calls += 1;
             false
         });
         assert!(!failed);
         assert_eq!(calls, 1);
-        assert!(!dir.join(AUTOSTART_INIT_MARKER).exists());
+        assert!(!marker.exists());
 
-        let first = ensure_autostart_initialized_in_dir(&dir, || {
+        let first = ensure_autostart_initialized_in_dir(&dir, || false, || {
             calls += 1;
             true
         });
         assert!(first);
         assert_eq!(calls, 2);
-        assert!(dir.join(AUTOSTART_INIT_MARKER).exists());
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), "1");
 
-        let second = ensure_autostart_initialized_in_dir(&dir, || {
+        let already_on = ensure_autostart_initialized_in_dir(&dir, || true, || {
             calls += 1;
             true
         });
-        assert!(!second);
+        assert!(!already_on);
         assert_eq!(calls, 2);
+
+        let healed = ensure_autostart_initialized_in_dir(&dir, || false, || {
+            calls += 1;
+            true
+        });
+        assert!(healed);
+        assert_eq!(calls, 3);
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), "1");
+
+        std::fs::write(&marker, b"off").unwrap();
+        let user_off = ensure_autostart_initialized_in_dir(&dir, || false, || {
+            calls += 1;
+            true
+        });
+        assert!(!user_off);
+        assert_eq!(calls, 3);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
