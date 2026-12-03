@@ -1219,6 +1219,7 @@ mod tests {
             starred_task_ids: vec![],
             card_layouts: HashMap::new(),
             all_tab_order: vec![],
+            extra: Default::default(),
         };
 
         save_cache_to_dir(&dir, &initial).expect("initial save");

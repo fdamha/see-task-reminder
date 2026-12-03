@@ -125,6 +125,8 @@ pub struct AppCache {
     pub card_layouts: HashMap<String, HashMap<String, CardLayout>>,
     #[serde(default)]
     pub all_tab_order: Vec<String>,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -132,4 +134,18 @@ pub struct AppCache {
 pub struct WriteResult {
     pub cache: AppCache,
     pub queued_offline: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_cache_preserves_unknown_fields_on_roundtrip() {
+        let cache: AppCache =
+            serde_json::from_str(r#"{"futureField": 1}"#).expect("deserialize AppCache");
+        let json = serde_json::to_string(&cache).expect("serialize AppCache");
+        let value: serde_json::Value = serde_json::from_str(&json).expect("parse serialized JSON");
+        assert_eq!(value.get("futureField"), Some(&serde_json::json!(1)));
+    }
 }
