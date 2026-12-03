@@ -31,6 +31,14 @@ pub fn load_cache_from_dir(dir: &Path) -> Result<AppCache, String> {
         Ok(cache) => Ok(cache),
         Err(e) => {
             eprintln!("storage: corrupt cache.json, falling back to default: {e}");
+            let ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let backup_path = dir.join(format!("{CACHE_FILE_NAME}.corrupt-{ts}"));
+            if let Err(copy_err) = fs::copy(&path, &backup_path) {
+                eprintln!("storage: failed to back up corrupt cache.json: {copy_err}");
+            }
             Ok(AppCache::default())
         }
     }
@@ -2903,6 +2911,33 @@ mod tests {
         .expect("reset all tab");
         assert!(!reset_all.card_layouts.contains_key("all"));
         assert!(reset_all.all_tab_order.is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupt_cache_is_backed_up_before_returning_default() {
+        let dir = make_temp_dir("corrupt_cache_backup");
+        fs::create_dir_all(&dir).expect("create temp dir");
+        fs::write(dir.join(CACHE_FILE_NAME), "{rusak").expect("write corrupt cache");
+
+        let cache = load_cache_from_dir(&dir).expect("load corrupt cache");
+        assert_eq!(cache, AppCache::default());
+
+        let backup = fs::read_dir(&dir)
+            .expect("read temp dir")
+            .filter_map(|entry| entry.ok())
+            .find(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("cache.json.corrupt-")
+            })
+            .expect("corrupt cache backup file should exist");
+        assert_eq!(
+            fs::read_to_string(backup.path()).expect("read backup"),
+            "{rusak"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
