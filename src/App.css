@@ -2,7 +2,7 @@
 
 @layer base {
   :root {
-    --tab-tint-alpha: 16%;
+    --tab-tint-alpha: 64%;
     --motion-fast: 120ms;
     --motion-base: 180ms;
     --motion-panel-open: 210ms;
@@ -370,19 +370,59 @@
   display: none;
 }
 
+.category-tab-active {
+  position: relative;
+  z-index: 10;
+}
+
+.category-tab-active::before,
+.category-tab-active::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
+}
+
+.category-tab-active::before {
+  left: -12px;
+  background: radial-gradient(
+    circle at 0 0,
+    transparent 11.5px,
+    var(--tab-bg) 12px
+  );
+}
+
+.category-tab-active::after {
+  right: -12px;
+  background: radial-gradient(
+    circle at 100% 0,
+    transparent 11.5px,
+    var(--tab-bg) 12px
+  );
+}
+
+.category-tab-active-edge-left::before,
+.category-tab-active-edge-right::after {
+  display: none;
+}
+
 .feed-tint-backdrop {
   position: absolute;
   inset: 0 0 auto 0;
-  height: 56px;
+  height: 88px;
   pointer-events: none;
-  border-top: 2px solid var(--active-tab-bg);
   background: linear-gradient(
     to bottom,
+    var(--active-tab-bg) 0%,
     color-mix(
       in srgb,
-      var(--active-tab-bg) var(--tab-tint-alpha, 16%),
+      var(--active-tab-bg) var(--tab-tint-alpha, 64%),
       transparent
-    ) 0%,
+    ) 5%,
+    color-mix(in srgb, var(--active-tab-bg) 24%, transparent) 18%,
+    color-mix(in srgb, var(--active-tab-bg) 8%, transparent) 54%,
     transparent 100%
   );
 }

@@ -2933,7 +2933,7 @@ export function ProjectList({
       >
         <div
           ref={categoryScrollRef}
-          className="category-scroll fade-x flex min-w-0 flex-1 items-end gap-1.5 overflow-x-auto pt-[3px] pr-5 pl-[3px]"
+          className="category-scroll fade-x flex min-w-0 flex-1 items-end gap-1.5 overflow-x-auto pt-[3px] pr-5 pl-0"
         >
           <button
             type="button"
@@ -2941,10 +2941,16 @@ export function ProjectList({
             onClick={() => onSelectCategory("all")}
             aria-pressed={activeCategory === "all"}
             title="Semua"
-            style={{ backgroundColor: ALL_CATEGORY_FILL, color: "#1e1f22" }}
-            className={`flex min-w-max flex-1 items-center justify-center px-1.5 transition focus-visible:outline-2 focus-visible:outline-[#1e1f22] focus-visible:-outline-offset-2 ${
+            style={
+              {
+                backgroundColor: ALL_CATEGORY_FILL,
+                color: "#1e1f22",
+                "--tab-bg": ALL_CATEGORY_FILL,
+              } as CSSProperties
+            }
+            className={`relative flex min-w-max flex-1 scroll-mx-4 items-center justify-center px-3 transition focus-visible:outline-2 focus-visible:outline-[#1e1f22] focus-visible:-outline-offset-2 ${
               activeCategory === "all"
-                ? "h-9 rounded-t-xl rounded-b-none pb-1 font-bold"
+                ? "category-tab-active category-tab-active-edge-left h-9 rounded-t-xl rounded-b-none pb-1 font-bold"
                 : "mb-1 h-8 rounded-xl font-semibold opacity-70 hover:opacity-95"
             }`}
           >
@@ -2974,12 +2980,18 @@ export function ProjectList({
                 onContextMenu={(e) => openProjectColorPopover(e, project.id)}
                 aria-pressed={isActive}
                 title={`${project.title} (klik kanan untuk warna & hapus)`}
-                style={{ backgroundColor: fill, color: "#1e1f22" }}
-                className={`relative flex min-w-max flex-1 items-center justify-center px-1.5 transition focus-visible:outline-2 focus-visible:outline-[#1e1f22] focus-visible:-outline-offset-2 ${
+                style={
+                  {
+                    backgroundColor: fill,
+                    color: "#1e1f22",
+                    "--tab-bg": fill,
+                  } as CSSProperties
+                }
+                className={`relative flex min-w-max flex-1 scroll-mx-4 items-center justify-center px-3 transition focus-visible:outline-2 focus-visible:outline-[#1e1f22] focus-visible:-outline-offset-2 ${
                   isDropTarget
                     ? "mb-1 h-8 rounded-xl font-bold opacity-100 ring-2 ring-[#ecece8] ring-offset-2 ring-offset-[#16171a] outline-2 outline-dashed outline-[#1e1f22] -outline-offset-3"
                     : isActive
-                      ? "h-9 rounded-t-xl rounded-b-none pb-1 font-bold"
+                      ? "category-tab-active h-9 rounded-t-xl rounded-b-none pb-1 font-bold"
                       : isValidDropTile
                         ? "mb-1 h-8 rounded-xl font-semibold opacity-95"
                         : "mb-1 h-8 rounded-xl font-semibold opacity-70 hover:opacity-95"
@@ -3031,10 +3043,16 @@ export function ProjectList({
           aria-pressed={activeCategory === "completed"}
           aria-label="Completed Task"
           title="Completed Task (Auto-hapus 7 hari)"
-          style={{ backgroundColor: COMPLETED_CATEGORY_FILL, color: "#1e1f22" }}
-          className={`flex w-8 flex-none items-center justify-center transition focus-visible:outline-2 focus-visible:outline-[#1e1f22] focus-visible:-outline-offset-2 ${
+          style={
+            {
+              backgroundColor: COMPLETED_CATEGORY_FILL,
+              color: "#1e1f22",
+              "--tab-bg": COMPLETED_CATEGORY_FILL,
+            } as CSSProperties
+          }
+          className={`relative flex w-8 flex-none items-center justify-center transition focus-visible:outline-2 focus-visible:outline-[#1e1f22] focus-visible:-outline-offset-2 ${
             activeCategory === "completed"
-              ? "h-9 rounded-t-xl rounded-b-none pb-1"
+              ? "category-tab-active category-tab-active-edge-right h-9 rounded-t-xl rounded-b-none pb-1"
               : "mb-1 h-8 rounded-xl opacity-70 hover:opacity-95"
           }`}
         >
@@ -3051,10 +3069,19 @@ export function ProjectList({
 
       {/* -mt-px closes subpixel seams between the active tab and anchor line at 125/150% DPI */}
       <div
-        className="relative -mt-px flex min-h-0 flex-1 flex-col pt-2"
+        className="relative -mt-px flex min-h-0 flex-1 flex-col pt-4"
         style={{ "--active-tab-bg": activeTabHex } as CSSProperties}
       >
-        <div aria-hidden="true" className="feed-tint-backdrop" />
+        <div
+          aria-hidden="true"
+          className={`feed-tint-backdrop ${
+            activeCategory === "all"
+              ? "rounded-tl-none rounded-tr-xl"
+              : activeCategory === "completed"
+                ? "rounded-tl-xl rounded-tr-none"
+                : "rounded-t-xl"
+          }`}
+        />
 
         {activeCategory === "completed" && (
           <div className="relative z-10 mb-1.5 flex shrink-0 items-center justify-between gap-2 rounded-xl bg-[#202226] px-2.5 py-1.5 text-[10.5px] text-[#b4b8c2]">
@@ -3132,7 +3159,7 @@ export function ProjectList({
             <div
               role="status"
               aria-live="polite"
-              className="col-span-2 flex items-center gap-1.5 px-0.5 text-[11px] font-medium text-[#b4b8c2]"
+              className="col-span-2 flex w-fit items-center gap-1.5 rounded-full bg-[#16171a]/85 px-2 py-0.5 text-[11px] font-medium text-[#b4b8c2]"
             >
               <span>Memuat tugas...</span>
             </div>
