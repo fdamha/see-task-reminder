@@ -420,7 +420,7 @@ export function QuickAdd({
                 style={{ backgroundColor: targetHex }}
                 className="inline-flex max-w-[140px] items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold text-[#1e1f22] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
               >
-                <span className="truncate">+ {targetProject.title}</span>
+                <span className="fade-text">+ {targetProject.title}</span>
               </button>
             )}
             {activeCategoryToken && (
@@ -433,7 +433,7 @@ export function QuickAdd({
                 style={{ backgroundColor: activeCategoryHex }}
                 className="inline-flex max-w-[140px] shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold text-[#1e1f22] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
               >
-                <span className="truncate">
+                <span className="fade-text">
                   #{activeCategoryToken.project.title}
                 </span>
                 <span aria-hidden="true">×</span>

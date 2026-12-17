@@ -157,14 +157,14 @@ export function StatusBar({
               className={`h-2 w-2 shrink-0 rounded-full ${dotColor}`}
             />
           )}
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-[10.5px] font-semibold tracking-tight">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[10.5px] font-semibold tracking-tight">
             <span className="shrink-0 font-bold text-[#ecece8]">
               {todayLabel}
             </span>
             <span aria-hidden="true" className="text-[#7c818d]">
               ·
             </span>
-            <span className="truncate text-[#b4b8c2]">{statusLabel}</span>
+            <span className="fade-text text-[#b4b8c2]">{statusLabel}</span>
           </div>
           <span
             title={`${completedTodayCount} selesai hari ini · ${completedWeekCount} minggu ini`}
@@ -265,7 +265,7 @@ export function StatusBar({
             aria-hidden="true"
             className="h-2 w-2 shrink-0 rounded-full bg-[#b7d4f6]"
           />
-          <span className="truncate">
+          <span className="fade-text">
             Mengunduh update
             {updateStatus.version ? ` v${updateStatus.version}` : ""}...
           </span>
@@ -278,7 +278,7 @@ export function StatusBar({
           aria-live="polite"
           className="flex items-center justify-between gap-2 rounded-xl bg-[#a7e3d6] px-2.5 py-1.5 text-xs text-[#1e1f22]"
         >
-          <span className="truncate text-[10.5px] font-bold">
+          <span className="fade-text text-[10.5px] font-bold">
             {restartConfirmPending
               ? "Ada draft belum tersimpan · Klik lagi untuk restart"
               : `Update${updateStatus.version ? ` v${updateStatus.version}` : ""} siap · Restart sekarang`}
@@ -303,7 +303,7 @@ export function StatusBar({
           role="alert"
           className="flex items-center justify-between gap-2 rounded-xl bg-[#f3b9aa] px-2.5 py-1.5 text-xs text-[#1e1f22]"
         >
-          <span className="truncate text-[10.5px] font-bold">
+          <span className="fade-text text-[10.5px] font-bold">
             Sesi Google habis
           </span>
           <button
@@ -334,7 +334,7 @@ export function StatusBar({
                 <path d="M8 1a4 4 0 0 0-4 4v3.5L2.5 10.5V12h11v-1.5L12 8.5V5a4 4 0 0 0-4-4zm-2 12a2 2 0 1 0 4 0H6z" />
               </svg>
             </span>
-            <span className="truncate text-[11px] font-bold tracking-wide tabular-nums">
+            <span className="fade-text text-[11px] font-bold tracking-wide tabular-nums">
               Waktunya cek tugas · {wakeSecondsLeft}s
             </span>
           </div>
@@ -354,7 +354,7 @@ export function StatusBar({
           role="alert"
           className="flex items-center justify-between gap-2 rounded-xl bg-[#2a191b] px-2.5 py-1.5 text-xs text-[#f3b9aa]"
         >
-          <span className="truncate text-[10.5px] font-bold tabular-nums">
+          <span className="fade-text text-[10.5px] font-bold tabular-nums">
             {failedOpsCount} perubahan gagal
           </span>
           <div className="flex shrink-0 items-center gap-1">

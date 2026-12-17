@@ -359,6 +359,20 @@
   border-radius: 999px;
 }
 
+/* Soft edge fade instead of hard clipping or ellipsis in the narrow sidebar */
+.fade-x {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+}
+
+.fade-text {
+  overflow: hidden;
+  white-space: nowrap;
+  min-width: 0;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

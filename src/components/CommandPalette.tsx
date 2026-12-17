@@ -245,13 +245,13 @@ export function CommandPalette({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-1.5">
                         <span
-                          className={`truncate text-[11.5px] font-semibold text-[#ecece8] ${
+                          className={`fade-text text-[11.5px] font-semibold text-[#ecece8] ${
                             task.completed ? "line-through opacity-75" : ""
                           }`}
                         >
                           {task.title}
                         </span>
-                        <span className="shrink-0 text-[9.5px] font-medium text-[#b4b8c2]">
+                        <span className="max-w-[96px] shrink-0 fade-text text-[9.5px] font-medium text-[#b4b8c2]">
                           {task.completed
                             ? "Selesai"
                             : (meta?.title ?? "Tugas")}

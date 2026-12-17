@@ -3373,7 +3373,7 @@ function App() {
                   style={{ backgroundColor: targetHex }}
                   className="inline-flex max-w-[140px] items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold text-[#1e1f22] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-60"
                 >
-                  <span className="truncate">+ {targetProject.title}</span>
+                  <span className="fade-text">+ {targetProject.title}</span>
                 </button>
               ) : (
                 <span className="text-[10px] text-[#9ea3ae]">
@@ -3398,7 +3398,7 @@ function App() {
               <span
                 role="alert"
                 title={errorMessage}
-                className="max-w-[160px] truncate text-[9.5px] font-medium text-[#fca5a5]"
+                className="max-w-[160px] fade-text text-[9.5px] font-medium text-[#fca5a5]"
               >
                 {errorMessage}
               </span>
@@ -3749,9 +3749,9 @@ function App() {
           <div
             role="status"
             aria-live="polite"
-            className="pointer-events-none absolute bottom-14 left-1/2 z-40 -translate-x-1/2 rounded-full bg-[#ecece8] px-3 py-1 text-[11px] font-semibold text-[#16171a]"
+            className="pointer-events-none absolute bottom-14 left-1/2 z-40 max-w-[calc(100%-24px)] -translate-x-1/2 rounded-full bg-[#ecece8] px-3 py-1 text-[11px] font-semibold text-[#16171a]"
           >
-            {toastMessage}
+            <span className="block fade-text">{toastMessage}</span>
           </div>
         )}
 

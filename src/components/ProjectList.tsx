@@ -2773,7 +2773,7 @@ export function ProjectList({
         <div
           ref={categoryScrollRef}
           className={`flex min-w-0 flex-1 items-stretch gap-1.5 ${
-            isScrollableCategories ? "category-scroll overflow-x-auto pb-0.5" : ""
+            isScrollableCategories ? "category-scroll fade-x overflow-x-auto pb-0.5 pr-5" : ""
           }`}
         >
           <button
@@ -2790,7 +2790,7 @@ export function ProjectList({
                 : "font-semibold opacity-70 hover:opacity-95"
             }`}
           >
-            <span className="max-w-full truncate text-[10.5px] leading-none tracking-tight">
+            <span className="max-w-full fade-text text-[10.5px] leading-none tracking-tight">
               Semua
             </span>
             {activeCategory === "all" && (
@@ -2836,13 +2836,13 @@ export function ProjectList({
                         : "font-semibold opacity-70 hover:opacity-95"
                 }`}
               >
-                <span className="inline-flex max-w-full items-center gap-0.5 truncate text-[10.5px] leading-none tracking-tight">
+                <span className="inline-flex min-w-0 max-w-full items-center gap-0.5 text-[10.5px] leading-none tracking-tight">
                   {isDropTarget && (
                     <span className="font-black" aria-hidden="true">
                       +
                     </span>
                   )}
-                  <span className="truncate">{project.title}</span>
+                  <span className="fade-text">{project.title}</span>
                 </span>
                 {isActive && !isDropTarget && (
                   <span
@@ -3468,7 +3468,7 @@ export function ProjectList({
                               )}
                             </button>
 
-                            <span className="truncate text-[9.5px] font-bold uppercase tracking-wider text-[#1e1f22]/75">
+                            <span className="fade-text text-[9.5px] font-bold uppercase tracking-wider text-[#1e1f22]/75">
                               {projectLabel}
                             </span>
 
@@ -3697,7 +3697,7 @@ export function ProjectList({
                             canArrangeCard ? "pr-5" : ""
                           }`}
                         >
-                          <span className="truncate text-[9px] font-bold uppercase tracking-wider text-[#1e1f22]/75">
+                          <span className="fade-text text-[9px] font-bold uppercase tracking-wider text-[#1e1f22]/75">
                             {projectLabel}
                           </span>
                           <div className="flex shrink-0 items-center gap-1">
