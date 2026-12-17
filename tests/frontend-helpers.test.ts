@@ -22,6 +22,8 @@ import {
   filterTasksForPalette,
   formatMonthYearId,
   formatPickedDateToastLabel,
+  buildInlineEditPatch,
+  getInlineEditInitialText,
   getActiveHashAutocomplete,
   getEffectiveCardLayout,
   getLayoutToLockOnTaskChange,
@@ -2224,5 +2226,31 @@ describe("shouldAnimatePanelHeight", () => {
       }),
       false
     );
+  });
+});
+
+describe("buildInlineEditPatch", () => {
+  const task = makeTask({ title: "Judul", notes: "Detail" });
+
+  it("clears notes, changes only title, and drops empty-title edits", () => {
+    assert.deepEqual(buildInlineEditPatch(task, "Judul", true), { notes: "" });
+    assert.deepEqual(buildInlineEditPatch(task, "Baru\nDetail", true), { title: "Baru" });
+    assert.equal(buildInlineEditPatch(task, "  \nDetail", true), null);
+    assert.equal(buildInlineEditPatch(task, "Judul\nDetail", true), null);
+  });
+
+  it("title-only mode ignores notes and clamps lengths", () => {
+    assert.deepEqual(buildInlineEditPatch(task, "Baru", false), { title: "Baru" });
+    assert.equal(buildInlineEditPatch(task, "Judul", false), null);
+    const long = buildInlineEditPatch(task, "a".repeat(MAX_TITLE_LENGTH + 5) + "\n" + "b".repeat(MAX_NOTES_LENGTH + 5), true);
+    assert.equal(long?.title?.length, MAX_TITLE_LENGTH);
+    assert.equal(long?.notes?.length, MAX_NOTES_LENGTH);
+  });
+});
+
+describe("getInlineEditInitialText", () => {
+  it("joins title and notes, but subtasks use the title only", () => {
+    assert.equal(getInlineEditInitialText(makeTask({ title: "A", notes: " B " })), "A\nB");
+    assert.equal(getInlineEditInitialText(makeTask({ title: "A", notes: "B", parentId: "p" })), "A");
   });
 });

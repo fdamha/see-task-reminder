@@ -1534,6 +1534,40 @@ export function parseNoteInlineEdit(raw: string): {
   return { title, notes };
 }
 
+/** Draft for inline edit; subtasks edit the title only (a single-line input would glue notes onto it). */
+export function getInlineEditInitialText(
+  task: Pick<TaskItem, "title" | "notes" | "parentId">
+): string {
+  const notes = task.parentId ? undefined : task.notes?.trim();
+  return notes ? `${task.title}\n${notes}` : task.title;
+}
+
+/** Builds the update patch for an inline edit; null when nothing changed or the title is empty. */
+export function buildInlineEditPatch(
+  task: Pick<TaskItem, "title" | "notes">,
+  draftText: string,
+  unified: boolean
+): UpdateTaskPatch | null {
+  if (!unified) {
+    const { title } = clampTaskText(draftText);
+    return title && title !== task.title ? { title } : null;
+  }
+  const parsed = parseNoteInlineEdit(draftText);
+  const clamped = clampTaskText(parsed.title, parsed.notes);
+  if (!clamped.title) {
+    return null;
+  }
+  const patch: UpdateTaskPatch = {};
+  if (clamped.title !== task.title) {
+    patch.title = clamped.title;
+  }
+  const notes = clamped.notes ?? "";
+  if (notes !== (task.notes?.trim() ?? "")) {
+    patch.notes = notes;
+  }
+  return patch.title !== undefined || patch.notes !== undefined ? patch : null;
+}
+
 export type SnoozeChoice =
   | "today"
   | "tomorrow"

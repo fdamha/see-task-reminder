@@ -11,7 +11,6 @@ import {
 import {
   buildCalendarMonthGrid,
   CARD_LAYOUT_PRESETS,
-  clampTaskText,
   computeAdjacentReorderTarget,
   computeMoveTargetForCardDrop,
   computeRowUnit,
@@ -24,6 +23,8 @@ import {
   exceededPointerSlop,
   formatMonthYearId,
   getEffectiveCardLayout,
+  buildInlineEditPatch,
+  getInlineEditInitialText,
   getLayoutToLockOnTaskChange,
   getLocalDateString,
   getNextCardLayoutPreset,
@@ -35,7 +36,6 @@ import {
   MAX_PROJECT_TITLE_LENGTH,
   MAX_TITLE_LENGTH,
   mergeAllTabOrder,
-  parseNoteInlineEdit,
   parseTextLinks,
   prefersReducedMotion,
   PROJECT_COLOR_HEX,
@@ -1345,14 +1345,11 @@ export function ProjectList({
     }
     setIsStaggerActive(false);
     setContextMenu(null);
-    const trimmedNotes = task.notes?.trim();
-    const initialText = trimmedNotes
-      ? `${task.title}\n${trimmedNotes}`
-      : task.title;
+    const initialText = getInlineEditInitialText(task);
     onEditingDraftChange({ taskId: task.id, text: initialText });
   };
 
-  const commitInlineEdit = async (task: TaskItem, isNote: boolean) => {
+  const commitInlineEdit = async (task: TaskItem, unified: boolean) => {
     if (isSavingEditRef.current) {
       return;
     }
@@ -1361,31 +1358,7 @@ export function ProjectList({
       return;
     }
 
-    let patch: UpdateTaskPatch | null = null;
-    if (isNote) {
-      const parsed = parseNoteInlineEdit(draft.text);
-      const clamped = clampTaskText(parsed.title, parsed.notes);
-      const title = clamped.title;
-      const notes = clamped.notes ?? "";
-      const prevNotes = task.notes?.trim() ?? "";
-      if (title) {
-        const nextPatch: UpdateTaskPatch = {};
-        if (title !== task.title) {
-          nextPatch.title = title;
-        }
-        if (notes !== prevNotes) {
-          nextPatch.notes = notes;
-        }
-        if (nextPatch.title !== undefined || nextPatch.notes !== undefined) {
-          patch = nextPatch;
-        }
-      }
-    } else {
-      const { title } = clampTaskText(draft.text);
-      if (title && title !== task.title) {
-        patch = { title };
-      }
-    }
+    const patch = buildInlineEditPatch(task, draft.text, unified);
 
     onEditingDraftChange(null);
     if (!patch) {
