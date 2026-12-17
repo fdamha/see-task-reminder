@@ -1,7 +1,65 @@
 @import "tailwindcss";
 
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-popover: var(--popover);
+  --color-surface-strong: var(--surface-strong);
+  --color-surface-hover: var(--surface-hover);
+  --color-surface-press: var(--surface-press);
+  --color-hairline: var(--hairline);
+  --color-hairline-soft: var(--hairline-soft);
+  --color-ink: var(--ink);
+  --color-body: var(--body);
+  --color-muted: var(--muted);
+  --color-muted-2: var(--muted-2);
+  --color-faint: var(--faint);
+  --color-on-card: var(--on-card);
+  --color-primary: var(--primary);
+  --color-on-primary: var(--on-primary);
+  --color-primary-pressed: var(--primary-pressed);
+  --color-scrim: var(--scrim);
+  --color-st-stuck: var(--st-stuck);
+  --color-st-warn: var(--st-warn);
+  --color-st-ok: var(--st-ok);
+  --color-st-info: var(--st-info);
+  --color-st-danger: var(--st-danger);
+  --color-tint-info: var(--tint-info);
+  --color-tint-danger: var(--tint-danger);
+  --color-tint-danger-strong: var(--tint-danger-strong);
+  --color-tint-danger-deep: var(--tint-danger-deep);
+}
+
 @layer base {
   :root {
+    color-scheme: dark;
+    --canvas: #16171a;
+    --surface: #202226;
+    --popover: #27292e;
+    --surface-strong: #2e3138;
+    --surface-hover: #353840;
+    --surface-press: #464b55;
+    --hairline: rgba(255, 255, 255, 0.1);
+    --hairline-soft: rgba(255, 255, 255, 0.06);
+    --ink: #ecece8;
+    --body: #cfd4dc;
+    --muted: #b4b8c2;
+    --muted-2: #9ea3ae;
+    --faint: #7c818d;
+    --on-card: #1e1f22;
+    --primary: #5244e5;
+    --on-primary: #ffffff;
+    --primary-pressed: #4337c4;
+    --scrim: rgba(0, 0, 0, 0.5);
+    --st-stuck: #f3b9aa;
+    --st-warn: #f4d18c;
+    --st-ok: #9ec97f;
+    --st-info: #b7d4f6;
+    --st-danger: #fca5a5;
+    --tint-info: #0f2942;
+    --tint-danger: #3e2226;
+    --tint-danger-strong: #522d32;
+    --tint-danger-deep: #2a191b;
     --tab-tint-alpha: 64%;
     --feed-base-alpha: 14%;
     --motion-fast: 120ms;
@@ -13,6 +71,39 @@
     --ease-exit: cubic-bezier(0.4, 0, 1, 1);
   }
 
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --canvas: #fffaf0;
+    --surface: #faf5e8;
+    --popover: #fffdf7;
+    --surface-strong: #f0ead8;
+    --surface-hover: #e8e1cc;
+    --surface-press: #ddd5bd;
+    --hairline: #e0d9c6;
+    --hairline-soft: #ece6d6;
+    --ink: #0a0a0a;
+    --body: #3a3a3a;
+    --muted: #595959;
+    --muted-2: #5f5f5f;
+    --faint: #737373;
+    --on-card: #1e1f22;
+    --primary: #5a4bf0;
+    --on-primary: #ffffff;
+    --primary-pressed: #4a3dd0;
+    --scrim: rgba(10, 10, 10, 0.32);
+    --st-stuck: #b3321f;
+    --st-warn: #7a5800;
+    --st-ok: #2a5c4e;
+    --st-info: #1f5f99;
+    --st-danger: #b91c1c;
+    --tint-info: #e3eefb;
+    --tint-danger: #fbe3df;
+    --tint-danger-strong: #f6cfc9;
+    --tint-danger-deep: #f2c4bd;
+    --tab-tint-alpha: 55%;
+    --feed-base-alpha: 12%;
+  }
+
   html,
   body,
   #root {
@@ -22,7 +113,6 @@
     height: 100%;
     overflow: hidden;
     font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
-    color-scheme: dark;
   }
 
   button:not(:disabled),
@@ -40,13 +130,13 @@
   }
 
   :focus-visible {
-    outline: 2px solid #ecece8;
+    outline: 2px solid var(--ink);
     outline-offset: 2px;
   }
 }
 
 .dark-bento-panel {
-  background: #16171a;
+  background: var(--canvas);
 }
 
 @keyframes notch-hover-sheen {
@@ -142,7 +232,7 @@
   content: "";
   position: absolute;
   inset: 0;
-  border: 2px solid #1e1f22;
+  border: 2px solid var(--on-card);
   border-radius: inherit;
   pointer-events: none;
   animation: bentoItemHighlight 1.8s ease-out forwards;
@@ -210,7 +300,7 @@
 
 .bento-arrange-static {
   animation: none;
-  outline: 1.5px dashed rgba(30, 31, 34, 0.55);
+  outline: 1.5px dashed color-mix(in srgb, var(--on-card) 55%, transparent);
   outline-offset: -2px;
 }
 
@@ -417,7 +507,7 @@
   background-color: color-mix(
     in srgb,
     var(--active-tab-bg) var(--feed-base-alpha, 14%),
-    #16171a
+    var(--canvas)
   );
 }
 
@@ -431,7 +521,7 @@
     var(--active-tab-bg) 0%,
     color-mix(
       in srgb,
-      var(--active-tab-bg) var(--tab-tint-alpha, 64%),
+      var(--active-tab-bg) var(--tab-tint-alpha, 16%),
       transparent
     ) 5%,
     color-mix(in srgb, var(--active-tab-bg) 24%, transparent) 18%,
@@ -500,7 +590,7 @@
 
   .bento-arrange-wiggle {
     animation: none !important;
-    outline: 1.5px dashed rgba(30, 31, 34, 0.55);
+    outline: 1.5px dashed color-mix(in srgb, var(--on-card) 55%, transparent);
     outline-offset: -2px;
   }
 }
