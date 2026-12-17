@@ -148,6 +148,36 @@ const RING_RADIUS = 5.5;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 const EMPTY_ID_SET = new Set<string>();
 
+const SIZE_LABELS: Record<string, string> = {
+  "1x1": "1×1 (kecil)",
+  "2x1": "2×1 (lebar)",
+  "1x2": "1×2 (tinggi)",
+  "2x2": "2×2 (besar)",
+};
+
+function CardSizeGlyph({ colSpan, rowSpan }: CardLayout) {
+  return (
+    <svg
+      className="h-3.5 w-3.5 shrink-0"
+      viewBox="0 0 16 16"
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <rect x="1" y="1" width="6" height="6" rx="1.5" opacity="0.24" />
+      <rect x="9" y="1" width="6" height="6" rx="1.5" opacity="0.24" />
+      <rect x="1" y="9" width="6" height="6" rx="1.5" opacity="0.24" />
+      <rect x="9" y="9" width="6" height="6" rx="1.5" opacity="0.24" />
+      <rect
+        x="1"
+        y="1"
+        width={colSpan === 2 ? 14 : 6}
+        height={rowSpan === 2 ? 14 : 6}
+        rx="1.5"
+      />
+    </svg>
+  );
+}
+
 const SNOOZE_OPTIONS: { choice: SnoozeChoice; label: string }[] = [
   { choice: "today", label: "Hari ini" },
   { choice: "tomorrow", label: "Besok" },
@@ -1218,6 +1248,37 @@ export function ProjectList({
     setContextMenu({ taskId, x, y });
   };
 
+  const openCardContextMenuFromButton = (
+    event: React.MouseEvent<HTMLButtonElement>,
+    taskId: string
+  ) => {
+    event.stopPropagation();
+    if (isArranging) {
+      return;
+    }
+    setColorPopover(null);
+    setDatePicker(null);
+    setMoveMenu(null);
+    if (contextMenu?.taskId === taskId) {
+      setContextMenu(null);
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const menuWidth = 196;
+    const menuHeight = activeCategory === "completed" ? 256 : 352;
+    const x = Math.max(
+      8,
+      Math.min(rect.right - menuWidth, window.innerWidth - menuWidth)
+    );
+    const belowY = rect.bottom + 4;
+    const aboveY = rect.top - menuHeight - 4;
+    const y =
+      belowY + menuHeight <= window.innerHeight - 8
+        ? belowY
+        : Math.max(8, Math.min(aboveY, window.innerHeight - menuHeight - 8));
+    setContextMenu({ taskId, x, y });
+  };
+
   const openDatePicker = (
     event: React.MouseEvent<HTMLButtonElement>,
     task: TaskItem
@@ -1843,8 +1904,19 @@ export function ProjectList({
                   </span>
                 )}
                 {failedTaskIds.has(sub.id) && (
-                  <span className="shrink-0 rounded-full bg-[#991b1b] px-1.5 py-0.5 text-[8px] font-bold text-white">
-                    Gagal sinkron
+                  <span
+                    title="Gagal sinkron ke Google Tasks"
+                    aria-label="Gagal sinkron ke Google Tasks"
+                    className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#991b1b] text-white"
+                  >
+                    <svg
+                      className="h-2.5 w-2.5 shrink-0"
+                      viewBox="0 0 16 16"
+                      fill="currentColor"
+                      aria-hidden="true"
+                    >
+                      <path d="M8 1.5L1 14h14L8 1.5zm-.75 4.75h1.5v4h-1.5v-4zm0 5.25h1.5v1.5h-1.5v-1.5z" />
+                    </svg>
                   </span>
                 )}
               </div>
@@ -2005,7 +2077,6 @@ export function ProjectList({
     task: TaskItem,
     bgColor: string,
     canDrag: boolean,
-    isNoteCard: boolean,
     isStarred: boolean
   ) => {
     if (isArranging) {
@@ -2026,45 +2097,25 @@ export function ProjectList({
       />
       <div className="relative flex items-center gap-0.5">
         {renderDragHandle(task, canDrag)}
-        {isNoteCard && (
-          <button
-            type="button"
-            onClick={() => handleCopyCard(task)}
-            aria-label={`Salin catatan ${task.title}`}
-            title="Salin"
-            className="pointer-events-none flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#1e1f22] text-[#ecece8] opacity-0 transition hover:scale-105 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
-          >
-            <svg
-              className="h-2.5 w-2.5"
-              viewBox="0 0 16 16"
-              fill="currentColor"
-              aria-hidden="true"
-            >
-              <path d="M5 1h8v10h-2V3H5V1zM2 4h8v11H2V4z" />
-            </svg>
-          </button>
-        )}
         <button
           type="button"
-          onClick={() => {
-            setIsStaggerActive(false);
-            onRequestDeleteTask(task);
-          }}
-          aria-label={
-            isNoteCard
-              ? `Hapus catatan ${task.title}`
-              : `Hapus tugas ${task.title}`
-          }
-          title="Hapus"
-          className="pointer-events-none flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#1e1f22] text-[#ecece8] opacity-0 transition hover:bg-[#b91c1c] hover:text-white group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+          data-no-expand
+          onClick={(e) => openCardContextMenuFromButton(e, task.id)}
+          aria-label={`Menu aksi ${task.title}`}
+          aria-haspopup="menu"
+          aria-expanded={contextMenu?.taskId === task.id}
+          title="Menu aksi"
+          className="pointer-events-none flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#1e1f22]/18 text-[#1e1f22] opacity-0 transition hover:bg-[#1e1f22] hover:text-[#ecece8] group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
         >
           <svg
-            className="h-2.5 w-2.5"
+            className="h-3 w-3"
             viewBox="0 0 16 16"
             fill="currentColor"
             aria-hidden="true"
           >
-            <path d="M5 1h6v2h3v2H2V3h3V1zm-2 5h10v9H3V6z" />
+            <circle cx="3.5" cy="8" r="1.4" />
+            <circle cx="8" cy="8" r="1.4" />
+            <circle cx="12.5" cy="8" r="1.4" />
           </svg>
         </button>
         {renderStarButton(task)}
@@ -2115,9 +2166,17 @@ export function ProjectList({
           data-no-expand
           onClick={(e) => openDatePicker(e, task)}
           aria-label={`Tambah tanggal untuk ${task.title}`}
-          className="shrink-0 rounded-full bg-[#1e1f22]/14 px-1.5 py-0.5 text-[8.5px] font-bold text-[#1e1f22] opacity-0 transition hover:bg-[#1e1f22]/24 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+          title="Tambah tanggal"
+          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#1e1f22]/14 text-[#1e1f22] opacity-0 transition hover:bg-[#1e1f22]/24 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
         >
-          + Tanggal
+          <svg
+            className="h-3 w-3"
+            viewBox="0 0 16 16"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <path d="M5 1v1.5h6V1h1.5v1.5H14a1 1 0 0 1 1 1V14a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1h1.5V1H5zm8.5 5H2.5v7.5h11V6zM7.25 7.25h1.5v1.5h1.5v1.5h-1.5v1.5h-1.5v-1.5h-1.5v-1.5h1.5v-1.5z" />
+          </svg>
         </button>
       );
     }
@@ -2660,14 +2719,17 @@ export function ProjectList({
           onSetCardLayout?.(activeCategory, task.id, next);
         }}
         aria-label={`Ubah ukuran kotak ${task.title}, saat ini ${effectiveLayout.colSpan}×${effectiveLayout.rowSpan}`}
-        title="Klik untuk ubah ukuran kotak"
-        className={`absolute top-1.5 right-1.5 z-10 inline-flex items-center rounded-full border px-1.5 py-0.5 text-[9.5px] font-bold tabular-nums transition focus-visible:outline-2 focus-visible:outline-[#1e1f22] ${
+        title={`Ukuran ${SIZE_LABELS[`${effectiveLayout.colSpan}x${effectiveLayout.rowSpan}`]} · Klik untuk ganti`}
+        className={`absolute top-1.5 right-1.5 z-10 flex h-6 w-6 items-center justify-center rounded-md border transition after:absolute after:-inset-1 after:content-[''] focus-visible:outline-2 focus-visible:outline-[#1e1f22] ${
           isResizing
             ? "border-[#1e1f22] bg-[#1e1f22] text-[#ecece8]"
-            : "border-[#1e1f22]/25 bg-white/60 text-[#1e1f22] hover:bg-white/85"
+            : "border-[#1e1f22]/25 bg-white/65 text-[#1e1f22] hover:bg-white/85"
         }`}
       >
-        {effectiveLayout.colSpan}×{effectiveLayout.rowSpan}
+        <CardSizeGlyph
+          colSpan={effectiveLayout.colSpan}
+          rowSpan={effectiveLayout.rowSpan}
+        />
       </button>
 
       <button
@@ -2953,7 +3015,14 @@ export function ProjectList({
               : "bg-[#27292e] text-[#cfd4dc] hover:bg-[#353840] hover:text-[#ecece8]"
           }`}
         >
-          <span aria-hidden="true">+</span>
+          <svg
+            className="h-3.5 w-3.5"
+            viewBox="0 0 16 16"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <path d="M7 2h2v5h5v2H9v5H7V9H2V7h5V2z" />
+          </svg>
         </button>
 
         <button
@@ -3489,14 +3558,37 @@ export function ProjectList({
                             {renderDueDatePill(task, dueBadge)}
 
                             {daysLeft !== null && (
-                              <span className="shrink-0 rounded-full bg-[#1e1f22]/15 px-1.5 py-0.5 text-[8.5px] font-bold">
-                                Auto-hapus {daysLeft}h lagi
+                              <span
+                                title={`Auto-hapus ${daysLeft} hari lagi`}
+                                aria-label={`Auto-hapus ${daysLeft} hari lagi`}
+                                className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[#1e1f22]/15 px-1.5 py-0.5 text-[8.5px] font-bold tabular-nums"
+                              >
+                                <svg
+                                  className="h-2.5 w-2.5 shrink-0"
+                                  viewBox="0 0 16 16"
+                                  fill="currentColor"
+                                  aria-hidden="true"
+                                >
+                                  <path d="M8 1.5A6.5 6.5 0 1 0 14.5 8 6.51 6.51 0 0 0 8 1.5zm.75 3.25v3.08l2.2 1.32-.75 1.25L7.25 8.65V4.75h1.5z" />
+                                </svg>
+                                <span>{daysLeft}h</span>
                               </span>
                             )}
 
                             {failedTaskIds.has(task.id) && (
-                              <span className="shrink-0 rounded-full bg-[#991b1b] px-1.5 py-0.5 text-[8.5px] font-bold text-white">
-                                Gagal sinkron
+                              <span
+                                title="Gagal sinkron ke Google Tasks"
+                                aria-label="Gagal sinkron ke Google Tasks"
+                                className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#991b1b] text-white"
+                              >
+                                <svg
+                                  className="h-2.5 w-2.5 shrink-0"
+                                  viewBox="0 0 16 16"
+                                  fill="currentColor"
+                                  aria-hidden="true"
+                                >
+                                  <path d="M8 1.5L1 14h14L8 1.5zm-.75 4.75h1.5v4h-1.5v-4zm0 5.25h1.5v1.5h-1.5v-1.5z" />
+                                </svg>
                               </span>
                             )}
                         </div>
@@ -3505,7 +3597,6 @@ export function ProjectList({
                           task,
                           bgColor,
                           canDragCard,
-                          true,
                           isStarred
                         )}
 
@@ -3692,7 +3783,6 @@ export function ProjectList({
                           task,
                           bgColor,
                           canDragCard,
-                          false,
                           isStarred
                         )}
 
@@ -3716,13 +3806,36 @@ export function ProjectList({
                               )}
                             {renderDueDatePill(task, dueBadge)}
                             {daysLeft !== null && (
-                              <span className="rounded-full bg-[#1e1f22]/15 px-1.5 py-0.5 text-[8.5px] font-bold">
-                                {daysLeft}h
+                              <span
+                                title={`Auto-hapus ${daysLeft} hari lagi`}
+                                aria-label={`Auto-hapus ${daysLeft} hari lagi`}
+                                className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[#1e1f22]/15 px-1.5 py-0.5 text-[8.5px] font-bold tabular-nums"
+                              >
+                                <svg
+                                  className="h-2.5 w-2.5 shrink-0"
+                                  viewBox="0 0 16 16"
+                                  fill="currentColor"
+                                  aria-hidden="true"
+                                >
+                                  <path d="M8 1.5A6.5 6.5 0 1 0 14.5 8 6.51 6.51 0 0 0 8 1.5zm.75 3.25v3.08l2.2 1.32-.75 1.25L7.25 8.65V4.75h1.5z" />
+                                </svg>
+                                <span>{daysLeft}h</span>
                               </span>
                             )}
                             {failedTaskIds.has(task.id) && (
-                              <span className="rounded-full bg-[#991b1b] px-1.5 py-0.5 text-[8.5px] font-bold text-white">
-                                Gagal sinkron
+                              <span
+                                title="Gagal sinkron ke Google Tasks"
+                                aria-label="Gagal sinkron ke Google Tasks"
+                                className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#991b1b] text-white"
+                              >
+                                <svg
+                                  className="h-2.5 w-2.5 shrink-0"
+                                  viewBox="0 0 16 16"
+                                  fill="currentColor"
+                                  aria-hidden="true"
+                                >
+                                  <path d="M8 1.5L1 14h14L8 1.5zm-.75 4.75h1.5v4h-1.5v-4zm0 5.25h1.5v1.5h-1.5v-1.5z" />
+                                </svg>
                               </span>
                             )}
                           </div>
@@ -3937,6 +4050,8 @@ export function ProjectList({
                           type="button"
                           role="menuitem"
                           aria-pressed={isActivePreset}
+                          aria-label={`Ukuran ${SIZE_LABELS[`${preset.colSpan}x${preset.rowSpan}`]}`}
+                          title={`Ukuran ${SIZE_LABELS[`${preset.colSpan}x${preset.rowSpan}`]}`}
                           onClick={() => {
                             onSetCardLayout?.(
                               activeCategory,
@@ -3945,13 +4060,16 @@ export function ProjectList({
                             );
                             setContextMenu(null);
                           }}
-                          className={`rounded-lg py-1 text-center text-[10.5px] tabular-nums transition focus-visible:outline-2 focus-visible:outline-[#ecece8] ${
+                          className={`flex h-8 items-center justify-center rounded-lg transition focus-visible:outline-2 focus-visible:outline-[#ecece8] ${
                             isActivePreset
-                              ? "bg-[#f4d18c] font-bold text-[#1e1f22]"
-                              : "bg-[#353840]/70 font-medium text-[#ecece8] hover:bg-[#444854]"
+                              ? "bg-[#f4d18c] text-[#1e1f22]"
+                              : "bg-[#353840]/70 text-[#ecece8] hover:bg-[#444854]"
                           }`}
                         >
-                          {preset.colSpan}×{preset.rowSpan}
+                          <CardSizeGlyph
+                            colSpan={preset.colSpan}
+                            rowSpan={preset.rowSpan}
+                          />
                         </button>
                       );
                     })}
@@ -4024,6 +4142,7 @@ export function ProjectList({
                 <button
                   type="button"
                   aria-label="Bulan sebelumnya"
+                  title="Bulan sebelumnya"
                   onClick={() =>
                     setDatePicker((prev) =>
                       prev
@@ -4038,9 +4157,16 @@ export function ProjectList({
                         : null
                     )
                   }
-                  className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#323640] text-xs font-bold text-[#ecece8] transition hover:bg-[#434856] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+                  className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#323640] text-[#ecece8] transition hover:bg-[#434856] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
                 >
-                  &lt;
+                  <svg
+                    className="h-3 w-3"
+                    viewBox="0 0 16 16"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <path d="M10.3 2.3L4.6 8l5.7 5.7 1.4-1.4L7.4 8l4.3-4.3-1.4-1.4z" />
+                  </svg>
                 </button>
                 <span className="text-[11px] font-bold text-[#ecece8]">
                   {formatMonthYearId(datePicker.year, datePicker.monthIndex)}
@@ -4048,6 +4174,7 @@ export function ProjectList({
                 <button
                   type="button"
                   aria-label="Bulan berikutnya"
+                  title="Bulan berikutnya"
                   onClick={() =>
                     setDatePicker((prev) =>
                       prev
@@ -4062,9 +4189,16 @@ export function ProjectList({
                         : null
                     )
                   }
-                  className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#323640] text-xs font-bold text-[#ecece8] transition hover:bg-[#434856] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+                  className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#323640] text-[#ecece8] transition hover:bg-[#434856] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
                 >
-                  &gt;
+                  <svg
+                    className="h-3 w-3"
+                    viewBox="0 0 16 16"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <path d="M5.7 2.3L11.4 8l-5.7 5.7-1.4-1.4L8.6 8 4.3 3.7l1.4-1.4z" />
+                  </svg>
                 </button>
               </div>
 

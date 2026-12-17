@@ -436,7 +436,14 @@ export function QuickAdd({
                 <span className="fade-text">
                   #{activeCategoryToken.project.title}
                 </span>
-                <span aria-hidden="true">×</span>
+                <svg
+                  className="h-2.5 w-2.5 shrink-0"
+                  viewBox="0 0 16 16"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <path d="M4.2 2.8L8 6.6l3.8-3.8 1.4 1.4L9.4 8l3.8 3.8-1.4 1.4L8 9.4l-3.8 3.8-1.4-1.4L6.6 8 2.8 4.2l1.4-1.4z" />
+                </svg>
               </button>
             )}
             {activeDateToken && (
@@ -449,7 +456,14 @@ export function QuickAdd({
                 className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#d9e3ac] px-2 py-0.5 text-[10px] font-bold text-[#1e1f22] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
               >
                 <span>{activeDateToken.label}</span>
-                <span aria-hidden="true">×</span>
+                <svg
+                  className="h-2.5 w-2.5 shrink-0"
+                  viewBox="0 0 16 16"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <path d="M4.2 2.8L8 6.6l3.8-3.8 1.4 1.4L9.4 8l3.8 3.8-1.4 1.4L8 9.4l-3.8 3.8-1.4-1.4L6.6 8 2.8 4.2l1.4-1.4z" />
+                </svg>
               </button>
             )}
             {activeStarToken && (
@@ -470,7 +484,14 @@ export function QuickAdd({
                   <path d="M8 1.3l2.06 4.18 4.61.67-3.34 3.25.79 4.6L8 11.83 3.88 14l.79-4.6L1.33 6.15l4.61-.67L8 1.3z" />
                 </svg>
                 <span>Fokus</span>
-                <span aria-hidden="true">×</span>
+                <svg
+                  className="h-2.5 w-2.5 shrink-0"
+                  viewBox="0 0 16 16"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <path d="M4.2 2.8L8 6.6l3.8-3.8 1.4 1.4L9.4 8l3.8 3.8-1.4 1.4L8 9.4l-3.8 3.8-1.4-1.4L6.6 8 2.8 4.2l1.4-1.4z" />
+                </svg>
               </button>
             )}
           </div>
