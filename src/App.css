@@ -1,6 +1,10 @@
 @import "tailwindcss";
 
 @layer base {
+  :root {
+    --tab-tint-alpha: 16%;
+  }
+
   html,
   body,
   #root {
@@ -342,21 +346,28 @@
 }
 
 .category-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(236, 236, 232, 0.2) transparent;
+  scrollbar-width: none;
 }
 
 .category-scroll::-webkit-scrollbar {
-  height: 3px;
+  display: none;
 }
 
-.category-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.category-scroll::-webkit-scrollbar-thumb {
-  background: rgba(236, 236, 232, 0.22);
-  border-radius: 999px;
+.feed-tint-backdrop {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 56px;
+  pointer-events: none;
+  border-top: 2px solid var(--active-tab-bg);
+  background: linear-gradient(
+    to bottom,
+    color-mix(
+      in srgb,
+      var(--active-tab-bg) var(--tab-tint-alpha, 16%),
+      transparent
+    ) 0%,
+    transparent 100%
+  );
 }
 
 /* Scroll-driven edge fade: active only when content overflows; caller sets display (block/inline-block/flex-item) */

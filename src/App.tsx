@@ -3179,6 +3179,7 @@ function App() {
     hasLoadedCache,
     layoutVersion,
     isArranging,
+    cache?.starredTaskIds?.length,
   ]);
 
   const visibleTasks = useMemo(() => {

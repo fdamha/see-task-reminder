@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
 } from "react";
 import {
   buildCalendarMonthGrid,
@@ -2321,7 +2322,7 @@ export function ProjectList({
       }
     }
     const catScrollEl = categoryScrollRef.current;
-    if (catScrollEl && isScrollableCategories) {
+    if (catScrollEl && catScrollEl.scrollWidth > catScrollEl.clientWidth) {
       const rect = catScrollEl.getBoundingClientRect();
       if (event.clientY >= rect.top && event.clientY <= rect.bottom) {
         if (event.clientX - rect.left < 22) {
@@ -2746,11 +2747,16 @@ export function ProjectList({
   const colorTargetMeta = colorPopover
     ? projectMetaMap.get(colorPopover.projectId) ?? null
     : null;
-  const isScrollableCategories = projects.length > 3;
+  const activeTabHex =
+    activeCategory === "all"
+      ? ALL_CATEGORY_FILL
+      : activeCategory === "completed"
+        ? COMPLETED_CATEGORY_FILL
+        : projectMetaMap.get(activeCategory)?.hex ?? ALL_CATEGORY_FILL;
 
   useEffect(() => {
     const el = categoryScrollRef.current;
-    if (!el || !isScrollableCategories) {
+    if (!el) {
       return;
     }
     const handleWheel = (event: WheelEvent) => {
@@ -2762,145 +2768,32 @@ export function ProjectList({
     };
     el.addEventListener("wheel", handleWheel, { passive: false });
     return () => el.removeEventListener("wheel", handleWheel);
-  }, [isScrollableCategories]);
+  }, []);
+
+  useEffect(() => {
+    const container = categoryScrollRef.current;
+    if (!container) {
+      return;
+    }
+    const activeChip = Array.from(
+      container.querySelectorAll<HTMLElement>("[data-category-tab]")
+    ).find((el) => el.dataset.categoryTab === activeCategory);
+    if (!activeChip) {
+      return;
+    }
+    activeChip.scrollIntoView({
+      inline: "nearest",
+      block: "nearest",
+      behavior: prefersReducedMotion() ? "auto" : "smooth",
+    });
+  }, [activeCategory, projects.length]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col pt-1.5">
-      <nav
-        aria-label="Kategori proyek"
-        className="flex shrink-0 items-stretch gap-1.5 border-b border-white/[0.06] pb-1.5"
-      >
-        <div
-          ref={categoryScrollRef}
-          className="category-scroll fade-x flex min-w-0 flex-1 items-stretch gap-1.5 overflow-x-auto pb-0.5 pr-5 py-[3px] pl-[3px]"
-        >
-          <button
-            type="button"
-            onClick={() => onSelectCategory("all")}
-            aria-pressed={activeCategory === "all"}
-            title="Semua"
-            style={{ backgroundColor: ALL_CATEGORY_FILL, color: "#1e1f22" }}
-            className={`flex min-w-max flex-1 flex-col items-center justify-center rounded-xl px-1.5 py-1.5 transition focus-visible:outline-2 focus-visible:outline-[#ecece8] ${
-              activeCategory === "all"
-                ? "font-bold ring-2 ring-[#ecece8]"
-                : "font-semibold opacity-70 hover:opacity-95"
-            }`}
-          >
-            <span className="whitespace-nowrap text-[10.5px] leading-none tracking-tight">
-              Semua
-            </span>
-            {activeCategory === "all" && (
-              <span
-                className="mt-1 h-0.5 w-4 rounded-full bg-[#1e1f22]/75"
-                aria-hidden="true"
-              />
-            )}
-          </button>
-
-          {projects.map((project, idx) => {
-            const meta = projectMetaMap.get(project.id);
-            const fill =
-              meta?.hex ??
-              COLOR_HEX[resolveProjectColorId(project.id, projectColors, idx)];
-            const isActive = activeCategory === project.id;
-            const isDropTarget =
-              dragState?.target?.kind === "category" &&
-              dragState.target.projectId === project.id;
-            const isValidDropTile =
-              Boolean(dragState) && dragState?.task.projectId !== project.id;
-            return (
-              <button
-                key={project.id}
-                type="button"
-                data-drop-category-id={project.id}
-                onClick={() => onSelectCategory(project.id)}
-                onContextMenu={(e) => openProjectColorPopover(e, project.id)}
-                aria-pressed={isActive}
-                title={`${project.title} (klik kanan untuk warna & hapus)`}
-                style={{ backgroundColor: fill, color: "#1e1f22" }}
-                className={`relative flex min-w-max flex-1 flex-col items-center justify-center rounded-xl px-1.5 py-1.5 transition focus-visible:outline-2 focus-visible:outline-[#ecece8] ${
-                  isDropTarget
-                    ? "font-bold opacity-100 ring-2 ring-[#ecece8] ring-offset-2 ring-offset-[#16171a] outline-2 outline-dashed outline-[#1e1f22] -outline-offset-3"
-                    : isActive
-                      ? "font-bold ring-2 ring-[#ecece8]"
-                      : isValidDropTile
-                        ? "font-semibold opacity-95"
-                        : "font-semibold opacity-70 hover:opacity-95"
-                }`}
-              >
-                <span className="inline-flex items-center gap-0.5 text-[10.5px] leading-none tracking-tight">
-                  {isDropTarget && (
-                    <span className="font-black" aria-hidden="true">
-                      +
-                    </span>
-                  )}
-                  <span className="whitespace-nowrap">{project.title}</span>
-                </span>
-                {isActive && !isDropTarget && (
-                  <span
-                    className="mt-1 h-0.5 w-4 rounded-full bg-[#1e1f22]/75"
-                    aria-hidden="true"
-                  />
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        <button
-          type="button"
-          onClick={openCreateCategoryPopover}
-          disabled={isOffline}
-          aria-label="Buat kategori baru"
-          aria-expanded={Boolean(createCategoryPopover)}
-          title={
-            isOffline
-              ? "Butuh koneksi untuk membuat kategori"
-              : "Buat kategori baru"
-          }
-          className={`flex w-7 flex-none items-center justify-center rounded-xl border border-white/10 py-1.5 text-sm font-semibold leading-none transition focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:cursor-not-allowed disabled:opacity-45 ${
-            createCategoryPopover
-              ? "bg-[#353840] text-[#ecece8] ring-2 ring-[#ecece8]"
-              : "bg-[#27292e] text-[#cfd4dc] hover:bg-[#353840] hover:text-[#ecece8]"
-          }`}
-        >
-          <span aria-hidden="true">+</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onSelectCategory("completed")}
-          aria-pressed={activeCategory === "completed"}
-          aria-label="Completed Task"
-          title="Completed Task (Auto-hapus 7 hari)"
-          style={{ backgroundColor: COMPLETED_CATEGORY_FILL, color: "#1e1f22" }}
-          className={`flex w-8 flex-none flex-col items-center justify-center rounded-xl py-1.5 transition focus-visible:outline-2 focus-visible:outline-[#ecece8] ${
-            activeCategory === "completed"
-              ? "ring-2 ring-[#ecece8]"
-              : "opacity-70 hover:opacity-95"
-          }`}
-        >
-          <svg
-            className="h-3.5 w-3.5"
-            viewBox="0 0 16 16"
-            fill="currentColor"
-            aria-hidden="true"
-          >
-            <path d="M6.2 12.2L2 8l1.4-1.4 2.8 2.8 6.4-6.4L14 4.4l-7.8 7.8z" />
-          </svg>
-          {activeCategory === "completed" && (
-            <span
-              className="mt-1 h-0.5 w-3 rounded-full bg-[#1e1f22]/75"
-              aria-hidden="true"
-            />
-          )}
-        </button>
-      </nav>
-
-      {starredTasks.length > 0 && (
+      {!isArranging && starredTasks.length > 0 && (
         <section
           aria-label="Fokus hari ini"
-          className="mt-1.5 shrink-0 rounded-xl bg-[#202226] px-2 py-1.5"
+          className="mb-1.5 shrink-0 rounded-xl bg-[#202226] px-2 py-1.5"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-wider text-[#b4b8c2]">
@@ -2972,55 +2865,177 @@ export function ProjectList({
         </section>
       )}
 
-      {activeCategory === "completed" && (
-        <div className="mt-1.5 flex shrink-0 items-center justify-between gap-2 rounded-xl bg-[#202226] px-2.5 py-1.5 text-[10.5px] text-[#b4b8c2]">
-          <span className="truncate">Auto-hapus 7 hari setelah selesai</span>
+      <nav
+        aria-label="Kategori proyek"
+        className="relative z-10 flex shrink-0 items-end gap-1.5"
+      >
+        <div
+          ref={categoryScrollRef}
+          className="category-scroll fade-x flex min-w-0 flex-1 items-end gap-1.5 overflow-x-auto pt-[3px] pr-5 pl-[3px]"
+        >
           <button
             type="button"
-            onClick={() => void onClearCompleted()}
-            disabled={completedTopLevel.length === 0}
-            aria-label="Bersihkan semua item selesai"
-            className="shrink-0 rounded-full bg-[#2e3138] px-2 py-0.5 font-semibold text-[#ecece8] transition hover:bg-[#b91c1c] hover:text-white focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-45"
+            data-category-tab="all"
+            onClick={() => onSelectCategory("all")}
+            aria-pressed={activeCategory === "all"}
+            title="Semua"
+            style={{ backgroundColor: ALL_CATEGORY_FILL, color: "#1e1f22" }}
+            className={`flex min-w-max flex-1 items-center justify-center px-1.5 transition focus-visible:outline-2 focus-visible:outline-[#1e1f22] focus-visible:-outline-offset-2 ${
+              activeCategory === "all"
+                ? "h-9 rounded-t-xl rounded-b-none pb-1 font-bold"
+                : "mb-1 h-8 rounded-xl font-semibold opacity-70 hover:opacity-95"
+            }`}
           >
-            Bersihkan Semua
+            <span className="whitespace-nowrap text-[10.5px] leading-none tracking-tight">
+              Semua
+            </span>
           </button>
-        </div>
-      )}
 
-      {isArranging && activeCategory !== "completed" && (
-        <div
-          role="region"
-          aria-label="Mode atur layout"
-          className="mt-1.5 flex shrink-0 items-center justify-between gap-2 rounded-xl bg-[#202226] px-2.5 py-1.5 text-[10.5px] text-[#ecece8]"
+          {projects.map((project, idx) => {
+            const meta = projectMetaMap.get(project.id);
+            const fill =
+              meta?.hex ??
+              COLOR_HEX[resolveProjectColorId(project.id, projectColors, idx)];
+            const isActive = activeCategory === project.id;
+            const isDropTarget =
+              dragState?.target?.kind === "category" &&
+              dragState.target.projectId === project.id;
+            const isValidDropTile =
+              Boolean(dragState) && dragState?.task.projectId !== project.id;
+            return (
+              <button
+                key={project.id}
+                type="button"
+                data-category-tab={project.id}
+                data-drop-category-id={project.id}
+                onClick={() => onSelectCategory(project.id)}
+                onContextMenu={(e) => openProjectColorPopover(e, project.id)}
+                aria-pressed={isActive}
+                title={`${project.title} (klik kanan untuk warna & hapus)`}
+                style={{ backgroundColor: fill, color: "#1e1f22" }}
+                className={`relative flex min-w-max flex-1 items-center justify-center px-1.5 transition focus-visible:outline-2 focus-visible:outline-[#1e1f22] focus-visible:-outline-offset-2 ${
+                  isDropTarget
+                    ? "mb-1 h-8 rounded-xl font-bold opacity-100 ring-2 ring-[#ecece8] ring-offset-2 ring-offset-[#16171a] outline-2 outline-dashed outline-[#1e1f22] -outline-offset-3"
+                    : isActive
+                      ? "h-9 rounded-t-xl rounded-b-none pb-1 font-bold"
+                      : isValidDropTile
+                        ? "mb-1 h-8 rounded-xl font-semibold opacity-95"
+                        : "mb-1 h-8 rounded-xl font-semibold opacity-70 hover:opacity-95"
+                }`}
+              >
+                <span className="inline-flex items-center gap-0.5 text-[10.5px] leading-none tracking-tight">
+                  {isDropTarget && (
+                    <span className="font-black" aria-hidden="true">
+                      +
+                    </span>
+                  )}
+                  <span className="whitespace-nowrap">{project.title}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={openCreateCategoryPopover}
+          disabled={isOffline}
+          aria-label="Buat kategori baru"
+          aria-expanded={Boolean(createCategoryPopover)}
+          title={
+            isOffline
+              ? "Butuh koneksi untuk membuat kategori"
+              : "Buat kategori baru"
+          }
+          className={`mb-1 flex h-8 w-8 flex-none items-center justify-center rounded-xl border border-white/10 text-sm font-semibold leading-none transition focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:cursor-not-allowed disabled:opacity-45 ${
+            createCategoryPopover
+              ? "bg-[#353840] text-[#ecece8] ring-2 ring-[#ecece8]"
+              : "bg-[#27292e] text-[#cfd4dc] hover:bg-[#353840] hover:text-[#ecece8]"
+          }`}
         >
-          <span className="truncate font-medium text-[#ecece8]">
-            Mode Atur · Esc selesai
-          </span>
-          <div className="flex shrink-0 items-center gap-1.5">
+          <span aria-hidden="true">+</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onSelectCategory("completed")}
+          aria-pressed={activeCategory === "completed"}
+          aria-label="Completed Task"
+          title="Completed Task (Auto-hapus 7 hari)"
+          style={{ backgroundColor: COMPLETED_CATEGORY_FILL, color: "#1e1f22" }}
+          className={`flex w-8 flex-none items-center justify-center transition focus-visible:outline-2 focus-visible:outline-[#1e1f22] focus-visible:-outline-offset-2 ${
+            activeCategory === "completed"
+              ? "h-9 rounded-t-xl rounded-b-none pb-1"
+              : "mb-1 h-8 rounded-xl opacity-70 hover:opacity-95"
+          }`}
+        >
+          <svg
+            className="h-3.5 w-3.5"
+            viewBox="0 0 16 16"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <path d="M6.2 12.2L2 8l1.4-1.4 2.8 2.8 6.4-6.4L14 4.4l-7.8 7.8z" />
+          </svg>
+        </button>
+      </nav>
+
+      {/* -mt-px closes subpixel seams between the active tab and anchor line at 125/150% DPI */}
+      <div
+        className="relative -mt-px flex min-h-0 flex-1 flex-col pt-2"
+        style={{ "--active-tab-bg": activeTabHex } as CSSProperties}
+      >
+        <div aria-hidden="true" className="feed-tint-backdrop" />
+
+        {activeCategory === "completed" && (
+          <div className="relative z-10 mb-1.5 flex shrink-0 items-center justify-between gap-2 rounded-xl bg-[#202226] px-2.5 py-1.5 text-[10.5px] text-[#b4b8c2]">
+            <span className="truncate">Auto-hapus 7 hari setelah selesai</span>
             <button
               type="button"
-              onClick={() => onResetTabLayout?.()}
-              className="rounded-full bg-[#2e3138] px-2.5 py-0.5 font-semibold text-[#ecece8] transition hover:bg-[#3a3e47] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+              onClick={() => void onClearCompleted()}
+              disabled={completedTopLevel.length === 0}
+              aria-label="Bersihkan semua item selesai"
+              className="shrink-0 rounded-full bg-[#2e3138] px-2 py-0.5 font-semibold text-[#ecece8] transition hover:bg-[#b91c1c] hover:text-white focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-45"
             >
-              Reset
-            </button>
-            <button
-              type="button"
-              onClick={() => onExitArrangeMode?.()}
-              className="rounded-full bg-[#f4d18c] px-2.5 py-0.5 font-bold text-[#1e1f22] transition hover:bg-[#ecc474] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
-            >
-              Selesai
+              Bersihkan Semua
             </button>
           </div>
-        </div>
-      )}
+        )}
 
-      <div
-        ref={bentoScrollRef}
-        className={`bento-scroll relative mt-1.5 min-h-0 flex-1 overflow-y-auto grid grid-cols-2 content-start gap-1.5 ${
-          activeCategory === "completed" ? "auto-rows-min" : "auto-rows-auto"
-        } ${isArranging ? "select-none" : ""}`}
-      >
+        {isArranging && activeCategory !== "completed" && (
+          <div
+            role="region"
+            aria-label="Mode atur layout"
+            className="relative z-10 mb-1.5 flex shrink-0 items-center justify-between gap-2 rounded-xl bg-[#202226] px-2.5 py-1.5 text-[10.5px] text-[#ecece8]"
+          >
+            <span className="truncate font-medium text-[#ecece8]">
+              Mode Atur · Esc selesai
+            </span>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => onResetTabLayout?.()}
+                className="rounded-full bg-[#2e3138] px-2.5 py-0.5 font-semibold text-[#ecece8] transition hover:bg-[#3a3e47] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+              >
+                Reset
+              </button>
+              <button
+                type="button"
+                onClick={() => onExitArrangeMode?.()}
+                className="rounded-full bg-[#f4d18c] px-2.5 py-0.5 font-bold text-[#1e1f22] transition hover:bg-[#ecc474] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+              >
+                Selesai
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div
+          ref={bentoScrollRef}
+          className={`bento-scroll relative z-10 min-h-0 flex-1 overflow-y-auto grid grid-cols-2 content-start gap-1.5 ${
+            activeCategory === "completed" ? "auto-rows-min" : "auto-rows-auto"
+          } ${isArranging ? "select-none" : ""}`}
+        >
         {showAllDoneCheck && !isFocusMode && (
           <div
             aria-hidden="true"
@@ -3726,6 +3741,7 @@ export function ProjectList({
             );
           })
         )}
+        </div>
       </div>
 
       {contextMenu && contextTask && (
