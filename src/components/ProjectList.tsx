@@ -2831,7 +2831,7 @@ export function ProjectList({
     const handleWheel = (event: WheelEvent) => {
       if (el.scrollWidth <= el.clientWidth || event.deltaY === 0) return;
       event.preventDefault();
-      el.scrollBy({ left: event.deltaY, behavior: "auto" });
+      el.scrollBy({ left: event.deltaY, behavior: "instant" });
     };
     el.addEventListener("wheel", handleWheel, { passive: false });
 
