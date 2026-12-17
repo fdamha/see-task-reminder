@@ -1406,7 +1406,7 @@ export function ProjectList({
               onOpenUrl(token.target);
             }}
             title={`Buka tautan: ${token.target}`}
-            className="break-all rounded-xs font-medium text-[#0f2942] underline decoration-[#0f2942]/65 underline-offset-2 hover:decoration-[#0f2942] focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+            className="break-all rounded-xs font-medium text-[#0f2942] underline decoration-[#0f2942]/65 underline-offset-2 hover:decoration-[#0f2942] focus-visible:outline-2 focus-visible:outline-on-card"
           >
             {token.text}
           </a>
@@ -1422,7 +1422,7 @@ export function ProjectList({
               onRevealPath(token.target);
             }}
             title={`Tampilkan di Explorer: ${token.target}`}
-            className="inline break-all rounded-xs text-left font-medium text-[#0f2942] underline decoration-[#0f2942]/65 underline-offset-2 hover:decoration-[#0f2942] focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+            className="inline break-all rounded-xs text-left font-medium text-[#0f2942] underline decoration-[#0f2942]/65 underline-offset-2 hover:decoration-[#0f2942] focus-visible:outline-2 focus-visible:outline-on-card"
           >
             {token.text}
           </button>
@@ -1802,7 +1802,7 @@ export function ProjectList({
     }
     const isExpanded = expandedSubtaskIds.has(parentTask.id);
     return (
-      <div className="mt-1.5 space-y-1 border-t border-[#1e1f22]/10 pt-1.5">
+      <div className="mt-1.5 space-y-1 border-t border-on-card/10 pt-1.5">
         {subtasks.map((sub) => {
           const isEditingSub = editingDraft?.taskId === sub.id;
           return (
@@ -1822,7 +1822,7 @@ export function ProjectList({
                       ? `Batalkan selesai subtask ${sub.title}`
                       : `Tandai selesai subtask ${sub.title}`
                   }
-                  className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+                  className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-on-card"
                 >
                   <span
                     className="flex h-3 w-3 items-center justify-center rounded-full"
@@ -1869,7 +1869,7 @@ export function ProjectList({
                         }
                       }}
                       onBlur={() => void commitInlineEdit(sub, false)}
-                      className="w-full select-text rounded bg-[#1e1f22]/12 px-1.5 py-0.5 text-[10.5px] text-[#1e1f22] outline-none focus-visible:ring-1 focus-visible:ring-[#1e1f22]"
+                      className="w-full select-text rounded bg-on-card/12 px-1.5 py-0.5 text-[10.5px] text-on-card outline-none focus-visible:ring-1 focus-visible:ring-on-card"
                     />
                   </div>
                 ) : (
@@ -1896,7 +1896,7 @@ export function ProjectList({
                       }
                     }}
                     title={isArranging ? undefined : "Double-click atau tekan Enter untuk edit"}
-                    className={`min-w-0 flex-1 whitespace-normal break-words rounded-xs pt-[1px] focus-visible:outline-2 focus-visible:outline-[#1e1f22] ${
+                    className={`min-w-0 flex-1 whitespace-normal break-words rounded-xs pt-[1px] focus-visible:outline-2 focus-visible:outline-on-card ${
                       isExpanded ? "" : "line-clamp-2"
                     } ${sub.completed ? "line-through opacity-75" : ""}`}
                   >
@@ -1930,7 +1930,7 @@ export function ProjectList({
                 }}
                 aria-label={`Hapus subtask ${sub.title}`}
                 title="Hapus subtask"
-                className="mt-[1px] flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-[#1e1f22]/15 text-[#1e1f22] opacity-0 transition hover:bg-[#991b1b] hover:text-white group-hover/sub:opacity-100 group-focus-within/sub:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+                className="mt-[1px] flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-on-card/15 text-on-card opacity-0 transition hover:bg-[#991b1b] hover:text-white group-hover/sub:opacity-100 group-focus-within/sub:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-on-card"
               >
                 <svg
                   className="h-2 w-2"
@@ -1974,7 +1974,7 @@ export function ProjectList({
                   closeInlineSubtask();
                 }
               }}
-              className="w-full select-text rounded-lg bg-[#1e1f22]/12 px-2 py-1 text-[10.5px] text-[#1e1f22] placeholder:text-[#1e1f22]/75 outline-none focus-visible:ring-1 focus-visible:ring-[#1e1f22] disabled:opacity-50"
+              className="w-full select-text rounded-lg bg-on-card/12 px-2 py-1 text-[10.5px] text-on-card placeholder:text-on-card/75 outline-none focus-visible:ring-1 focus-visible:ring-on-card disabled:opacity-50"
             />
           </div>
         )}
@@ -1992,7 +1992,7 @@ export function ProjectList({
     return (
       <span
         aria-label={`${doneSub} dari ${totalSub} subtask selesai`}
-        className={`inline-flex shrink-0 items-center gap-1 rounded-full bg-[#1e1f22]/14 px-1.5 py-0.5 text-[8.5px] font-bold tabular-nums text-[#1e1f22] ${
+        className={`inline-flex shrink-0 items-center gap-1 rounded-full bg-on-card/14 px-1.5 py-0.5 text-[8.5px] font-bold tabular-nums text-on-card ${
           isPopping && !isFocusMode ? "subtask-ring-pop" : ""
         }`}
       >
@@ -2053,10 +2053,10 @@ export function ProjectList({
             ? "Lepas dari Fokus hari ini"
             : "Sematkan ke Fokus hari ini"
         }
-        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22] ${
+        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-on-card ${
           isStarred
-            ? "pointer-events-auto bg-[#1e1f22] text-[#f4d18c] opacity-100 hover:opacity-90"
-            : "pointer-events-none bg-[#1e1f22]/18 text-[#1e1f22] opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 hover:bg-[#1e1f22] hover:text-[#f4d18c]"
+            ? "pointer-events-auto bg-on-card text-[#f4d18c] opacity-100 hover:opacity-90"
+            : "pointer-events-none bg-on-card/18 text-on-card opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 hover:bg-on-card hover:text-[#f4d18c]"
         }`}
       >
         <svg
@@ -2105,7 +2105,7 @@ export function ProjectList({
           aria-haspopup="menu"
           aria-expanded={contextMenu?.taskId === task.id}
           title="Menu aksi"
-          className="pointer-events-none flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#1e1f22]/18 text-[#1e1f22] opacity-0 transition hover:bg-[#1e1f22] hover:text-[#ecece8] group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+          className="pointer-events-none flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-on-card/18 text-on-card opacity-0 transition hover:bg-on-card hover:text-[#ecece8] group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-on-card"
         >
           <svg
             className="h-3 w-3"
@@ -2135,7 +2135,7 @@ export function ProjectList({
             className={`shrink-0 rounded-full px-1.5 py-0.5 text-[8.5px] font-bold ${
               dueBadge.urgency === "overdue"
                 ? "bg-[#991b1b] text-white"
-                : "bg-[#1e1f22]/15 text-[#1e1f22]"
+                : "bg-on-card/15 text-on-card"
             }`}
           >
             {dueBadge.label}
@@ -2149,10 +2149,10 @@ export function ProjectList({
           onClick={(e) => openDatePicker(e, task)}
           aria-label={`Ubah tanggal jatuh tempo (${dueBadge.label})`}
           title="Ubah tanggal"
-          className={`shrink-0 rounded-full px-1.5 py-0.5 text-[8.5px] font-bold transition hover:opacity-85 focus-visible:outline-2 focus-visible:outline-[#1e1f22] ${
+          className={`shrink-0 rounded-full px-1.5 py-0.5 text-[8.5px] font-bold transition hover:opacity-85 focus-visible:outline-2 focus-visible:outline-on-card ${
             dueBadge.urgency === "overdue"
               ? "bg-[#991b1b] text-white"
-              : "bg-[#1e1f22]/15 text-[#1e1f22]"
+              : "bg-on-card/15 text-on-card"
           }`}
         >
           {dueBadge.label}
@@ -2167,7 +2167,7 @@ export function ProjectList({
           onClick={(e) => openDatePicker(e, task)}
           aria-label={`Tambah tanggal untuk ${task.title}`}
           title="Tambah tanggal"
-          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#1e1f22]/14 text-[#1e1f22] opacity-0 transition hover:bg-[#1e1f22]/24 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-on-card/14 text-on-card opacity-0 transition hover:bg-on-card/24 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-on-card"
         >
           <svg
             className="h-3 w-3"
@@ -2196,7 +2196,7 @@ export function ProjectList({
             clearParentCompletePrompt();
             void onCompleteTask(task.id);
           }}
-          className={`inline-flex items-center gap-1 rounded-full bg-[#1e1f22] px-2.5 py-0.5 text-[10px] font-bold text-[#ecece8] transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#1e1f22] ${
+          className={`inline-flex items-center gap-1 rounded-full bg-on-card px-2.5 py-0.5 text-[10px] font-bold text-[#ecece8] transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-on-card ${
             !isFocusMode ? "chip-fade-in" : ""
           }`}
         >
@@ -2552,7 +2552,7 @@ export function ProjectList({
         }}
         aria-label={`Ubah urutan atau pindah kategori ${task.title}`}
         title="Seret untuk geser/pindah kategori (klik atau panah untuk menu)"
-        className="pointer-events-none flex h-5 w-4 shrink-0 cursor-grab items-center justify-center rounded-md text-[#1e1f22] opacity-0 transition hover:bg-[#1e1f22]/16 active:cursor-grabbing group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+        className="pointer-events-none flex h-5 w-4 shrink-0 cursor-grab items-center justify-center rounded-md text-on-card opacity-0 transition hover:bg-on-card/16 active:cursor-grabbing group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-on-card"
       >
         <svg
           className="h-3 w-3"
@@ -2720,10 +2720,10 @@ export function ProjectList({
         }}
         aria-label={`Ubah ukuran kotak ${task.title}, saat ini ${effectiveLayout.colSpan}×${effectiveLayout.rowSpan}`}
         title={`Ukuran ${SIZE_LABELS[`${effectiveLayout.colSpan}x${effectiveLayout.rowSpan}`]} · Klik untuk ganti`}
-        className={`absolute top-1.5 right-1.5 z-10 flex h-6 w-6 items-center justify-center rounded-md border transition after:absolute after:-inset-1 after:content-[''] focus-visible:outline-2 focus-visible:outline-[#1e1f22] ${
+        className={`absolute top-1.5 right-1.5 z-10 flex h-6 w-6 items-center justify-center rounded-md border transition after:absolute after:-inset-1 after:content-[''] focus-visible:outline-2 focus-visible:outline-on-card ${
           isResizing
-            ? "border-[#1e1f22] bg-[#1e1f22] text-[#ecece8]"
-            : "border-[#1e1f22]/25 bg-white/65 text-[#1e1f22] hover:bg-white/85"
+            ? "border-on-card bg-on-card text-[#ecece8]"
+            : "border-on-card/25 bg-white/65 text-on-card hover:bg-white/85"
         }`}
       >
         <CardSizeGlyph
@@ -2775,10 +2775,10 @@ export function ProjectList({
         style={{ touchAction: "none" }}
         aria-label="Ubah ukuran kartu"
         title="Seret sudut atau tekan panah untuk ubah ukuran"
-        className={`absolute right-1 bottom-1 z-10 flex h-5 w-5 cursor-nwse-resize items-center justify-center rounded-md transition focus-visible:outline-2 focus-visible:outline-[#1e1f22] ${
+        className={`absolute right-1 bottom-1 z-10 flex h-5 w-5 cursor-nwse-resize items-center justify-center rounded-md transition focus-visible:outline-2 focus-visible:outline-on-card ${
           isResizing
-            ? "bg-[#1e1f22] text-[#ecece8]"
-            : "text-[#1e1f22] hover:bg-[#1e1f22]/15"
+            ? "bg-on-card text-[#ecece8]"
+            : "text-on-card hover:bg-on-card/15"
         }`}
       >
         <svg
@@ -2855,12 +2855,12 @@ export function ProjectList({
       {!isArranging && starredTasks.length > 0 && (
         <section
           aria-label="Fokus hari ini"
-          className="mb-1.5 shrink-0 rounded-xl bg-[#202226] px-2 py-1.5"
+          className="mb-1.5 shrink-0 rounded-xl bg-surface px-2 py-1.5"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-wider text-[#b4b8c2]">
+            <span className="inline-flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-wider text-muted">
               <svg
-                className="h-2.5 w-2.5 shrink-0 text-[#f4d18c]"
+                className="h-2.5 w-2.5 shrink-0 text-st-warn"
                 viewBox="0 0 16 16"
                 fill="currentColor"
                 aria-hidden="true"
@@ -2869,7 +2869,7 @@ export function ProjectList({
               </svg>
               <span>Fokus hari ini</span>
             </span>
-            <span className="text-[9.5px] font-bold tabular-nums text-[#9ea3ae]">
+            <span className="text-[9.5px] font-bold tabular-nums text-muted-2">
               {starredTasks.length}/3
             </span>
           </div>
@@ -2881,14 +2881,14 @@ export function ProjectList({
               return (
                 <li
                   key={task.id}
-                  className="flex items-center gap-1.5 rounded-lg bg-[#16171a] px-2 py-1"
+                  className="flex items-center gap-1.5 rounded-lg bg-canvas px-2 py-1"
                 >
                   <button
                     type="button"
                     onClick={() => handleToggleTopLevel(task)}
                     aria-label={`Tandai selesai ${task.title}`}
                     title="Tandai selesai"
-                    className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-white/15 text-[#16171a] transition hover:bg-[#d9e3ac] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+                    className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-ink/15 text-canvas transition hover:bg-[#d9e3ac] focus-visible:outline-2 focus-visible:outline-ink"
                   />
                   <span
                     className="h-2 w-2 shrink-0 rounded-full"
@@ -2899,7 +2899,7 @@ export function ProjectList({
                     type="button"
                     onClick={() => onFocusStarredTask(task)}
                     title={task.title}
-                    className="min-w-0 flex-1 truncate rounded-xs text-left text-[11px] font-semibold text-[#ecece8] transition hover:text-white focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+                    className="min-w-0 flex-1 truncate rounded-xs text-left text-[11px] font-semibold text-ink transition hover:opacity-85 focus-visible:outline-2 focus-visible:outline-ink"
                   >
                     {task.title}
                   </button>
@@ -2909,7 +2909,7 @@ export function ProjectList({
                     aria-pressed={true}
                     aria-label={`Lepas bintang ${task.title}`}
                     title="Lepas dari Fokus hari ini"
-                    className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[#f4d18c] transition hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+                    className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-st-warn transition hover:bg-ink/10 focus-visible:outline-2 focus-visible:outline-ink"
                   >
                     <svg
                       className="h-2.5 w-2.5"
@@ -2948,7 +2948,7 @@ export function ProjectList({
                 "--tab-bg": ALL_CATEGORY_FILL,
               } as CSSProperties
             }
-            className={`relative flex min-w-max flex-1 scroll-mx-4 items-center justify-center px-3 transition focus-visible:outline-2 focus-visible:outline-[#1e1f22] focus-visible:-outline-offset-2 ${
+            className={`relative flex min-w-max flex-1 scroll-mx-4 items-center justify-center px-3 transition focus-visible:outline-2 focus-visible:outline-on-card focus-visible:-outline-offset-2 ${
               activeCategory === "all"
                 ? "category-tab-active category-tab-active-edge-left h-9 rounded-t-xl rounded-b-none pb-1 font-bold"
                 : "mb-1 h-8 rounded-xl font-semibold opacity-70 hover:opacity-95"
@@ -2987,9 +2987,9 @@ export function ProjectList({
                     "--tab-bg": fill,
                   } as CSSProperties
                 }
-                className={`relative flex min-w-max flex-1 scroll-mx-4 items-center justify-center px-3 transition focus-visible:outline-2 focus-visible:outline-[#1e1f22] focus-visible:-outline-offset-2 ${
+                className={`relative flex min-w-max flex-1 scroll-mx-4 items-center justify-center px-3 transition focus-visible:outline-2 focus-visible:outline-on-card focus-visible:-outline-offset-2 ${
                   isDropTarget
-                    ? "mb-1 h-8 rounded-xl font-bold opacity-100 ring-2 ring-[#ecece8] ring-offset-2 ring-offset-[#16171a] outline-2 outline-dashed outline-[#1e1f22] -outline-offset-3"
+                    ? "mb-1 h-8 rounded-xl font-bold opacity-100 ring-2 ring-ink ring-offset-2 ring-offset-canvas outline-2 outline-dashed outline-on-card -outline-offset-3"
                     : isActive
                       ? "category-tab-active h-9 rounded-t-xl rounded-b-none pb-1 font-bold"
                       : isValidDropTile
@@ -3021,10 +3021,10 @@ export function ProjectList({
               ? "Butuh koneksi untuk membuat kategori"
               : "Buat kategori baru"
           }
-          className={`mb-1 flex h-8 w-8 flex-none items-center justify-center rounded-xl border border-white/10 text-sm font-semibold leading-none transition focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:cursor-not-allowed disabled:opacity-45 ${
+          className={`mb-1 flex h-8 w-8 flex-none items-center justify-center rounded-xl border border-hairline text-sm font-semibold leading-none transition focus-visible:outline-2 focus-visible:outline-ink disabled:cursor-not-allowed disabled:opacity-45 ${
             createCategoryPopover
-              ? "bg-[#353840] text-[#ecece8] ring-2 ring-[#ecece8]"
-              : "bg-[#27292e] text-[#cfd4dc] hover:bg-[#353840] hover:text-[#ecece8]"
+              ? "bg-surface-hover text-ink ring-2 ring-ink"
+              : "bg-popover text-body hover:bg-surface-hover hover:text-ink"
           }`}
         >
           <svg
@@ -3050,7 +3050,7 @@ export function ProjectList({
               "--tab-bg": COMPLETED_CATEGORY_FILL,
             } as CSSProperties
           }
-          className={`relative flex w-8 flex-none items-center justify-center transition focus-visible:outline-2 focus-visible:outline-[#1e1f22] focus-visible:-outline-offset-2 ${
+          className={`relative flex w-8 flex-none items-center justify-center transition focus-visible:outline-2 focus-visible:outline-on-card focus-visible:-outline-offset-2 ${
             activeCategory === "completed"
               ? "category-tab-active category-tab-active-edge-right h-9 rounded-t-xl rounded-b-none pb-1"
               : "mb-1 h-8 rounded-xl opacity-70 hover:opacity-95"
@@ -3084,14 +3084,14 @@ export function ProjectList({
         />
 
         {activeCategory === "completed" && (
-          <div className="relative z-10 mb-1.5 flex shrink-0 items-center justify-between gap-2 rounded-xl bg-[#202226] px-2.5 py-1.5 text-[10.5px] text-[#b4b8c2]">
+          <div className="relative z-10 mb-1.5 flex shrink-0 items-center justify-between gap-2 rounded-xl bg-surface px-2.5 py-1.5 text-[10.5px] text-muted">
             <span className="truncate">Auto-hapus 7 hari setelah selesai</span>
             <button
               type="button"
               onClick={() => void onClearCompleted()}
               disabled={completedTopLevel.length === 0}
               aria-label="Bersihkan semua item selesai"
-              className="shrink-0 rounded-full bg-[#2e3138] px-2 py-0.5 font-semibold text-[#ecece8] transition hover:bg-[#b91c1c] hover:text-white focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-45"
+              className="shrink-0 rounded-full bg-surface-strong px-2 py-0.5 font-semibold text-ink transition hover:bg-[#b91c1c] hover:text-white focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-45"
             >
               Bersihkan Semua
             </button>
@@ -3102,23 +3102,23 @@ export function ProjectList({
           <div
             role="region"
             aria-label="Mode atur layout"
-            className="relative z-10 mb-1.5 flex shrink-0 items-center justify-between gap-2 rounded-xl bg-[#202226] px-2.5 py-1.5 text-[10.5px] text-[#ecece8]"
+            className="relative z-10 mb-1.5 flex shrink-0 items-center justify-between gap-2 rounded-xl bg-surface px-2.5 py-1.5 text-[10.5px] text-ink"
           >
-            <span className="truncate font-medium text-[#ecece8]">
+            <span className="truncate font-medium text-ink">
               Mode Atur · Esc selesai
             </span>
             <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => onResetTabLayout?.()}
-                className="rounded-full bg-[#2e3138] px-2.5 py-0.5 font-semibold text-[#ecece8] transition hover:bg-[#3a3e47] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+                className="rounded-full bg-surface-strong px-2.5 py-0.5 font-semibold text-ink transition hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-ink"
               >
                 Reset
               </button>
               <button
                 type="button"
                 onClick={() => onExitArrangeMode?.()}
-                className="rounded-full bg-[#f4d18c] px-2.5 py-0.5 font-bold text-[#1e1f22] transition hover:bg-[#ecc474] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+                className="rounded-full bg-[#f4d18c] px-2.5 py-0.5 font-bold text-on-card transition hover:bg-[#ecc474] focus-visible:outline-2 focus-visible:outline-ink"
               >
                 Selesai
               </button>
@@ -3137,7 +3137,7 @@ export function ProjectList({
             aria-hidden="true"
             className="all-done-check pointer-events-none absolute inset-0 z-20 flex items-center justify-center"
           >
-            <span className="flex h-16 w-16 items-center justify-center rounded-full bg-[#d9e3ac]/20 text-[#d9e3ac]">
+            <span className="flex h-16 w-16 items-center justify-center rounded-full bg-st-ok/20 text-st-ok">
               <svg
                 className="h-10 w-10"
                 viewBox="0 0 24 24"
@@ -3159,79 +3159,79 @@ export function ProjectList({
             <div
               role="status"
               aria-live="polite"
-              className="col-span-2 flex w-fit items-center gap-1.5 rounded-full bg-[#16171a]/85 px-2 py-0.5 text-[11px] font-medium text-[#b4b8c2]"
+              className="col-span-2 flex w-fit items-center gap-1.5 rounded-full bg-canvas/85 px-2 py-0.5 text-[11px] font-medium text-muted"
             >
               <span>Memuat tugas...</span>
             </div>
             <div
               aria-hidden="true"
-              className={`col-span-2 space-y-2 rounded-xl bg-[#202226] px-3 py-2.5 ${
+              className={`col-span-2 space-y-2 rounded-xl bg-surface px-3 py-2.5 ${
                 isFocusMode ? "opacity-65" : "skeleton-pulse"
               }`}
             >
               <div className="flex items-center gap-1.5">
-                <span className="h-4 w-4 rounded-full bg-[#2d3038]" />
-                <span className="h-2.5 w-16 rounded-full bg-[#2d3038]" />
+                <span className="h-4 w-4 rounded-full bg-surface-strong" />
+                <span className="h-2.5 w-16 rounded-full bg-surface-strong" />
               </div>
-              <div className="h-3 w-3/4 rounded-full bg-[#333740]" />
+              <div className="h-3 w-3/4 rounded-full bg-surface-strong" />
               <div className="space-y-1.5">
-                <div className="h-2.5 w-full rounded-full bg-[#2b2e35]" />
-                <div className="h-2.5 w-5/6 rounded-full bg-[#2b2e35]" />
+                <div className="h-2.5 w-full rounded-full bg-surface-strong" />
+                <div className="h-2.5 w-5/6 rounded-full bg-surface-strong" />
               </div>
             </div>
             {[0, 1].map((skeletonIdx) => (
               <div
                 key={skeletonIdx}
                 aria-hidden="true"
-                className={`col-span-1 flex flex-col justify-between gap-3 rounded-xl bg-[#202226] px-2.5 py-2.5 ${
+                className={`col-span-1 flex flex-col justify-between gap-3 rounded-xl bg-surface px-2.5 py-2.5 ${
                   isFocusMode ? "opacity-65" : "skeleton-pulse"
                 }`}
               >
                 <div className="flex items-start gap-2">
-                  <span className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded-full bg-[#2d3038]" />
+                  <span className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded-full bg-surface-strong" />
                   <div className="flex-1 space-y-1.5">
-                    <div className="h-2.5 w-full rounded-full bg-[#333740]" />
-                    <div className="h-2.5 w-2/3 rounded-full bg-[#333740]" />
+                    <div className="h-2.5 w-full rounded-full bg-surface-strong" />
+                    <div className="h-2.5 w-2/3 rounded-full bg-surface-strong" />
                   </div>
                 </div>
                 <div className="flex items-center justify-between pl-5">
-                  <span className="h-2 w-12 rounded-full bg-[#2b2e35]" />
-                  <span className="h-2.5 w-10 rounded-full bg-[#2b2e35]" />
+                  <span className="h-2 w-12 rounded-full bg-surface-strong" />
+                  <span className="h-2.5 w-10 rounded-full bg-surface-strong" />
                 </div>
               </div>
             ))}
             <div
               aria-hidden="true"
-              className={`col-span-2 space-y-2 rounded-xl bg-[#202226] px-3 py-2.5 ${
+              className={`col-span-2 space-y-2 rounded-xl bg-surface px-3 py-2.5 ${
                 isFocusMode ? "opacity-65" : "skeleton-pulse"
               }`}
             >
               <div className="flex items-center gap-1.5">
-                <span className="h-4 w-4 rounded-full bg-[#2d3038]" />
-                <span className="h-2.5 w-20 rounded-full bg-[#2d3038]" />
+                <span className="h-4 w-4 rounded-full bg-surface-strong" />
+                <span className="h-2.5 w-20 rounded-full bg-surface-strong" />
               </div>
-              <div className="h-3 w-2/3 rounded-full bg-[#333740]" />
-              <div className="h-2.5 w-4/5 rounded-full bg-[#2b2e35]" />
+              <div className="h-3 w-2/3 rounded-full bg-surface-strong" />
+              <div className="h-2.5 w-4/5 rounded-full bg-surface-strong" />
             </div>
           </>
         ) : projects.length === 0 ? (
-          <div className="col-span-2 rounded-xl bg-[#202226] px-3 py-8 text-center text-xs font-medium text-[#b4b8c2]">
+          <div className="col-span-2 rounded-xl bg-surface px-3 py-8 text-center text-xs font-medium text-muted">
             Belum ada daftar proyek. Klik Sync di atas untuk memuat data Google Tasks.
           </div>
         ) : visibleCards.length === 0 ? (
           activeCategory === "completed" ? (
-            <div className="col-span-2 rounded-xl bg-[#202226] px-3 py-8 text-center text-xs font-medium text-[#b4b8c2]">
+            <div className="col-span-2 rounded-xl bg-surface px-3 py-8 text-center text-xs font-medium text-muted">
               Belum ada catatan atau tugas selesai.
             </div>
           ) : (
-            <div className="col-span-2 flex flex-col items-center justify-center gap-2.5 rounded-xl bg-[#202226] px-4 py-7 text-center">
+            <div className="col-span-2 flex flex-col items-center justify-center gap-2.5 rounded-xl bg-surface px-4 py-7 text-center">
               <svg
                 width="44"
                 height="44"
                 viewBox="0 0 44 44"
                 fill="none"
                 aria-hidden="true"
-                className="text-[#ecece8]"
+                className="text-ink"
               >
                 <rect
                   x="8"
@@ -3249,26 +3249,26 @@ export function ProjectList({
                   width="12"
                   height="6"
                   rx="3"
-                  fill="#202226"
+                  fill="var(--surface)"
                   stroke="currentColor"
                   strokeOpacity="0.45"
                   strokeWidth="1.75"
                 />
                 <path
                   d="M16.5 23.5L20.5 27.5L28 19"
-                  stroke="#d9e3ac"
+                  stroke="var(--st-ok)"
                   strokeWidth="2.4"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
               </svg>
               <div className="space-y-0.5">
-                <p className="text-xs font-bold text-[#ecece8]">
+                <p className="text-xs font-bold text-ink">
                   {completedTodayCount > 0
                     ? "Semua beres"
                     : "Belum ada tugas aktif"}
                 </p>
-                <p className="text-[11px] font-medium text-[#b4b8c2] tabular-nums">
+                <p className="text-[11px] font-medium text-muted tabular-nums">
                   {completedTodayCount > 0
                     ? `${completedTodayCount} selesai hari ini`
                     : "Belum ada tugas selesai hari ini"}
@@ -3277,7 +3277,7 @@ export function ProjectList({
               <button
                 type="button"
                 onClick={onFocusQuickAdd}
-                className="rounded-full bg-[#ecece8] px-3 py-1 text-[11px] font-bold text-[#16171a] transition hover:bg-white focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+                className="rounded-full bg-ink px-3 py-1 text-[11px] font-bold text-canvas transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink"
               >
                 Tambah task
               </button>
@@ -3414,7 +3414,7 @@ export function ProjectList({
                       : undefined,
                   animationDelay: shouldAnimate ? `${delayMs}ms` : undefined,
                 }}
-                className={`group relative flex flex-col rounded-xl focus-visible:outline-2 focus-visible:outline-[#ecece8] focus-visible:outline-offset-1 ${colSpanClass} ${rowSpanClass} ${
+                className={`group relative flex flex-col rounded-xl focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-1 ${colSpanClass} ${rowSpanClass} ${
                   canArrangeCard
                     ? "cursor-grab"
                     : canExpandSubtasks
@@ -3422,7 +3422,7 @@ export function ProjectList({
                       : ""
                 } ${
                   shouldAnimate ? "bento-item-in" : ""
-                } ${isHighlighted ? "ring-2 ring-[#ecece8]" : ""} ${
+                } ${isHighlighted ? "ring-2 ring-ink" : ""} ${
                   isBeingDragged
                     ? "opacity-45"
                     : task.completed
@@ -3435,9 +3435,9 @@ export function ProjectList({
                     aria-hidden="true"
                     className="pointer-events-none absolute -top-[4px] right-1 left-1 z-30 flex items-center"
                   >
-                    <span className="h-2 w-2 rounded-full bg-[#ecece8]" />
-                    <span className="h-[2.5px] flex-1 bg-[#ecece8]" />
-                    <span className="h-2 w-2 rounded-full bg-[#ecece8]" />
+                    <span className="h-2 w-2 rounded-full bg-ink" />
+                    <span className="h-[2.5px] flex-1 bg-ink" />
+                    <span className="h-2 w-2 rounded-full bg-ink" />
                   </div>
                 )}
                 {cardDropEdge === "after" && (
@@ -3445,9 +3445,9 @@ export function ProjectList({
                     aria-hidden="true"
                     className="pointer-events-none absolute right-1 -bottom-[4px] left-1 z-30 flex items-center"
                   >
-                    <span className="h-2 w-2 rounded-full bg-[#ecece8]" />
-                    <span className="h-[2.5px] flex-1 bg-[#ecece8]" />
-                    <span className="h-2 w-2 rounded-full bg-[#ecece8]" />
+                    <span className="h-2 w-2 rounded-full bg-ink" />
+                    <span className="h-[2.5px] flex-1 bg-ink" />
+                    <span className="h-2 w-2 rounded-full bg-ink" />
                   </div>
                 )}
                 <div
@@ -3470,7 +3470,7 @@ export function ProjectList({
                       : ""
                   } ${
                     isResizingThisCard
-                      ? "outline-2 outline-[#1e1f22] -outline-offset-2"
+                      ? "outline-2 outline-on-card -outline-offset-2"
                       : ""
                   }`}
                 >
@@ -3480,10 +3480,10 @@ export function ProjectList({
                       className={`absolute inset-0 flex items-center rounded-xl px-3 text-[11px] font-bold ${
                         isSwipingRight
                           ? swipeAction === "complete"
-                            ? "justify-start bg-[#d9e3ac] text-[#1e1f22]"
+                            ? "justify-start bg-[#d9e3ac] text-on-card"
                             : "justify-start bg-[#1b2d22] text-[#d9e3ac]"
                           : swipeAction === "snooze-tomorrow"
-                            ? "justify-end bg-[#f4d18c] text-[#1e1f22]"
+                            ? "justify-end bg-[#f4d18c] text-on-card"
                             : "justify-end bg-[#2c2418] text-[#f4d18c]"
                       }`}
                     >
@@ -3520,7 +3520,7 @@ export function ProjectList({
                         ? `translate3d(${swipeDx}px, 0, 0)`
                         : undefined,
                     }}
-                    className={`relative flex flex-1 flex-col rounded-xl text-[#1e1f22] ${
+                    className={`relative flex flex-1 flex-col rounded-xl text-on-card ${
                       isNote
                         ? "px-3 py-2"
                         : "gap-1.5 px-2.5 py-2"
@@ -3555,7 +3555,7 @@ export function ProjectList({
                                   ? "#1e1f22"
                                   : "rgba(30, 31, 34, 0.2)",
                               }}
-                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition focus-visible:outline-2 focus-visible:outline-[#1e1f22] ${
+                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition focus-visible:outline-2 focus-visible:outline-on-card ${
                                 isArranging ? "pointer-events-none" : ""
                               }`}
                             >
@@ -3571,7 +3571,7 @@ export function ProjectList({
                               )}
                             </button>
 
-                            <span className="fade-text text-[9.5px] font-bold uppercase tracking-wider text-[#1e1f22]/75">
+                            <span className="fade-text text-[9.5px] font-bold uppercase tracking-wider text-on-card/75">
                               {projectLabel}
                             </span>
 
@@ -3588,7 +3588,7 @@ export function ProjectList({
                               <span
                                 title={`Auto-hapus ${daysLeft} hari lagi`}
                                 aria-label={`Auto-hapus ${daysLeft} hari lagi`}
-                                className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[#1e1f22]/15 px-1.5 py-0.5 text-[8.5px] font-bold tabular-nums"
+                                className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-on-card/15 px-1.5 py-0.5 text-[8.5px] font-bold tabular-nums"
                               >
                                 <svg
                                   className="h-2.5 w-2.5 shrink-0"
@@ -3663,20 +3663,20 @@ export function ProjectList({
                                 }
                               }}
                               onBlur={() => void commitInlineEdit(task, true)}
-                              className="w-full resize-none select-text rounded-lg bg-[#1e1f22]/12 px-2 py-1.5 text-[11.5px] leading-snug text-[#1e1f22] outline-none focus-visible:ring-1 focus-visible:ring-[#1e1f22]"
+                              className="w-full resize-none select-text rounded-lg bg-on-card/12 px-2 py-1.5 text-[11.5px] leading-snug text-on-card outline-none focus-visible:ring-1 focus-visible:ring-on-card"
                             />
                           </div>
                         ) : (
                           <>
                             <h3
-                              className={`mb-0.5 text-[12.5px] font-bold leading-snug text-[#1e1f22] ${
+                              className={`mb-0.5 text-[12.5px] font-bold leading-snug text-on-card ${
                                 task.completed ? "line-through" : ""
                               }`}
                             >
                               {task.title}
                             </h3>
                             <p
-                              className={`whitespace-pre-line text-[11px] font-normal leading-snug text-[#1e1f22]/90 ${
+                              className={`whitespace-pre-line text-[11px] font-normal leading-snug text-on-card/90 ${
                                 isArranging ? "select-none" : "select-text"
                               } ${task.completed ? "line-through opacity-75" : ""}`}
                             >
@@ -3716,7 +3716,7 @@ export function ProjectList({
                                   ? "#1e1f22"
                                   : "rgba(30, 31, 34, 0.2)",
                               }}
-                              className={`mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full transition focus-visible:outline-2 focus-visible:outline-[#1e1f22] ${
+                              className={`mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full transition focus-visible:outline-2 focus-visible:outline-on-card ${
                                 isArranging ? "pointer-events-none" : ""
                               }`}
                             >
@@ -3771,13 +3771,13 @@ export function ProjectList({
                                   onBlur={() =>
                                     void commitInlineEdit(task, true)
                                   }
-                                  className="w-full resize-none select-text rounded-lg bg-[#1e1f22]/12 px-2 py-1.5 text-[11.5px] leading-snug text-[#1e1f22] outline-none focus-visible:ring-1 focus-visible:ring-[#1e1f22]"
+                                  className="w-full resize-none select-text rounded-lg bg-on-card/12 px-2 py-1.5 text-[11.5px] leading-snug text-on-card outline-none focus-visible:ring-1 focus-visible:ring-on-card"
                                 />
                               </div>
                             ) : (
                               <div className="min-w-0 flex-1">
                                 <span
-                                  className={`block text-[11.5px] font-semibold leading-tight text-[#1e1f22] ${
+                                  className={`block text-[11.5px] font-semibold leading-tight text-on-card ${
                                     task.completed ? "line-through" : ""
                                   }`}
                                 >
@@ -3785,7 +3785,7 @@ export function ProjectList({
                                 </span>
                                 {hasNotesText && (
                                   <p
-                                    className={`mt-0.5 whitespace-pre-wrap break-words text-[10.5px] font-normal leading-snug text-[#1e1f22]/80 ${
+                                    className={`mt-0.5 whitespace-pre-wrap break-words text-[10.5px] font-normal leading-snug text-on-card/80 ${
                                       expandedSubtaskIds.has(task.id)
                                         ? ""
                                         : "line-clamp-2"
@@ -3821,7 +3821,7 @@ export function ProjectList({
                             canArrangeCard ? "pr-5" : ""
                           }`}
                         >
-                          <span className="fade-text text-[9px] font-bold uppercase tracking-wider text-[#1e1f22]/75">
+                          <span className="fade-text text-[9px] font-bold uppercase tracking-wider text-on-card/75">
                             {projectLabel}
                           </span>
                           <div className="flex shrink-0 items-center gap-1">
@@ -3836,7 +3836,7 @@ export function ProjectList({
                               <span
                                 title={`Auto-hapus ${daysLeft} hari lagi`}
                                 aria-label={`Auto-hapus ${daysLeft} hari lagi`}
-                                className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[#1e1f22]/15 px-1.5 py-0.5 text-[8.5px] font-bold tabular-nums"
+                                className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-on-card/15 px-1.5 py-0.5 text-[8.5px] font-bold tabular-nums"
                               >
                                 <svg
                                   className="h-2.5 w-2.5 shrink-0"
@@ -3890,7 +3890,7 @@ export function ProjectList({
           role="menu"
           aria-label={`Aksi untuk ${contextTask.title}`}
           style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
-          className={`fixed z-50 min-w-[168px] rounded-xl border border-white/10 bg-[#27292e] p-1 text-xs text-[#ecece8] ${
+          className={`fixed z-50 min-w-[168px] rounded-xl border border-hairline bg-popover p-1 text-xs text-ink ${
             !isFocusMode ? "popover-in" : ""
           }`}
         >
@@ -3901,9 +3901,9 @@ export function ProjectList({
               handleToggleTopLevel(contextTask);
               setContextMenu(null);
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-[#353840] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-ink"
           >
-            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#d9e3ac] text-[#1e1f22]">
+            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#d9e3ac] text-on-card">
               <svg
                 className="h-2.5 w-2.5"
                 viewBox="0 0 16 16"
@@ -3926,9 +3926,9 @@ export function ProjectList({
             onClick={() => {
               startInlineEdit(contextTask);
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-[#353840] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-ink"
           >
-            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#a7e3d6] text-[#1e1f22]">
+            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#a7e3d6] text-on-card">
               <svg
                 className="h-2.5 w-2.5"
                 viewBox="0 0 16 16"
@@ -3949,9 +3949,9 @@ export function ProjectList({
               setInlineSubtaskText("");
               setContextMenu(null);
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-[#353840] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-ink"
           >
-            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#b7d4f6] text-[#1e1f22]">
+            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#b7d4f6] text-on-card">
               <svg
                 className="h-2.5 w-2.5"
                 viewBox="0 0 16 16"
@@ -3967,9 +3967,9 @@ export function ProjectList({
           <div
             role="group"
             aria-label="Snooze jadwal"
-            className="my-1 border-y border-white/10 py-1.5"
+            className="my-1 border-y border-hairline py-1.5"
           >
-            <div className="mb-1 px-2 text-[10px] font-semibold text-[#b4b8c2]">
+            <div className="mb-1 px-2 text-[10px] font-semibold text-muted">
               Snooze
             </div>
             <div className="grid grid-cols-2 gap-1 px-1">
@@ -3982,7 +3982,7 @@ export function ProjectList({
                     void onSnoozeTask(contextTask, opt.choice);
                     setContextMenu(null);
                   }}
-                  className="rounded-lg bg-[#353840]/70 px-2 py-1 text-left text-[10.5px] font-medium text-[#ecece8] transition hover:bg-[#444854] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+                  className="rounded-lg bg-surface-hover/70 px-2 py-1 text-left text-[10.5px] font-medium text-ink transition hover:bg-surface-press focus-visible:outline-2 focus-visible:outline-ink"
                 >
                   {opt.label}
                 </button>
@@ -3997,9 +3997,9 @@ export function ProjectList({
               handleCopyCard(contextTask);
               setContextMenu(null);
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-[#353840] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-ink"
           >
-            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#f4d18c] text-[#1e1f22]">
+            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#f4d18c] text-on-card">
               <svg
                 className="h-2.5 w-2.5"
                 viewBox="0 0 16 16"
@@ -4020,9 +4020,9 @@ export function ProjectList({
               onRequestDeleteTask(contextTask);
               setContextMenu(null);
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-[#991b1b] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-st-danger transition hover:bg-[#991b1b] hover:text-white focus-visible:outline-2 focus-visible:outline-ink"
           >
-            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#f3b9aa] text-[#1e1f22]">
+            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#f3b9aa] text-on-card">
               <svg
                 className="h-2.5 w-2.5"
                 viewBox="0 0 16 16"
@@ -4049,10 +4049,10 @@ export function ProjectList({
                 <div
                   role="group"
                   aria-label="Ukuran kotak"
-                  className="my-1 border-y border-white/10 py-1.5"
+                  className="my-1 border-y border-hairline py-1.5"
                 >
                   <div className="mb-1 flex items-center justify-between px-2">
-                    <span className="text-[10px] font-semibold text-[#b4b8c2]">
+                    <span className="text-[10px] font-semibold text-muted">
                       Ukuran Kotak
                     </span>
                     <button
@@ -4063,7 +4063,7 @@ export function ProjectList({
                         onSetCardLayout?.(activeCategory, contextTask.id, null);
                         setContextMenu(null);
                       }}
-                      className="rounded px-1.5 py-0.5 text-[9.5px] font-semibold text-[#b4b8c2] transition hover:bg-[#353840] hover:text-[#ecece8] focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-45"
+                      className="rounded px-1.5 py-0.5 text-[9.5px] font-semibold text-muted transition hover:bg-surface-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-45"
                     >
                       Reset
                     </button>
@@ -4089,10 +4089,10 @@ export function ProjectList({
                             );
                             setContextMenu(null);
                           }}
-                          className={`flex h-8 items-center justify-center rounded-lg transition focus-visible:outline-2 focus-visible:outline-[#ecece8] ${
+                          className={`flex h-8 items-center justify-center rounded-lg transition focus-visible:outline-2 focus-visible:outline-ink ${
                             isActivePreset
-                              ? "bg-[#f4d18c] text-[#1e1f22]"
-                              : "bg-[#353840]/70 text-[#ecece8] hover:bg-[#444854]"
+                              ? "bg-[#f4d18c] text-on-card"
+                              : "bg-surface-hover/70 text-ink hover:bg-surface-press"
                           }`}
                         >
                           <CardSizeGlyph
@@ -4112,9 +4112,9 @@ export function ProjectList({
                     setContextMenu(null);
                     onEnterArrangeMode?.();
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-[#353840] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-ink"
                 >
-                  <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#a7e3d6] text-[#1e1f22]">
+                  <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#a7e3d6] text-on-card">
                     <svg
                       className="h-2.5 w-2.5"
                       viewBox="0 0 16 16"
@@ -4145,7 +4145,7 @@ export function ProjectList({
             role="dialog"
             aria-label={`Pilih tanggal untuk ${datePickerTask.title}`}
             style={{ left: `${datePicker.x}px`, top: `${datePicker.y}px` }}
-            className={`fixed z-50 w-[232px] rounded-xl border border-white/12 bg-[#23252a] p-2 text-[#ecece8] ${
+            className={`fixed z-50 w-[232px] rounded-xl border border-hairline bg-popover p-2 text-ink ${
               !isFocusMode ? "datepicker-in" : ""
             }`}
           >
@@ -4159,14 +4159,14 @@ export function ProjectList({
                     setDatePicker(null);
                     void onSetTaskDueDate(datePickerTask, nextDue);
                   }}
-                  className="rounded-full bg-[#323640] px-2 py-0.5 text-[10px] font-semibold text-[#ecece8] transition hover:bg-[#434856] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+                  className="rounded-full bg-surface-strong px-2 py-0.5 text-[10px] font-semibold text-ink transition hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-ink"
                 >
                   {chip.label}
                 </button>
               ))}
             </div>
 
-            <div className="border-t border-white/10 pt-2">
+            <div className="border-t border-hairline pt-2">
               <div className="mb-1.5 flex items-center justify-between gap-1">
                 <button
                   type="button"
@@ -4186,7 +4186,7 @@ export function ProjectList({
                         : null
                     )
                   }
-                  className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#323640] text-[#ecece8] transition hover:bg-[#434856] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+                  className="flex h-6 w-6 items-center justify-center rounded-lg bg-surface-strong text-ink transition hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-ink"
                 >
                   <svg
                     className="h-3 w-3"
@@ -4197,7 +4197,7 @@ export function ProjectList({
                     <path d="M10.3 2.3L4.6 8l5.7 5.7 1.4-1.4L7.4 8l4.3-4.3-1.4-1.4z" />
                   </svg>
                 </button>
-                <span className="text-[11px] font-bold text-[#ecece8]">
+                <span className="text-[11px] font-bold text-ink">
                   {formatMonthYearId(datePicker.year, datePicker.monthIndex)}
                 </span>
                 <button
@@ -4218,7 +4218,7 @@ export function ProjectList({
                         : null
                     )
                   }
-                  className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#323640] text-[#ecece8] transition hover:bg-[#434856] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+                  className="flex h-6 w-6 items-center justify-center rounded-lg bg-surface-strong text-ink transition hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-ink"
                 >
                   <svg
                     className="h-3 w-3"
@@ -4231,7 +4231,7 @@ export function ProjectList({
                 </button>
               </div>
 
-              <div className="mb-1 grid grid-cols-7 gap-0.5 text-center text-[9.5px] font-semibold text-[#b4b8c2]">
+              <div className="mb-1 grid grid-cols-7 gap-0.5 text-center text-[9.5px] font-semibold text-muted">
                 {CALENDAR_WEEKDAYS_ID.map((dayName) => (
                   <span key={dayName}>{dayName}</span>
                 ))}
@@ -4248,15 +4248,15 @@ export function ProjectList({
                       setDatePicker(null);
                       void onSetTaskDueDate(datePickerTask, cell.dateStr);
                     }}
-                    className={`flex h-6 items-center justify-center rounded-md text-[10.5px] tabular-nums transition focus-visible:outline-2 focus-visible:outline-[#ecece8] ${
+                    className={`flex h-6 items-center justify-center rounded-md text-[10.5px] tabular-nums transition focus-visible:outline-2 focus-visible:outline-ink ${
                       cell.isSelected
-                        ? "bg-[#f4d18c] font-bold text-[#1e1f22]"
+                        ? "bg-[#f4d18c] font-bold text-on-card"
                         : cell.inCurrentMonth
-                          ? "text-[#ecece8] hover:bg-[#353840]"
-                          : "text-[#8e939f] hover:bg-[#353840]/60"
+                          ? "text-ink hover:bg-surface-hover"
+                          : "text-muted-2 hover:bg-surface-hover/60"
                     } ${
                       cell.isToday && !cell.isSelected
-                        ? "ring-1 ring-[#f4d18c]"
+                        ? "ring-1 ring-st-warn"
                         : ""
                     }`}
                   >
@@ -4278,7 +4278,7 @@ export function ProjectList({
             left: `${createCategoryPopover.x}px`,
             top: `${createCategoryPopover.y}px`,
           }}
-          className={`fixed z-50 w-[220px] rounded-xl border border-white/10 bg-[#27292e] p-2.5 text-xs text-[#ecece8] ${
+          className={`fixed z-50 w-[220px] rounded-xl border border-hairline bg-popover p-2.5 text-xs text-ink ${
             !isFocusMode ? "popover-in" : ""
           }`}
         >
@@ -4291,7 +4291,7 @@ export function ProjectList({
           >
             <label
               htmlFor="new-category-title-input"
-              className="text-[11px] font-semibold text-[#cfd4dc]"
+              className="text-[11px] font-semibold text-body"
             >
               Kategori baru
             </label>
@@ -4323,10 +4323,10 @@ export function ProjectList({
                 }
               }}
               placeholder="Nama kategori..."
-              className="w-full rounded-lg border border-white/10 bg-[#1e1f22] px-2.5 py-1.5 text-xs text-[#ecece8] placeholder:text-[#8e939f] focus:border-[#f4d18c] focus:outline-none disabled:cursor-not-allowed disabled:opacity-55"
+              className="w-full rounded-lg border border-hairline bg-surface px-2.5 py-1.5 text-xs text-ink placeholder:text-muted-2 focus:border-st-warn focus:outline-none disabled:cursor-not-allowed disabled:opacity-55"
             />
             {createCategoryError && (
-              <p className="text-[10.5px] text-[#fca5a5]" role="alert">
+              <p className="text-[10.5px] text-st-danger" role="alert">
                 {createCategoryError}
               </p>
             )}
@@ -4338,14 +4338,14 @@ export function ProjectList({
                   setCreateCategoryPopover(null);
                   setCreateCategoryError(null);
                 }}
-                className="rounded-lg bg-[#353840] px-2.5 py-1 text-[11px] font-medium text-[#cfd4dc] transition hover:bg-[#434856] hover:text-[#ecece8] focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:cursor-not-allowed disabled:opacity-45"
+                className="rounded-lg bg-surface-strong px-2.5 py-1 text-[11px] font-medium text-body transition hover:bg-surface-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ink disabled:cursor-not-allowed disabled:opacity-45"
               >
                 Batal
               </button>
               <button
                 type="submit"
                 disabled={isCreatingCategory}
-                className="rounded-lg bg-[#f4d18c] px-2.5 py-1 text-[11px] font-bold text-[#1e1f22] transition hover:bg-[#ecc474] focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:cursor-not-allowed disabled:opacity-55"
+                className="rounded-lg bg-[#f4d18c] px-2.5 py-1 text-[11px] font-bold text-on-card transition hover:bg-[#ecc474] focus-visible:outline-2 focus-visible:outline-ink disabled:cursor-not-allowed disabled:opacity-55"
               >
                 {isCreatingCategory ? "Membuat..." : "Buat"}
               </button>
@@ -4371,7 +4371,7 @@ export function ProjectList({
             role="dialog"
             aria-label={`Opsi kategori ${colorTargetMeta.project.title}`}
             style={{ left: `${colorPopover.x}px`, top: `${colorPopover.y}px` }}
-            className={`fixed z-50 flex w-[180px] flex-col gap-2 rounded-xl border border-white/10 bg-[#27292e] p-2 ${
+            className={`fixed z-50 flex w-[180px] flex-col gap-2 rounded-xl border border-hairline bg-popover p-2 ${
               !isFocusMode ? "popover-in" : ""
             }`}
           >
@@ -4391,15 +4391,15 @@ export function ProjectList({
                     aria-pressed={isSelected}
                     title={COLOR_LABELS[colorId]}
                     style={{ backgroundColor: COLOR_HEX[colorId] }}
-                    className={`h-5 w-5 rounded-full transition hover:scale-110 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:cursor-not-allowed disabled:opacity-50 ${
-                      isSelected ? "ring-2 ring-[#ecece8]" : ""
+                    className={`h-5 w-5 rounded-full transition hover:scale-110 focus-visible:outline-2 focus-visible:outline-ink disabled:cursor-not-allowed disabled:opacity-50 ${
+                      isSelected ? "ring-2 ring-ink" : ""
                     }`}
                   />
                 );
               })}
             </div>
 
-            <div className="border-t border-white/10 pt-1.5">
+            <div className="border-t border-hairline pt-1.5">
               {isConfirmingDelete ? (
                 <button
                   type="button"
@@ -4422,7 +4422,7 @@ export function ProjectList({
                       ? "Butuh koneksi internet untuk menghapus kategori"
                       : confirmLabel
                   }
-                  className="flex w-full items-center justify-center rounded-lg bg-[#991b1b] px-2 py-1 text-[11px] font-semibold text-white transition hover:bg-[#b91c1c] focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:cursor-not-allowed disabled:opacity-50"
+                  className="flex w-full items-center justify-center rounded-lg bg-[#991b1b] px-2 py-1 text-[11px] font-semibold text-white transition hover:bg-[#b91c1c] focus-visible:outline-2 focus-visible:outline-ink disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {isDeletingProject ? "Menghapus..." : confirmLabel}
                 </button>
@@ -4438,7 +4438,7 @@ export function ProjectList({
                       ? "Butuh koneksi internet untuk menghapus kategori"
                       : "Hapus kategori"
                   }
-                  className="flex w-full items-center justify-center rounded-lg bg-[#353840]/80 px-2 py-1 text-[11px] font-medium text-[#fca5a5] transition hover:bg-[#991b1b] hover:text-white focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:cursor-not-allowed disabled:opacity-45"
+                  className="flex w-full items-center justify-center rounded-lg bg-surface-hover/80 px-2 py-1 text-[11px] font-medium text-st-danger transition hover:bg-[#991b1b] hover:text-white focus-visible:outline-2 focus-visible:outline-ink disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   Hapus kategori
                 </button>
@@ -4476,7 +4476,7 @@ export function ProjectList({
             role="menu"
             aria-label={`Pindah posisi atau kategori ${moveMenuTask.title}`}
             style={{ left: `${moveMenu.x}px`, top: `${moveMenu.y}px` }}
-            className={`fixed z-50 max-h-[220px] w-[184px] overflow-y-auto rounded-xl border border-white/10 bg-[#27292e] p-1 text-xs text-[#ecece8] ${
+            className={`fixed z-50 max-h-[220px] w-[184px] overflow-y-auto rounded-xl border border-hairline bg-popover p-1 text-xs text-ink ${
               !isFocusMode ? "popover-in" : ""
             }`}
           >
@@ -4488,7 +4488,7 @@ export function ProjectList({
                 setMoveMenu(null);
                 handleAdjacentReorder(moveMenuTask, "up", true);
               }}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-[#353840] focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-45"
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-45"
             >
               <svg
                 className="h-3 w-3 shrink-0"
@@ -4509,7 +4509,7 @@ export function ProjectList({
                 setMoveMenu(null);
                 handleAdjacentReorder(moveMenuTask, "down", true);
               }}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-[#353840] focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-45"
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-45"
             >
               <svg
                 className="h-3 w-3 shrink-0"
@@ -4523,8 +4523,8 @@ export function ProjectList({
             </button>
 
             {otherProjects.length > 0 && (
-              <div className="mt-1 border-t border-white/10 pt-1">
-                <div className="px-2 py-0.5 text-[10px] font-semibold text-[#b4b8c2]">
+              <div className="mt-1 border-t border-hairline pt-1">
+                <div className="px-2 py-0.5 text-[10px] font-semibold text-muted">
                   Pindah ke kategori
                 </div>
                 {otherProjects.map((project, idx) => {
@@ -4544,7 +4544,7 @@ export function ProjectList({
                         setIsStaggerActive(false);
                         void onMoveTask(moveMenuTask, project.id, null);
                       }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1 text-left text-[11px] transition hover:bg-[#353840] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1 text-left text-[11px] transition hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-ink"
                     >
                       <span
                         className="h-2.5 w-2.5 shrink-0 rounded-full"
@@ -4578,7 +4578,7 @@ export function ProjectList({
             style={{
               transform: `translate3d(${previewLeft}px, ${previewTop}px, 0)`,
             }}
-            className="pointer-events-none fixed top-0 left-0 z-50 flex max-w-[180px] items-center gap-1.5 rounded-xl border border-white/25 bg-[#27292e] px-2.5 py-1.5 text-[11px] font-semibold text-[#ecece8]"
+            className="pointer-events-none fixed top-0 left-0 z-50 flex max-w-[180px] items-center gap-1.5 rounded-xl border border-hairline bg-popover px-2.5 py-1.5 text-[11px] font-semibold text-ink"
           >
             <span
               className="h-2.5 w-2.5 shrink-0 rounded-full"

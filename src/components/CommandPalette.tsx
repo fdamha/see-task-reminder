@@ -158,16 +158,16 @@ export function CommandPalette({
           onClose();
         }
       }}
-      className="absolute inset-0 z-50 flex items-start justify-center rounded-[24px] bg-black/55 p-2.5 pt-9"
+      className="absolute inset-0 z-50 flex items-start justify-center rounded-[24px] bg-scrim p-2.5 pt-9"
     >
       <div
-        className={`flex max-h-[82%] w-full flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#1f2126] text-[#ecece8] ${
+        className={`flex max-h-[82%] w-full flex-col overflow-hidden rounded-2xl border border-hairline bg-popover text-ink ${
           !isFocusMode ? "palette-in" : ""
         }`}
       >
-        <div className="flex items-center gap-2 border-b border-white/10 px-2.5 py-2">
+        <div className="flex items-center gap-2 border-b border-hairline px-2.5 py-2">
           <svg
-            className="h-3.5 w-3.5 shrink-0 text-[#b4b8c2]"
+            className="h-3.5 w-3.5 shrink-0 text-muted"
             viewBox="0 0 16 16"
             fill="none"
             stroke="currentColor"
@@ -189,13 +189,13 @@ export function CommandPalette({
             onChange={(e) => setRawQuery(e.target.value)}
             onKeyDown={handleInputKeyDown}
             placeholder="Cari tugas atau ketik > untuk aksi..."
-            className="min-w-0 flex-1 select-text bg-transparent text-xs text-[#ecece8] placeholder:text-[#9ea3ae] outline-none"
+            className="min-w-0 flex-1 select-text bg-transparent text-xs text-ink placeholder:text-muted-2 outline-none"
           />
           <button
             type="button"
             onClick={onClose}
             aria-label="Tutup command palette"
-            className="rounded-md bg-[#2b2e35] px-1.5 py-0.5 text-[9.5px] font-semibold text-[#b4b8c2] transition hover:bg-[#383c45] hover:text-[#ecece8] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+            className="rounded-md bg-surface-strong px-1.5 py-0.5 text-[9.5px] font-semibold text-muted transition hover:bg-surface-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ink"
           >
             Esc
           </button>
@@ -210,7 +210,7 @@ export function CommandPalette({
           className="bento-scroll flex-1 overflow-y-auto p-1.5"
         >
           {itemCount === 0 ? (
-            <div className="px-2.5 py-5 text-center text-[11px] text-[#b4b8c2]">
+            <div className="px-2.5 py-5 text-center text-[11px] text-muted">
               {parsed.mode === "tasks"
                 ? "Tidak ada tugas yang cocok."
                 : "Tidak ada aksi yang cocok."}
@@ -233,8 +233,8 @@ export function CommandPalette({
                       onClose();
                       onSelectTask(task);
                     }}
-                    className={`flex w-full items-start gap-2 rounded-xl px-2.5 py-1.5 text-left transition focus-visible:outline-2 focus-visible:outline-[#ecece8] ${
-                      isSelected ? "bg-[#323640]" : "hover:bg-[#2a2d35]"
+                    className={`flex w-full items-start gap-2 rounded-xl px-2.5 py-1.5 text-left transition focus-visible:outline-2 focus-visible:outline-ink ${
+                      isSelected ? "bg-surface-hover" : "hover:bg-surface-strong"
                     }`}
                   >
                     <span
@@ -245,20 +245,20 @@ export function CommandPalette({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-1.5">
                         <span
-                          className={`fade-text text-[11.5px] font-semibold text-[#ecece8] ${
+                          className={`fade-text text-[11.5px] font-semibold text-ink ${
                             task.completed ? "line-through opacity-75" : ""
                           }`}
                         >
                           {task.title}
                         </span>
-                        <span className="max-w-[96px] shrink-0 fade-text text-[9.5px] font-medium text-[#b4b8c2]">
+                        <span className="max-w-[96px] shrink-0 fade-text text-[9.5px] font-medium text-muted">
                           {task.completed
                             ? "Selesai"
                             : (meta?.title ?? "Tugas")}
                         </span>
                       </div>
                       {notesPreview && (
-                        <p className="mt-0.5 truncate text-[10px] text-[#b4b8c2]">
+                        <p className="mt-0.5 truncate text-[10px] text-muted">
                           {notesPreview}
                         </p>
                       )}
@@ -283,11 +283,11 @@ export function CommandPalette({
                       onClose();
                       action.onExecute();
                     }}
-                    className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left transition focus-visible:outline-2 focus-visible:outline-[#ecece8] ${
-                      isSelected ? "bg-[#323640]" : "hover:bg-[#2a2d35]"
+                    className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left transition focus-visible:outline-2 focus-visible:outline-ink ${
+                      isSelected ? "bg-surface-hover" : "hover:bg-surface-strong"
                     }`}
                   >
-                    <div className="flex min-w-0 items-center gap-2">
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
                       {action.colorHex && (
                         <span
                           className="h-2 w-2 shrink-0 rounded-full"
@@ -295,12 +295,12 @@ export function CommandPalette({
                           aria-hidden="true"
                         />
                       )}
-                      <span className="truncate text-[11.5px] font-medium text-[#ecece8]">
+                      <span className="text-[11.5px] font-medium leading-snug text-ink">
                         {action.label}
                       </span>
                     </div>
                     {action.hint && (
-                      <span className="shrink-0 text-[9.5px] text-[#b4b8c2]">
+                      <span className="shrink-0 text-[9.5px] text-muted">
                         {action.hint}
                       </span>
                     )}
@@ -311,7 +311,7 @@ export function CommandPalette({
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-white/10 px-2.5 py-1.5 text-[9.5px] text-[#b4b8c2]">
+        <div className="flex items-center justify-between border-t border-hairline px-2.5 py-1.5 text-[9.5px] text-muted">
           <span>
             {parsed.mode === "tasks"
               ? "Ketik > untuk mode aksi"

@@ -228,7 +228,7 @@ export function QuickAdd({
       return;
     }
     if (text.length === 0) {
-      el.style.height = "28px";
+      el.style.height = "32px";
     } else {
       resizeTextarea(el);
     }
@@ -297,7 +297,7 @@ export function QuickAdd({
         setDismissedStar(false);
         setDismissedHashKey(null);
         if (textareaRef.current) {
-          textareaRef.current.style.height = "28px";
+          textareaRef.current.style.height = "32px";
         }
       }
     } finally {
@@ -362,14 +362,14 @@ export function QuickAdd({
   return (
     <form
       onSubmit={handleSubmit}
-      className="relative shrink-0 space-y-1 rounded-xl bg-[#202226] p-1"
+      className="relative shrink-0 space-y-1 rounded-xl bg-surface p-1"
       aria-label="Tambah catatan atau tugas cepat"
     >
       {isAutocompleteOpen && autocompleteMatches.length > 0 && (
         <div
           role="listbox"
           aria-label="Pilih kategori"
-          className="absolute right-0 bottom-full left-0 z-30 mb-1 max-h-36 overflow-y-auto rounded-xl border border-white/12 bg-[#202226] p-1"
+          className="absolute right-0 bottom-full left-0 z-30 mb-1 max-h-36 overflow-y-auto rounded-xl border border-hairline bg-surface p-1"
         >
           {autocompleteMatches.map((project, idx) => {
             const origIdx = Math.max(
@@ -389,10 +389,10 @@ export function QuickAdd({
                 aria-selected={isHighlighted}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => selectAutocompleteProject(project)}
-                className={`flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-[11px] font-semibold transition focus-visible:outline-2 focus-visible:outline-[#ecece8] ${
+                className={`flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-[11px] font-semibold transition focus-visible:outline-2 focus-visible:outline-ink ${
                   isHighlighted
-                    ? "bg-[#2e3138] text-white"
-                    : "text-[#ecece8] hover:bg-white/8"
+                    ? "bg-surface-strong text-ink"
+                    : "text-ink hover:bg-ink/8"
                 }`}
               >
                 <span
@@ -418,7 +418,7 @@ export function QuickAdd({
                 title="Klik untuk ganti project tujuan"
                 aria-label={`Target proyek ${targetProject.title}. Klik untuk ganti`}
                 style={{ backgroundColor: targetHex }}
-                className="inline-flex max-w-[140px] items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold text-[#1e1f22] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
+                className="inline-flex max-w-[140px] items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold text-on-card transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-50"
               >
                 <span className="fade-text">+ {targetProject.title}</span>
               </button>
@@ -431,7 +431,7 @@ export function QuickAdd({
                 title="Klik untuk membatalkan token kategori"
                 aria-label={`Batalkan kategori ${activeCategoryToken.project.title}`}
                 style={{ backgroundColor: activeCategoryHex }}
-                className="inline-flex max-w-[140px] shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold text-[#1e1f22] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
+                className="inline-flex max-w-[140px] shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold text-on-card transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-50"
               >
                 <span className="fade-text">
                   #{activeCategoryToken.project.title}
@@ -453,7 +453,7 @@ export function QuickAdd({
                 disabled={isDisabled}
                 title="Klik untuk membatalkan token tanggal"
                 aria-label={`Batalkan tanggal ${activeDateToken.label}`}
-                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#d9e3ac] px-2 py-0.5 text-[10px] font-bold text-[#1e1f22] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
+                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#d9e3ac] px-2 py-0.5 text-[10px] font-bold text-on-card transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-50"
               >
                 <span>{activeDateToken.label}</span>
                 <svg
@@ -473,7 +473,7 @@ export function QuickAdd({
                 disabled={isDisabled}
                 title="Klik untuk membatalkan tanda bintang"
                 aria-label="Batalkan bintang Fokus hari ini"
-                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#f4d18c] px-2 py-0.5 text-[10px] font-bold text-[#1e1f22] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
+                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#f4d18c] px-2 py-0.5 text-[10px] font-bold text-on-card transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-50"
               >
                 <svg
                   className="h-2.5 w-2.5 shrink-0"
@@ -499,7 +499,7 @@ export function QuickAdd({
             !activeCategoryToken &&
             !activeStarToken &&
             showTargetPill && (
-              <span className="shrink-0 text-[9.5px] text-[#9ea3ae]">
+              <span className="shrink-0 text-[9.5px] text-muted-2">
                 Shift+Enter baris baru
               </span>
             )}
@@ -525,7 +525,7 @@ export function QuickAdd({
           style={{
             backgroundColor: mode === "note" ? "#f4d18c" : "#d9e3ac",
           }}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[#1e1f22] transition hover:opacity-90 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-on-card transition hover:opacity-90 active:scale-95 focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-50"
         >
           {mode === "note" ? (
             <svg
@@ -581,7 +581,7 @@ export function QuickAdd({
               : "To-Do · #kategori · besok · !"
           }
           disabled={isDisabled}
-          className="min-h-[28px] max-h-[72px] flex-1 resize-none select-text rounded-lg bg-[#16171a] px-2.5 py-1 text-xs leading-snug font-normal text-[#ecece8] placeholder:text-[#9ea3ae] outline-none focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
+          className="min-h-[32px] max-h-[72px] flex-1 resize-none select-text rounded-lg bg-surface-strong px-2.5 py-1 text-xs leading-snug font-normal text-ink placeholder:text-muted-2 outline-none focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-50"
         />
 
         <button
@@ -589,7 +589,7 @@ export function QuickAdd({
           disabled={!canSubmit}
           aria-label={mode === "note" ? "Tambah catatan" : "Tambah tugas"}
           title="Tambah ke grid (Enter)"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#ecece8] text-[#16171a] transition hover:bg-white active:scale-95 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:bg-[#2e3138] disabled:text-[#7c818d]"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary text-on-primary transition hover:bg-primary-pressed active:scale-95 focus-visible:outline-2 focus-visible:outline-ink disabled:bg-surface-strong disabled:text-faint"
         >
           <svg
             className="h-3.5 w-3.5"

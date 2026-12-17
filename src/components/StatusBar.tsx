@@ -118,14 +118,14 @@ export function StatusBar({
 
   const syncTone =
     syncState === "syncing"
-      ? "text-[#b7d4f6]"
+      ? "text-st-info"
       : syncState === "failed"
-        ? "text-[#f3b9aa]"
+        ? "text-st-stuck"
         : syncState === "offline" || syncState === "queue" || authExpired
-          ? "text-[#f4d18c]"
+          ? "text-st-warn"
           : syncState === "synced"
-            ? "text-[#9ec97f]"
-            : "text-[#b4b8c2]";
+            ? "text-st-ok"
+            : "text-muted";
 
   const syncTooltip =
     syncState === "syncing"
@@ -145,13 +145,13 @@ export function StatusBar({
   return (
     <header
       aria-label="Bilah status dan kontrol"
-      className="shrink-0 space-y-1.5 border-b border-white/[0.06] pb-1.5"
+      className="shrink-0 space-y-1.5 border-b border-hairline-soft pb-1.5"
     >
       <h1 className="sr-only">Daftar Catatan dan Tugas</h1>
 
       <div className="flex items-center gap-1.5">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-xl bg-[#202226] px-2.5 py-1.5">
-          <span className="shrink-0 text-[10.5px] font-bold tracking-tight text-[#ecece8]">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-xl bg-surface px-2.5 py-1.5">
+          <span className="shrink-0 text-[10.5px] font-bold tracking-tight text-ink">
             {todayLabel}
           </span>
           <button
@@ -160,7 +160,7 @@ export function StatusBar({
             disabled={isSyncing}
             aria-label="Sinkronkan sekarang"
             title={syncTooltip}
-            className={`relative flex min-w-0 items-center gap-1 rounded-lg px-1 py-0.5 text-[10.5px] font-semibold tracking-tight transition hover:bg-white/10 active:bg-white/15 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-60 after:absolute after:-inset-1 after:content-[''] ${syncTone}`}
+            className={`relative flex min-w-0 items-center gap-1 rounded-lg px-1 py-0.5 text-[10.5px] font-semibold tracking-tight transition hover:bg-ink/10 active:bg-ink/15 focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-60 after:absolute after:-inset-1 after:content-[''] ${syncTone}`}
           >
             {syncState === "syncing" ? (
               <svg
@@ -242,7 +242,7 @@ export function StatusBar({
           <span
             title={`${completedTodayCount} selesai hari ini · ${completedWeekCount} minggu ini`}
             aria-label={`${completedTodayCount} selesai hari ini, ${completedWeekCount} selesai minggu ini`}
-            className="ml-auto shrink-0 rounded-full bg-[#2e3138] px-1.5 py-0.5 text-[10px] font-bold tracking-tight text-[#d9e3ac] tabular-nums"
+            className="ml-auto shrink-0 rounded-full bg-surface-strong px-1.5 py-0.5 text-[10px] font-bold tracking-tight text-st-ok tabular-nums"
           >
             ✓ {completedTodayCount}
           </span>
@@ -252,7 +252,7 @@ export function StatusBar({
               onClick={onDownloadUpdate}
               aria-label={`Update${updateStatus.version ? ` v${updateStatus.version}` : ""} tersedia · Klik untuk unduh`}
               title={`Update${updateStatus.version ? ` v${updateStatus.version}` : ""} tersedia · Klik untuk unduh`}
-              className="relative flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-full transition hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-[#ecece8] after:absolute after:-inset-2 after:content-['']"
+              className="relative flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-full transition hover:bg-ink/10 focus-visible:outline-2 focus-visible:outline-ink after:absolute after:-inset-2 after:content-['']"
             >
               <span
                 aria-hidden="true"
@@ -262,14 +262,14 @@ export function StatusBar({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1 rounded-xl bg-[#202226] p-1">
+        <div className="flex shrink-0 items-center gap-1 rounded-xl bg-surface p-1">
           {onOpenPalette && (
             <button
               type="button"
               onClick={onOpenPalette}
               aria-label="Cari tugas atau perintah"
               title="Cari tugas atau perintah (Ctrl+K)"
-              className="relative flex h-7 w-7 items-center justify-center rounded-full bg-[#2e3138] text-[#ecece8] transition hover:bg-[#3b3f48] active:bg-[#464b55] focus-visible:outline-2 focus-visible:outline-[#ecece8] after:absolute after:-inset-0.5 after:content-['']"
+              className="relative flex h-7 w-7 items-center justify-center rounded-full bg-surface-strong text-ink transition hover:bg-surface-hover active:bg-surface-press focus-visible:outline-2 focus-visible:outline-ink after:absolute after:-inset-0.5 after:content-['']"
             >
               <svg
                 className="h-3.5 w-3.5"
@@ -296,10 +296,10 @@ export function StatusBar({
                 ? "Dipin. Klik untuk melepas pin"
                 : "Pin panel agar tetap terbuka"
             }
-            className={`relative flex h-7 w-7 items-center justify-center rounded-full transition focus-visible:outline-2 focus-visible:outline-[#ecece8] after:absolute after:-inset-0.5 after:content-[''] ${
+            className={`relative flex h-7 w-7 items-center justify-center rounded-full transition focus-visible:outline-2 focus-visible:outline-ink after:absolute after:-inset-0.5 after:content-[''] ${
               isPinned
-                ? "bg-[#f4d18c] text-[#1e1f22] hover:bg-[#ecc474]"
-                : "bg-[#2e3138] text-[#ecece8] hover:bg-[#3b3f48] active:bg-[#464b55]"
+                ? "bg-[#f4d18c] text-on-card hover:bg-[#ecc474]"
+                : "bg-surface-strong text-ink hover:bg-surface-hover active:bg-surface-press"
             }`}
           >
             <svg
@@ -319,7 +319,7 @@ export function StatusBar({
             onClick={onClose}
             aria-label="Tutup panel"
             title="Tutup panel (Alt+Shift+T)"
-            className="relative flex h-7 w-7 items-center justify-center rounded-full bg-[#2e3138] text-[#ecece8] transition hover:bg-[#f3b9aa] hover:text-[#1e1f22] active:bg-[#eba896] focus-visible:outline-2 focus-visible:outline-[#ecece8] after:absolute after:-inset-0.5 after:content-['']"
+            className="relative flex h-7 w-7 items-center justify-center rounded-full bg-surface-strong text-ink transition hover:bg-[#f3b9aa] hover:text-on-card active:bg-[#eba896] focus-visible:outline-2 focus-visible:outline-ink after:absolute after:-inset-0.5 after:content-['']"
           >
             <svg
               className="h-3.5 w-3.5"
@@ -337,11 +337,11 @@ export function StatusBar({
         <div
           role="status"
           aria-live="polite"
-          className="flex items-center gap-2 rounded-xl bg-[#202226] px-2.5 py-1.5 text-[10.5px] font-medium text-[#b7d4f6]"
+          className="flex items-center gap-2 rounded-xl bg-surface-strong px-2.5 py-1.5 text-[10.5px] font-medium text-muted"
         >
           <span
             aria-hidden="true"
-            className="h-2 w-2 shrink-0 rounded-full bg-[#b7d4f6]"
+            className="h-2 w-2 shrink-0 rounded-full bg-st-info"
           />
           <span className="fade-text">
             Mengunduh update
@@ -354,7 +354,7 @@ export function StatusBar({
         <div
           role="status"
           aria-live="polite"
-          className="flex items-center justify-between gap-2 rounded-xl bg-[#a7e3d6] px-2.5 py-1.5 text-xs text-[#1e1f22]"
+          className="flex items-center justify-between gap-2 rounded-xl bg-surface-strong px-2.5 py-1.5 text-xs text-ink"
         >
           <span className="fade-text text-[10.5px] font-bold">
             {restartConfirmPending
@@ -369,7 +369,7 @@ export function StatusBar({
                 ? "Konfirmasi restart untuk memasang update"
                 : "Restart sekarang untuk memasang update"
             }
-            className="shrink-0 cursor-pointer rounded-full bg-[#1e1f22] px-2.5 py-0.5 text-[10px] font-bold text-[#a7e3d6] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+            className="shrink-0 cursor-pointer rounded-full bg-ink px-2.5 py-0.5 text-[10px] font-bold text-canvas transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink"
           >
             {restartConfirmPending ? "Restart" : "Restart sekarang"}
           </button>
@@ -379,7 +379,7 @@ export function StatusBar({
       {authExpired && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-2 rounded-xl bg-[#f3b9aa] px-2.5 py-1.5 text-xs text-[#1e1f22]"
+          className="flex items-center justify-between gap-2 rounded-xl bg-surface-strong px-2.5 py-1.5 text-xs text-ink"
         >
           <span className="fade-text text-[10.5px] font-bold">
             Sesi Google habis
@@ -388,7 +388,7 @@ export function StatusBar({
             type="button"
             onClick={onRelogin}
             aria-label="Login ulang Google"
-            className="shrink-0 rounded-full bg-[#1e1f22] px-2.5 py-0.5 text-[10px] font-bold text-[#f3b9aa] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+            className="shrink-0 rounded-full bg-ink px-2.5 py-0.5 text-[10px] font-bold text-canvas transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink"
           >
             Login ulang
           </button>
@@ -399,10 +399,10 @@ export function StatusBar({
         <div
           role="status"
           aria-live="polite"
-          className="flex items-center justify-between gap-2 rounded-xl bg-[#f4d18c] px-2.5 py-1.5 text-xs text-[#1e1f22]"
+          className="flex items-center justify-between gap-2 rounded-xl bg-[#f4d18c] px-2.5 py-1.5 text-xs text-on-card"
         >
           <div className="flex min-w-0 items-center gap-2">
-            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#1e1f22] text-[#f4d18c]">
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-on-card text-[#f4d18c]">
               <svg
                 className="h-2.5 w-2.5"
                 viewBox="0 0 16 16"
@@ -420,7 +420,7 @@ export function StatusBar({
             type="button"
             onClick={onHoldWake}
             aria-label="Tahan panel tetap terbuka"
-            className="shrink-0 rounded-full bg-[#1e1f22] px-2.5 py-0.5 text-[10px] font-bold uppercase text-[#f4d18c] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#1e1f22]"
+            className="shrink-0 rounded-full bg-on-card px-2.5 py-0.5 text-[10px] font-bold uppercase text-[#f4d18c] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-on-card"
           >
             Tahan
           </button>
@@ -430,7 +430,7 @@ export function StatusBar({
       {failedOpsCount > 0 && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-2 rounded-xl bg-[#2a191b] px-2.5 py-1.5 text-xs text-[#f3b9aa]"
+          className="flex items-center justify-between gap-2 rounded-xl bg-tint-danger-deep px-2.5 py-1.5 text-xs text-st-stuck"
         >
           <span className="fade-text text-[10.5px] font-bold tabular-nums">
             {failedOpsCount} perubahan gagal
@@ -441,7 +441,7 @@ export function StatusBar({
               onClick={onRetryFailedOps}
               disabled={isSyncing}
               aria-label="Coba lagi perubahan yang gagal"
-              className="rounded-full bg-[#f3b9aa] px-2 py-0.5 text-[10px] font-bold text-[#1e1f22] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
+              className="rounded-full bg-[#f3b9aa] px-2 py-0.5 text-[10px] font-bold text-on-card transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-50"
             >
               Coba lagi
             </button>
@@ -450,7 +450,7 @@ export function StatusBar({
               onClick={onDiscardFailedOps}
               disabled={isSyncing}
               aria-label="Buang perubahan yang gagal"
-              className="rounded-full bg-[#3e2226] px-2 py-0.5 text-[10px] font-semibold text-[#f3b9aa] transition hover:bg-[#522d32] focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
+              className="rounded-full bg-tint-danger px-2 py-0.5 text-[10px] font-semibold text-st-stuck transition hover:bg-tint-danger-strong focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-50"
             >
               Buang
             </button>
@@ -461,7 +461,7 @@ export function StatusBar({
       {errorMessage && (
         <div
           role="alert"
-          className="flex items-start justify-between gap-2 rounded-xl bg-[#2a191b] px-2.5 py-1.5 text-[11px] text-[#f3b9aa]"
+          className="flex items-start justify-between gap-2 rounded-xl bg-tint-danger-deep px-2.5 py-1.5 text-[11px] text-st-stuck"
         >
           <span className="min-w-0 flex-1">{errorMessage}</span>
           <button
@@ -469,7 +469,7 @@ export function StatusBar({
             onClick={onDismissError}
             aria-label="Tutup pesan error"
             title="Tutup pesan error"
-            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#3e2226] text-[#f3b9aa] transition hover:bg-[#522d32] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-tint-danger text-st-stuck transition hover:bg-tint-danger-strong focus-visible:outline-2 focus-visible:outline-ink"
           >
             <svg
               className="h-2.5 w-2.5"
