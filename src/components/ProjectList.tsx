@@ -3082,8 +3082,8 @@ export function ProjectList({
             activeCategory === "all"
               ? "rounded-tl-none rounded-tr-xl"
               : activeCategory === "completed"
-                ? "rounded-tl-xl rounded-tr-none"
-                : "rounded-t-xl"
+                ? "rounded-tl-none rounded-tr-none"
+                : "rounded-tl-none rounded-tr-xl"
           }`}
         />
 

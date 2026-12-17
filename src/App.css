@@ -502,6 +502,12 @@
   display: none;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .category-scroll {
+    scroll-behavior: smooth;
+  }
+}
+
 .category-tab-active {
   position: relative;
   z-index: 10;
