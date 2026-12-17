@@ -418,7 +418,7 @@ export function QuickAdd({
                 title="Klik untuk ganti project tujuan"
                 aria-label={`Target proyek ${targetProject.title}. Klik untuk ganti`}
                 style={{ backgroundColor: targetHex }}
-                className="inline-flex max-w-[140px] items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold text-on-card transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-50"
+                className="inline-flex max-w-[140px] items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold text-on-card transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-50"
               >
                 <span className="fade-text">+ {targetProject.title}</span>
               </button>
@@ -431,7 +431,7 @@ export function QuickAdd({
                 title="Klik untuk membatalkan token kategori"
                 aria-label={`Batalkan kategori ${activeCategoryToken.project.title}`}
                 style={{ backgroundColor: activeCategoryHex }}
-                className="inline-flex max-w-[140px] shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold text-on-card transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-50"
+                className="inline-flex max-w-[140px] shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold text-on-card transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-50"
               >
                 <span className="fade-text">
                   #{activeCategoryToken.project.title}
@@ -453,7 +453,7 @@ export function QuickAdd({
                 disabled={isDisabled}
                 title="Klik untuk membatalkan token tanggal"
                 aria-label={`Batalkan tanggal ${activeDateToken.label}`}
-                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#d9e3ac] px-2 py-0.5 text-[10px] font-bold text-on-card transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-50"
+                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#d9e3ac] px-2 py-0.5 text-[10px] font-semibold text-on-card transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-50"
               >
                 <span>{activeDateToken.label}</span>
                 <svg
@@ -473,7 +473,7 @@ export function QuickAdd({
                 disabled={isDisabled}
                 title="Klik untuk membatalkan tanda bintang"
                 aria-label="Batalkan bintang Fokus hari ini"
-                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#f4d18c] px-2 py-0.5 text-[10px] font-bold text-on-card transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-50"
+                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#f4d18c] px-2 py-0.5 text-[10px] font-semibold text-on-card transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-50"
               >
                 <svg
                   className="h-2.5 w-2.5 shrink-0"

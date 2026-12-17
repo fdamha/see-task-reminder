@@ -1992,7 +1992,7 @@ export function ProjectList({
     return (
       <span
         aria-label={`${doneSub} dari ${totalSub} subtask selesai`}
-        className={`inline-flex shrink-0 items-center gap-1 rounded-full bg-on-card/14 px-1.5 py-0.5 text-[8.5px] font-bold tabular-nums text-on-card ${
+        className={`font-display inline-flex shrink-0 items-center gap-1 rounded-full bg-on-card/14 px-1.5 py-0.5 text-[8.5px] font-semibold tabular-nums text-on-card ${
           isPopping && !isFocusMode ? "subtask-ring-pop" : ""
         }`}
       >
@@ -2858,7 +2858,7 @@ export function ProjectList({
           className="mb-1.5 shrink-0 rounded-xl bg-surface px-2 py-1.5"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-wider text-muted">
+            <span className="font-display inline-flex items-center gap-1 text-[9.5px] font-semibold uppercase tracking-wider text-muted">
               <svg
                 className="h-2.5 w-2.5 shrink-0 text-st-warn"
                 viewBox="0 0 16 16"
@@ -2869,7 +2869,7 @@ export function ProjectList({
               </svg>
               <span>Fokus hari ini</span>
             </span>
-            <span className="text-[9.5px] font-bold tabular-nums text-muted-2">
+            <span className="font-display text-[9.5px] font-semibold tabular-nums text-muted-2">
               {starredTasks.length}/3
             </span>
           </div>
@@ -2933,7 +2933,7 @@ export function ProjectList({
       >
         <div
           ref={categoryScrollRef}
-          className="category-scroll fade-x-both flex min-w-0 flex-1 items-end gap-1.5 overflow-x-auto pt-[3px] pr-5 pl-0"
+          className="category-scroll fade-x-both-l12 flex min-w-0 flex-1 items-end gap-1.5 overflow-x-auto pt-[3px] pr-5 pl-0"
         >
           <button
             type="button"
@@ -2950,11 +2950,11 @@ export function ProjectList({
             }
             className={`relative flex min-w-max flex-1 scroll-mx-4 items-center justify-center px-3 transition focus-visible:outline-2 focus-visible:outline-on-card focus-visible:-outline-offset-2 ${
               activeCategory === "all"
-                ? "category-tab-active category-tab-active-edge-left h-9 rounded-t-xl rounded-b-none pb-1 font-bold"
+                ? "category-tab-active category-tab-active-edge-left h-9 rounded-t-xl rounded-b-none pb-1 font-semibold"
                 : "mb-1 h-8 rounded-xl font-semibold opacity-70 hover:opacity-95"
             }`}
           >
-            <span className="whitespace-nowrap text-[10.5px] leading-none tracking-tight">
+            <span className="font-display whitespace-nowrap text-[10.5px] leading-none tracking-tight">
               Semua
             </span>
           </button>
@@ -2987,11 +2987,15 @@ export function ProjectList({
                     "--tab-bg": fill,
                   } as CSSProperties
                 }
-                className={`relative flex min-w-max flex-1 scroll-mx-4 items-center justify-center px-3 transition focus-visible:outline-2 focus-visible:outline-on-card focus-visible:-outline-offset-2 ${
+                className={`${
+                  isActive && !isDropTarget
+                    ? "sticky left-3 right-5 category-tab-sticky"
+                    : "relative"
+                } flex min-w-max flex-1 scroll-mx-4 items-center justify-center px-3 transition focus-visible:outline-2 focus-visible:outline-on-card focus-visible:-outline-offset-2 ${
                   isDropTarget
-                    ? "mb-1 h-8 rounded-xl font-bold opacity-100 ring-2 ring-ink ring-offset-2 ring-offset-canvas outline-2 outline-dashed outline-on-card -outline-offset-3"
+                    ? "mb-1 h-8 rounded-xl font-semibold opacity-100 ring-2 ring-ink ring-offset-2 ring-offset-canvas outline-2 outline-dashed outline-on-card -outline-offset-3"
                     : isActive
-                      ? "category-tab-active h-9 rounded-t-xl rounded-b-none pb-1 font-bold"
+                      ? "category-tab-active h-9 rounded-t-xl rounded-b-none pb-1 font-semibold"
                       : isValidDropTile
                         ? "mb-1 h-8 rounded-xl font-semibold opacity-95"
                         : "mb-1 h-8 rounded-xl font-semibold opacity-70 hover:opacity-95"
@@ -2999,11 +3003,11 @@ export function ProjectList({
               >
                 <span className="inline-flex items-center gap-0.5 text-[10.5px] leading-none tracking-tight">
                   {isDropTarget && (
-                    <span className="font-black" aria-hidden="true">
+                    <span className="font-semibold" aria-hidden="true">
                       +
                     </span>
                   )}
-                  <span className="whitespace-nowrap">{project.title}</span>
+                  <span className="font-display whitespace-nowrap">{project.title}</span>
                 </span>
               </button>
             );
@@ -3104,7 +3108,7 @@ export function ProjectList({
             aria-label="Mode atur layout"
             className="relative z-10 mb-1.5 flex shrink-0 items-center justify-between gap-2 rounded-xl bg-surface px-2.5 py-1.5 text-[10.5px] text-ink"
           >
-            <span className="truncate font-medium text-ink">
+            <span className="font-display truncate font-medium text-ink">
               Mode Atur · Esc selesai
             </span>
             <div className="flex shrink-0 items-center gap-1.5">
@@ -3669,7 +3673,7 @@ export function ProjectList({
                         ) : (
                           <>
                             <h3
-                              className={`mb-0.5 text-[12.5px] font-bold leading-snug text-on-card ${
+                              className={`font-display mb-0.5 text-[12.5px] font-semibold leading-snug text-on-card ${
                                 task.completed ? "line-through" : ""
                               }`}
                             >
@@ -3777,7 +3781,7 @@ export function ProjectList({
                             ) : (
                               <div className="min-w-0 flex-1">
                                 <span
-                                  className={`block text-[11.5px] font-semibold leading-tight text-on-card ${
+                                  className={`font-display block text-[11.5px] font-semibold leading-tight text-on-card ${
                                     task.completed ? "line-through" : ""
                                   }`}
                                 >

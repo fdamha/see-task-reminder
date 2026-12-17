@@ -3657,7 +3657,7 @@ function App() {
                   title="Klik untuk ganti daftar tujuan"
                   aria-label={`Target daftar ${targetProject.title}. Klik untuk ganti`}
                   style={{ backgroundColor: targetHex }}
-                  className="inline-flex max-w-[140px] items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold text-on-card transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-60"
+                  className="inline-flex max-w-[140px] items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold text-on-card transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-60"
                 >
                   <span className="fade-text">+ {targetProject.title}</span>
                 </button>
@@ -3673,7 +3673,7 @@ function App() {
                   disabled={qcSubmitting}
                   title="Klik untuk membatalkan token tanggal"
                   aria-label={`Batalkan tanggal ${qcActiveDateToken.label}`}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#d9e3ac] px-2 py-0.5 text-[10px] font-bold text-on-card transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-50"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#d9e3ac] px-2 py-0.5 text-[10px] font-semibold text-on-card transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-50"
                 >
                   <span>{qcActiveDateToken.label}</span>
                   <span aria-hidden="true">×</span>
@@ -3818,7 +3818,7 @@ function App() {
             activeTaskCount > 0 && (
               <span
                 style={{ color: NOTCH_URGENCY_COLOR[notchUrgency] }}
-                className="relative z-10 text-[11px] font-black leading-none tracking-tight tabular-nums"
+                className="relative z-10 font-display text-[11px] font-semibold leading-none tracking-tight tabular-nums"
               >
                 {badgeLabel}
                 {notchDot}
@@ -3958,7 +3958,7 @@ function App() {
               <button
                 type="button"
                 onClick={loadInitial}
-                className="rounded-full bg-[#f4d18c] px-3 py-1 text-xs font-bold text-on-card transition hover:bg-[#ecc474] focus-visible:outline-2 focus-visible:outline-ink"
+                className="rounded-full bg-[#f4d18c] px-3 py-1 font-display text-xs font-semibold text-on-card transition hover:bg-[#ecc474] focus-visible:outline-2 focus-visible:outline-ink"
               >
                 Coba lagi
               </button>
@@ -4035,7 +4035,7 @@ function App() {
                 <button
                   type="button"
                   onClick={handleUndoToastClick}
-                  className="shrink-0 rounded-full bg-[#f4d18c] px-2.5 py-0.5 text-[10.5px] font-bold text-on-card transition hover:bg-[#ecc474] focus-visible:outline-2 focus-visible:outline-canvas"
+                  className="shrink-0 rounded-full bg-[#f4d18c] px-2.5 py-0.5 font-display text-[10.5px] font-semibold text-on-card transition hover:bg-[#ecc474] focus-visible:outline-2 focus-visible:outline-canvas"
                 >
                   Urungkan
                 </button>

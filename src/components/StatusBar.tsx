@@ -151,7 +151,7 @@ export function StatusBar({
 
       <div className="flex items-center gap-1.5">
         <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-xl bg-surface px-2.5 py-1.5">
-          <span className="shrink-0 text-[10.5px] font-bold tracking-tight text-ink">
+          <span className="shrink-0 font-display text-[10.5px] font-semibold tracking-tight text-ink">
             {todayLabel}
           </span>
           <button
@@ -242,7 +242,7 @@ export function StatusBar({
           <span
             title={`${completedTodayCount} selesai hari ini · ${completedWeekCount} minggu ini`}
             aria-label={`${completedTodayCount} selesai hari ini, ${completedWeekCount} selesai minggu ini`}
-            className="ml-auto shrink-0 rounded-full bg-surface-strong px-1.5 py-0.5 text-[10px] font-bold tracking-tight text-st-ok tabular-nums"
+            className="ml-auto shrink-0 rounded-full bg-surface-strong px-1.5 py-0.5 font-display text-[10px] font-semibold tracking-tight text-st-ok tabular-nums"
           >
             ✓ {completedTodayCount}
           </span>
@@ -369,7 +369,7 @@ export function StatusBar({
                 ? "Konfirmasi restart untuk memasang update"
                 : "Restart sekarang untuk memasang update"
             }
-            className="shrink-0 cursor-pointer rounded-full bg-ink px-2.5 py-0.5 text-[10px] font-bold text-canvas transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink"
+            className="shrink-0 cursor-pointer rounded-full bg-ink px-2.5 py-0.5 font-display text-[10px] font-semibold text-canvas transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink"
           >
             {restartConfirmPending ? "Restart" : "Restart sekarang"}
           </button>
@@ -388,7 +388,7 @@ export function StatusBar({
             type="button"
             onClick={onRelogin}
             aria-label="Login ulang Google"
-            className="shrink-0 rounded-full bg-ink px-2.5 py-0.5 text-[10px] font-bold text-canvas transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink"
+            className="shrink-0 rounded-full bg-ink px-2.5 py-0.5 font-display text-[10px] font-semibold text-canvas transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink"
           >
             Login ulang
           </button>
@@ -420,7 +420,7 @@ export function StatusBar({
             type="button"
             onClick={onHoldWake}
             aria-label="Tahan panel tetap terbuka"
-            className="shrink-0 rounded-full bg-on-card px-2.5 py-0.5 text-[10px] font-bold uppercase text-[#f4d18c] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-on-card"
+            className="shrink-0 rounded-full bg-on-card px-2.5 py-0.5 font-display text-[10px] font-semibold uppercase text-[#f4d18c] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-on-card"
           >
             Tahan
           </button>
@@ -441,7 +441,7 @@ export function StatusBar({
               onClick={onRetryFailedOps}
               disabled={isSyncing}
               aria-label="Coba lagi perubahan yang gagal"
-              className="rounded-full bg-[#f3b9aa] px-2 py-0.5 text-[10px] font-bold text-on-card transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-50"
+              className="rounded-full bg-[#f3b9aa] px-2 py-0.5 font-display text-[10px] font-semibold text-on-card transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-50"
             >
               Coba lagi
             </button>
@@ -450,7 +450,7 @@ export function StatusBar({
               onClick={onDiscardFailedOps}
               disabled={isSyncing}
               aria-label="Buang perubahan yang gagal"
-              className="rounded-full bg-tint-danger px-2 py-0.5 text-[10px] font-semibold text-st-stuck transition hover:bg-tint-danger-strong focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-50"
+              className="rounded-full bg-tint-danger px-2 py-0.5 font-display text-[10px] font-semibold text-st-stuck transition hover:bg-tint-danger-strong focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-50"
             >
               Buang
             </button>
