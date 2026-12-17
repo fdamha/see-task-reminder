@@ -314,6 +314,22 @@ impl WindowCtrlState {
             .is_some()
     }
 
+    /// While a close is pending the window is not resized, but the requested height is kept
+    /// so a cancelled close restores to it. Returns true when the request was deferred.
+    fn defer_height_during_close(&self, logical_height: f64) -> bool {
+        if !self.has_any_pending_close() {
+            return false;
+        }
+        self.set_expanded_height_logical(Some(logical_height));
+        true
+    }
+
+    /// Height must be restored after a cancel whenever the panel is still open and no new close
+    /// is pending, even if the pending close was already dropped (e.g. by pinning).
+    fn needs_height_restore_after_cancel(&self) -> bool {
+        self.is_open() && !self.is_quick_capture() && !self.has_any_pending_close()
+    }
+
     fn take_pending_close(&self, seq: u64) -> Option<PendingClose> {
         let mut guard = self
             .pending_close
@@ -2082,7 +2098,7 @@ pub fn confirm_animated_collapse(app: AppHandle, seq: u64) -> Result<bool, Strin
 pub fn cancel_animated_collapse(app: AppHandle, seq: u64) -> bool {
     let state = app.state::<WindowCtrlState>();
     let cancelled = state.cancel_pending_close(Some(seq));
-    if cancelled && state.is_open() && !state.is_quick_capture() {
+    if state.needs_height_restore_after_cancel() {
         if let Some(target) = state.expanded_height_logical() {
             if state.current_height_logical() != Some(target) {
                 let _ = set_panel_height_inner(&app, target, Some(true));
@@ -2237,10 +2253,13 @@ fn set_panel_height_inner(
     animate: Option<bool>,
 ) -> Result<(), String> {
     let state = app.state::<WindowCtrlState>();
-    if !state.is_open() || state.is_quick_capture() || state.has_any_pending_close() {
+    if !state.is_open() || state.is_quick_capture() {
         return Ok(());
     }
     if !logical_height.is_finite() || logical_height <= 0.0 {
+        return Ok(());
+    }
+    if state.defer_height_during_close(logical_height) {
         return Ok(());
     }
     let window = app
@@ -3186,6 +3205,24 @@ mod tests {
         state.set_pinned(false);
         state.swap_quick_capture(true);
         assert_eq!(state.begin_pending_close(false, false), None);
+    }
+
+    #[test]
+    fn height_requested_during_pending_close_is_kept_and_restored_after_pin_cancel() {
+        let state = WindowCtrlState::default();
+        state.swap_open(true);
+        assert!(!state.defer_height_during_close(500.0));
+        assert_eq!(state.expanded_height_logical(), None);
+
+        let seq = state.begin_pending_close(false, false).unwrap();
+        assert!(!state.needs_height_restore_after_cancel());
+        assert!(state.defer_height_during_close(480.0));
+        assert_eq!(state.expanded_height_logical(), Some(480.0));
+
+        // Pin drops the pending close first; the frontend cancel with the old seq still restores.
+        state.set_pinned(true);
+        assert!(!state.cancel_pending_close(Some(seq)));
+        assert!(state.needs_height_restore_after_cancel());
     }
 
     #[test]
