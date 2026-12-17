@@ -359,22 +359,42 @@
   border-radius: 999px;
 }
 
-/* Soft edge fade instead of hard clipping or ellipsis in the narrow sidebar */
+/* Scroll-driven edge fade: active only when content overflows; caller sets display (block/inline-block/flex-item) */
+@keyframes fade-edge-14 {
+  0%,
+  99% {
+    mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
+  }
+  100% {
+    mask-image: none;
+  }
+}
+
+@keyframes fade-edge-20 {
+  0%,
+  99% {
+    mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+  }
+  100% {
+    mask-image: none;
+  }
+}
+
 .fade-x {
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
-  mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+  animation: fade-edge-20 linear both;
+  animation-timeline: scroll(self inline);
 }
 
 .fade-text {
   overflow: hidden;
   white-space: nowrap;
   min-width: 0;
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
-  mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
+  animation: fade-edge-14 linear both;
+  animation-timeline: scroll(self inline);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
+  *:not(.fade-text):not(.fade-x),
   *::before,
   *::after {
     animation-duration: 0.01ms !important;

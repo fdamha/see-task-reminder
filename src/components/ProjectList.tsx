@@ -2772,9 +2772,7 @@ export function ProjectList({
       >
         <div
           ref={categoryScrollRef}
-          className={`flex min-w-0 flex-1 items-stretch gap-1.5 ${
-            isScrollableCategories ? "category-scroll fade-x overflow-x-auto pb-0.5 pr-5" : ""
-          }`}
+          className="category-scroll fade-x flex min-w-0 flex-1 items-stretch gap-1.5 overflow-x-auto pb-0.5 pr-5 py-[3px] pl-[3px]"
         >
           <button
             type="button"
@@ -2782,15 +2780,13 @@ export function ProjectList({
             aria-pressed={activeCategory === "all"}
             title="Semua"
             style={{ backgroundColor: ALL_CATEGORY_FILL, color: "#1e1f22" }}
-            className={`flex flex-col items-center justify-center rounded-xl px-1.5 py-1.5 transition focus-visible:outline-2 focus-visible:outline-[#ecece8] ${
-              isScrollableCategories ? "min-w-[64px] shrink-0" : "min-w-0 flex-1"
-            } ${
+            className={`flex min-w-max flex-1 flex-col items-center justify-center rounded-xl px-1.5 py-1.5 transition focus-visible:outline-2 focus-visible:outline-[#ecece8] ${
               activeCategory === "all"
                 ? "font-bold ring-2 ring-[#ecece8]"
                 : "font-semibold opacity-70 hover:opacity-95"
             }`}
           >
-            <span className="max-w-full fade-text text-[10.5px] leading-none tracking-tight">
+            <span className="whitespace-nowrap text-[10.5px] leading-none tracking-tight">
               Semua
             </span>
             {activeCategory === "all" && (
@@ -2822,11 +2818,7 @@ export function ProjectList({
                 aria-pressed={isActive}
                 title={`${project.title} (klik kanan untuk warna & hapus)`}
                 style={{ backgroundColor: fill, color: "#1e1f22" }}
-                className={`relative flex flex-col items-center justify-center rounded-xl px-1.5 py-1.5 transition focus-visible:outline-2 focus-visible:outline-[#ecece8] ${
-                  isScrollableCategories
-                    ? "min-w-[70px] shrink-0"
-                    : "min-w-0 flex-1"
-                } ${
+                className={`relative flex min-w-max flex-1 flex-col items-center justify-center rounded-xl px-1.5 py-1.5 transition focus-visible:outline-2 focus-visible:outline-[#ecece8] ${
                   isDropTarget
                     ? "font-bold opacity-100 ring-2 ring-[#ecece8] ring-offset-2 ring-offset-[#16171a] outline-2 outline-dashed outline-[#1e1f22] -outline-offset-3"
                     : isActive
@@ -2836,13 +2828,13 @@ export function ProjectList({
                         : "font-semibold opacity-70 hover:opacity-95"
                 }`}
               >
-                <span className="inline-flex min-w-0 max-w-full items-center gap-0.5 text-[10.5px] leading-none tracking-tight">
+                <span className="inline-flex items-center gap-0.5 text-[10.5px] leading-none tracking-tight">
                   {isDropTarget && (
                     <span className="font-black" aria-hidden="true">
                       +
                     </span>
                   )}
-                  <span className="fade-text">{project.title}</span>
+                  <span className="whitespace-nowrap">{project.title}</span>
                 </span>
                 {isActive && !isDropTarget && (
                   <span
