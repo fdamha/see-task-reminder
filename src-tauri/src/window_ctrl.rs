@@ -75,6 +75,10 @@ fn debug_tray_log(msg: &str) {
     let _ = std::fs::create_dir_all(&dir);
     let path = dir.join("tray-debug.log");
     let _guard = LOG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    // shortcut: stop logging past 1 MB (no rotation); upgrade if the log is ever needed long-term.
+    if std::fs::metadata(&path).map_or(false, |m| m.len() > 1_000_000) {
+        return;
+    }
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(
             f,
