@@ -1051,8 +1051,14 @@ export function getNextCardLayoutPreset(current: CardLayout): CardLayout {
   return CARD_LAYOUT_PRESETS[(idx + 1) % CARD_LAYOUT_PRESETS.length];
 }
 
+export function isNoteTask(
+  task: Pick<TaskItem, "notes" | "dueDate">
+): boolean {
+  return Boolean(task.notes && task.notes.trim().length > 0) && !task.dueDate;
+}
+
 export function getEffectiveCardLayout(
-  task: Pick<TaskItem, "id" | "notes">,
+  task: Pick<TaskItem, "id" | "notes" | "dueDate">,
   tabKey: string,
   cardLayouts?: Record<string, Record<string, CardLayout>>
 ): CardLayout {
@@ -1060,8 +1066,7 @@ export function getEffectiveCardLayout(
   if (saved) {
     return clampCardLayout(saved);
   }
-  const hasNotes = Boolean(task.notes && task.notes.trim().length > 0);
-  return { colSpan: hasNotes ? 2 : 1, rowSpan: 1 };
+  return { colSpan: isNoteTask(task) ? 2 : 1, rowSpan: 1 };
 }
 
 export function mergeAllTabOrder(

@@ -27,6 +27,7 @@ import {
   getNextCardLayoutPreset,
   getTaskCardColorHex,
   hashTaskId,
+  isNoteTask,
   MAX_NOTES_LENGTH,
   MAX_PROJECT_TITLE_LENGTH,
   MAX_TITLE_LENGTH,
@@ -3166,7 +3167,8 @@ export function ProjectList({
             const meta = projectMetaMap.get(task.projectId);
             const bgColor = getTaskCardColorHex(meta?.colorId, task.id);
             const projectLabel = meta?.project.title ?? "Tugas";
-            const hasNotes = Boolean(task.notes && task.notes.trim().length > 0);
+            const isNote = isNoteTask(task);
+            const hasNotesText = Boolean(task.notes?.trim());
             const isStarred = !task.completed && starredIdSet.has(task.id);
             const isNewlyAdded = recentAddedTaskId === task.id;
             const shouldAnimate = !isFocusMode && (isStaggerActive || isNewlyAdded);
@@ -3191,7 +3193,7 @@ export function ProjectList({
             const isResizingThisCard =
               canArrangeCard && resizingPreview?.taskId === task.id;
             const baseLayout = isCompletedTab
-              ? { colSpan: (hasNotes ? 2 : 1) as 1 | 2, rowSpan: 1 as const }
+              ? { colSpan: (isNote ? 2 : 1) as 1 | 2, rowSpan: 1 as const }
               : getEffectiveCardLayout(task, activeCategory, cardLayouts);
             const effectiveLayout =
               isResizingThisCard && resizingPreview
@@ -3203,7 +3205,9 @@ export function ProjectList({
               effectiveLayout.rowSpan === 2 ? "row-span-2" : "row-span-1";
             const isEditingCard = editingDraft?.taskId === task.id;
             const canExpandSubtasks =
-              totalSub > 0 && !isEditingCard && !isArranging;
+              (totalSub > 0 || (!isNote && hasNotesText)) &&
+              !isEditingCard &&
+              !isArranging;
             const hasOpenOverlay = Boolean(
               contextMenu ||
                 colorPopover ||
@@ -3232,7 +3236,7 @@ export function ProjectList({
             const swipeAction = isSwipeActive
               ? resolveSwipeAction(swipeDx, swipeState.cardWidth)
               : "none";
-            const CardTag = hasNotes ? "article" : "div";
+            const CardTag = isNote ? "article" : "div";
 
             return (
               <CardTag
@@ -3396,14 +3400,14 @@ export function ProjectList({
                         : undefined,
                     }}
                     className={`relative flex flex-1 flex-col rounded-xl text-[#1e1f22] ${
-                      hasNotes
+                      isNote
                         ? "px-3 py-2"
                         : "gap-1.5 px-2.5 py-2"
                     } ${isHighlighted ? "bento-item-highlight" : ""} ${
                       isSwipeSnapping && !isFocusMode ? "swipe-card-snap" : ""
                     }`}
                   >
-                    {hasNotes ? (
+                    {isNote ? (
                       <>
                         <div
                           className={`mb-1 flex min-w-0 items-center gap-1.5 ${
@@ -3593,41 +3597,69 @@ export function ProjectList({
                                 >
                                   Edit tugas {task.title}
                                 </label>
-                                <input
+                                <textarea
                                   id={`edit-todo-${task.id}`}
-                                  ref={editInputRef}
-                                  type="text"
-                                  maxLength={MAX_TITLE_LENGTH}
+                                  ref={editTextareaRef}
+                                  rows={3}
+                                  maxLength={
+                                    MAX_TITLE_LENGTH + 1 + MAX_NOTES_LENGTH
+                                  }
+                                  placeholder="Judul — Shift+Enter untuk keterangan"
                                   value={editingDraft.text}
-                                  onChange={(e) =>
+                                  onChange={(e) => {
+                                    const el = e.currentTarget;
+                                    el.style.height = "auto";
+                                    el.style.height = `${Math.max(54, Math.min(el.scrollHeight, 180))}px`;
                                     onEditingDraftChange({
                                       taskId: task.id,
                                       text: e.target.value,
-                                    })
-                                  }
+                                    });
+                                  }}
                                   onKeyDown={(e) => {
                                     if (
                                       e.key === "Enter" &&
+                                      !e.shiftKey &&
                                       !e.nativeEvent.isComposing
                                     ) {
                                       e.preventDefault();
-                                      void commitInlineEdit(task, false);
+                                      void commitInlineEdit(task, true);
                                     }
                                   }}
                                   onBlur={() =>
-                                    void commitInlineEdit(task, false)
+                                    void commitInlineEdit(task, true)
                                   }
-                                  className="w-full select-text rounded bg-[#1e1f22]/12 px-1.5 py-0.5 text-[11.5px] font-semibold leading-tight text-[#1e1f22] outline-none focus-visible:ring-1 focus-visible:ring-[#1e1f22]"
+                                  className="w-full resize-none select-text rounded-lg bg-[#1e1f22]/12 px-2 py-1.5 text-[11.5px] leading-snug text-[#1e1f22] outline-none focus-visible:ring-1 focus-visible:ring-[#1e1f22]"
                                 />
                               </div>
                             ) : (
-                              <span
-                                className={`min-w-0 flex-1 text-[11.5px] font-semibold leading-tight text-[#1e1f22] ${
-                                  task.completed ? "line-through" : ""
-                                }`}
-                              >
-                                {task.title}
-                              </span>
+                              <div className="min-w-0 flex-1">
+                                <span
+                                  className={`block text-[11.5px] font-semibold leading-tight text-[#1e1f22] ${
+                                    task.completed ? "line-through" : ""
+                                  }`}
+                                >
+                                  {task.title}
+                                </span>
+                                {hasNotesText && (
+                                  <p
+                                    className={`mt-0.5 whitespace-pre-wrap break-words text-[10.5px] font-normal leading-snug text-[#1e1f22]/80 ${
+                                      expandedSubtaskIds.has(task.id)
+                                        ? ""
+                                        : "line-clamp-2"
+                                    } ${
+                                      isArranging ? "select-none" : "select-text"
+                                    } ${
+                                      task.completed
+                                        ? "line-through opacity-75"
+                                        : ""
+                                    }`}
+                                  >
+                                    {isArranging
+                                      ? task.notes ?? ""
+                                      : renderLinkedText(task.notes ?? "")}
+                                  </p>
+                                )}
+                              </div>
                             )}
                         </div>
 

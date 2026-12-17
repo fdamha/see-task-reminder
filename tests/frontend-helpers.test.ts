@@ -30,6 +30,7 @@ import {
   getTaskCardColorHex,
   getTaskCurrentPreviousId,
   hasActiveDraftOrTyping,
+  isNoteTask,
   MAX_NOTES_LENGTH,
   MAX_TITLE_LENGTH,
   mergeAllTabOrder,
@@ -1776,6 +1777,18 @@ describe("move & reorder helpers", () => {
   });
 });
 
+describe("isNoteTask", () => {
+  it("returns true only when notes is non-empty after trim and dueDate is absent", () => {
+    assert.equal(isNoteTask({ notes: "Detail catatan", dueDate: null }), true);
+    assert.equal(
+      isNoteTask({ notes: "Keterangan", dueDate: "2026-12-01" }),
+      false
+    );
+    assert.equal(isNoteTask({ notes: null, dueDate: null }), false);
+    assert.equal(isNoteTask({ notes: "   \n  ", dueDate: null }), false);
+  });
+});
+
 describe("bento layout helpers", () => {
   it("clampCardLayout clamps colSpan and rowSpan to 1..2", () => {
     assert.deepEqual(clampCardLayout({ colSpan: 0, rowSpan: -2 }), {
@@ -1793,12 +1806,25 @@ describe("bento layout helpers", () => {
   });
 
   it("getEffectiveCardLayout resolves per-tab overrides and falls back to G5 defaults", () => {
-    const noteTask = makeTask({ id: "n1", notes: "  Detail catatan  " });
+    const noteTask = makeTask({
+      id: "n1",
+      notes: "  Detail catatan  ",
+      dueDate: null,
+    });
+    const todoWithNotesAndDue = makeTask({
+      id: "t-notes-due",
+      notes: "  Keterangan tugas  ",
+      dueDate: "2026-12-01",
+    });
     const emptyNoteTodo = makeTask({ id: "t1", notes: "   " });
     const plainTodo = makeTask({ id: "t2", notes: null });
 
     assert.deepEqual(getEffectiveCardLayout(noteTask, "all"), {
       colSpan: 2,
+      rowSpan: 1,
+    });
+    assert.deepEqual(getEffectiveCardLayout(todoWithNotesAndDue, "all"), {
+      colSpan: 1,
       rowSpan: 1,
     });
     assert.deepEqual(getEffectiveCardLayout(emptyNoteTodo, "all"), {
