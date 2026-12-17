@@ -3,6 +3,13 @@
 @layer base {
   :root {
     --tab-tint-alpha: 16%;
+    --motion-fast: 120ms;
+    --motion-base: 180ms;
+    --motion-panel-open: 210ms;
+    --motion-panel-close: 160ms;
+    --motion-card-in: 160ms;
+    --ease-enter: cubic-bezier(0.2, 0, 0, 1);
+    --ease-exit: cubic-bezier(0.4, 0, 1, 1);
   }
 
   html,
@@ -43,20 +50,23 @@
 
 @keyframes notch-hover-sheen {
   0% {
-    background-position: 0% 0%;
+    transform: translate3d(0, 0%, 0);
   }
   50% {
-    background-position: 0% 100%;
+    transform: translate3d(0, 92%, 0);
   }
   100% {
-    background-position: 0% 0%;
+    transform: translate3d(0, 0%, 0);
   }
 }
 
 .notch-button::before {
   content: "";
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 52%;
   border-radius: 14px 0 0 14px;
   pointer-events: none;
   opacity: 0;
@@ -68,22 +78,20 @@
     rgba(167, 227, 214, 0.07) 62%,
     rgba(236, 236, 232, 0) 100%
   );
-  background-size: 100% 240%;
-  background-position: 0% 0%;
-  transition: opacity 200ms ease;
+  transition: opacity var(--motion-base) ease;
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .notch-button:not(.notch-focus-mode):not(.notch-dragging):hover::before {
     opacity: 1;
-    will-change: background-position, opacity;
+    will-change: transform, opacity;
     animation: notch-hover-sheen 2.4s ease-in-out infinite;
   }
 }
 
 .notch-focus-mode {
   opacity: 0.48;
-  transition: opacity 180ms ease;
+  transition: opacity var(--motion-base) ease;
 }
 
 .notch-focus-mode:hover,
@@ -118,64 +126,72 @@
 
 @keyframes bentoItemHighlight {
   0% {
-    box-shadow: inset 0 0 0 2px #1e1f22;
+    opacity: 1;
   }
   100% {
-    box-shadow: inset 0 0 0 0 transparent;
+    opacity: 0;
   }
 }
 
 .bento-item-highlight {
+  position: relative;
+}
+
+.bento-item-highlight::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid #1e1f22;
+  border-radius: inherit;
+  pointer-events: none;
   animation: bentoItemHighlight 1.8s ease-out forwards;
 }
 
 @keyframes sidebar-morph-open {
   from {
     opacity: 0;
-    transform: translate3d(14px, 0, 0) scale(0.96);
+    transform: translate3d(12px, 0, 0);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 @keyframes sidebar-morph-close {
   from {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
   to {
     opacity: 0;
-    transform: translate3d(14px, 0, 0) scale(0.96);
+    transform: translate3d(10px, 0, 0);
   }
 }
 
 .sidebar-morph-open {
-  transform-origin: right center;
   will-change: transform, opacity;
-  animation: sidebar-morph-open 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: sidebar-morph-open var(--motion-panel-open) var(--ease-enter) forwards;
 }
 
 .sidebar-morph-closing {
-  transform-origin: right center;
   will-change: transform, opacity;
-  animation: sidebar-morph-close 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: sidebar-morph-close var(--motion-panel-close) var(--ease-exit) forwards;
 }
 
 @keyframes bentoItemIn {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.975);
+    transform: translate3d(0, 6px, 0);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 .bento-item-in {
-  animation: bentoItemIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: bentoItemIn var(--motion-card-in) var(--ease-enter) both;
 }
 
 @keyframes bento-wiggle {
@@ -209,7 +225,7 @@
 }
 
 .undo-toast-in {
-  animation: undoToastIn 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: undoToastIn var(--motion-base) var(--ease-enter) both;
 }
 
 @keyframes undoCountdown {
@@ -247,7 +263,7 @@
 }
 
 .subtask-ring-pop {
-  animation: subtaskRingPop 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: subtaskRingPop 200ms var(--ease-enter) both;
 }
 
 @keyframes chipFadeIn {
@@ -262,7 +278,7 @@
 }
 
 .chip-fade-in {
-  animation: chipFadeIn 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: chipFadeIn var(--motion-base) var(--ease-enter) both;
 }
 
 @keyframes popoverIn {
@@ -277,8 +293,9 @@
 }
 
 .palette-in,
-.datepicker-in {
-  animation: popoverIn 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+.datepicker-in,
+.popover-in {
+  animation: popoverIn 160ms var(--ease-enter) both;
 }
 
 @keyframes allDoneCheck {
@@ -297,7 +314,7 @@
 }
 
 .all-done-check {
-  animation: allDoneCheck 280ms ease-out forwards;
+  animation: allDoneCheck 220ms ease-out forwards;
 }
 
 .swipe-card-snap {

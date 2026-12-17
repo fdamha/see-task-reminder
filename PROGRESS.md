@@ -4,7 +4,7 @@ Update this file at the end of every execution session so the next agent (Antigr
 
 ## Current Status
 - **Active Phase:** Phase 13 — UI relayout, animation & theme (Phase 12 treated as done by user); current release `v0.4.2` (tag push pending approval)
-- **Next Action:** user manual QA of 13.M2/K1/4a (blur-close animation, connected tab, header), then 13.M1 (atomic window resize) -> 13.4b (size glyph + card overlay) -> 13.M3 (motion) -> 13.1+ (tokens/theme)
+- **Next Action:** user manual QA of 13.M2/K1/4a (blur-close animation, connected tab, header), then 13.1+ (tokens/fonts, theme, component migration)
 
 ## Environment Check (Last Verified)
 - `git`: installed (`2.56.0`) — repo initialized with `.gitignore` and initial commit (`2bb4709`)
@@ -101,7 +101,10 @@ Update this file at the end of every execution session so the next agent (Antigr
 - [x] 13.M2 Animated close on blur/outside-click/hotkey: `sidebar-will-close` handshake, `confirm/cancel_animated_collapse(seq)`, 260ms Rust fallback, tray debounce 320ms
 - [x] 13.K1 Category row: connected flat active tab + static 56px tint zone (`--tab-tint-alpha` 16%), Focus strip above categories (hidden in Arrange mode), real overflow detection, active tab auto-scroll
 - [x] 13.4a Header icon-first: sync indicator icon (click = refresh), `✓ N` pill, Search/Pin/Close buttons
-- [ ] 13.M1 Atomic Win32 resize + no double-resize; 13.4b size glyph + card overlay; 13.M3 motion; 13.1 tokens/fonts; 13.2 theme; 13.3 component migration; 13.4 cleanup
+- [x] 13.M1 Atomic `SetWindowPos` for dock/QC geometry (fallback to old path), `set_panel_height` skips <4px changes (`cf6dbd5`)
+- [x] 13.4b `CardSizeGlyph` icons, card overlay reduced to star + `⋯` menu, icon micro badges, SVG `+ < > ×`
+- [x] 13.M3 Motion tokens, no `scale` in open/close/card-in, panel close 160ms (`CLOSE_MORPH_DURATION_MS`=160), stagger max 5, box-shadow/background-position animations replaced by opacity/transform, popover-in on menus
+- [ ] 13.1 tokens/fonts; 13.2 theme (Terang/Gelap); 13.3 component migration; 13.4 cleanup
 
 ## Handoff Log
 - **2026-11-28:** Locked full specification via `/grill-me`, documented modular architecture in `rangkuman diskusi.md`, and created cross-agent docs (`AGENTS.md`, `CLAUDE.md`, `PROGRESS.md`).
@@ -175,3 +178,4 @@ Update this file at the end of every execution session so the next agent (Antigr
 - **2026-12-17:** Phase 12 (v0.5.0 work, version NOT bumped) via orchestrator-executor (agy `gemini-4-hydrogen-medium`): 12.0 spec, 12.1 subtask double-click fix (deferred 300ms card expand; root cause = layout shift between clicks), 12.2 To-Do notes (`isNoteTask`, unified edit textarea). Review (ponytail-review + code-review Standards/Spec, Claude reviewers) fixes: `createDeferredAction.flush` so rapid clicks on two cards keep both expands, `DEVELOPMENT.md` wording sync. Verified `cargo test` (114/114), `npm test` (76/76), `npm run build`. Not verified: real Tauri window double-click, offline notes edit. Next: manual QA, then bump `0.5.0`.
 - **2026-12-17:** Card size now stays fixed when notes are added/removed via edit (`getLayoutToLockOnNotesChange` + `commitInlineEdit` saves the pre-edit layout first; `ProjectList.tsx`, `tauriApi.ts`, 2 tests). Verified `cargo test` (114/114), `npm test` (78/78), `npm run build`. Not verified in real app: possible brief width flicker if the update response lands before the queued layout save.
 - **2026-12-17:** Phase 13 started via orchestrator-executor (3 parallel agy runs on disjoint files: neon-medium for M2 and K1, hydrogen-medium for header). Commits `1fedcb1` (M2), `954e2f2` (K1), `11bb2fe` (header). Orchestrator added `StatusBar` palette wiring and F8 re-measure on starred count in `App.tsx`. Verified `cargo test` (117/117), `npm test` (79/79), `npm run build`. Also earlier today: text fades (`.fade-text`/`.fade-x`), shortened Quick Capture placeholder, compact `✓ N`. Reviewed by orchestrator (Claude) diff read; ponytail-review/code-review with a different-family reviewer NOT yet run. NOT verified: real-window QA (blur close with CAD focus, Pin race, connected tab at 125/150% DPI, dark-only tint).
+- **2026-12-17:** Phase 13 M1 (`cf6dbd5`), 4b (`657de22`), M3 (motion, this commit). Rust fallback timer (260ms) still > CSS close 160ms. `cargo test` 119/119, `npm test` 79/79, build OK. NOT verified: visual QA of all animations, real-window Win32 resize at 125/150% DPI, ponytail-review/code-review by different-family reviewer.

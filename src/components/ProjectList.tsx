@@ -140,7 +140,7 @@ const COLOR_LABELS: Record<ProjectColorId, string> = {
 const ALL_CATEGORY_FILL = "#d9e3ac";
 const COMPLETED_CATEGORY_FILL = "#cfd4dc";
 const PARENT_COMPLETE_CHIP_MS = 4000;
-const STAGGER_RESET_MS = 460;
+const STAGGER_RESET_MS = 260;
 const SWIPE_SNAP_BACK_MS = 220;
 const FLIP_DURATION_MS = 240;
 const FLIP_CLEANUP_MS = 280;
@@ -3266,7 +3266,7 @@ export function ProjectList({
             const isStarred = !task.completed && starredIdSet.has(task.id);
             const isNewlyAdded = recentAddedTaskId === task.id;
             const shouldAnimate = !isFocusMode && (isStaggerActive || isNewlyAdded);
-            const delayMs = isStaggerActive ? Math.min(idx, 6) * 28 : 0;
+            const delayMs = isStaggerActive && idx < 5 ? idx * 14 : 0;
             const subtasks = subtasksByParent.get(task.id) ?? [];
             const isHighlighted =
               highlightedTaskIds.has(task.id) ||
@@ -3863,7 +3863,9 @@ export function ProjectList({
           role="menu"
           aria-label={`Aksi untuk ${contextTask.title}`}
           style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
-          className="fixed z-50 min-w-[168px] rounded-xl border border-white/10 bg-[#27292e] p-1 text-xs text-[#ecece8]"
+          className={`fixed z-50 min-w-[168px] rounded-xl border border-white/10 bg-[#27292e] p-1 text-xs text-[#ecece8] ${
+            !isFocusMode ? "popover-in" : ""
+          }`}
         >
           <button
             type="button"
@@ -4249,7 +4251,9 @@ export function ProjectList({
             left: `${createCategoryPopover.x}px`,
             top: `${createCategoryPopover.y}px`,
           }}
-          className="fixed z-50 w-[220px] rounded-xl border border-white/10 bg-[#27292e] p-2.5 text-xs text-[#ecece8]"
+          className={`fixed z-50 w-[220px] rounded-xl border border-white/10 bg-[#27292e] p-2.5 text-xs text-[#ecece8] ${
+            !isFocusMode ? "popover-in" : ""
+          }`}
         >
           <form
             onSubmit={(event) => {
@@ -4340,7 +4344,9 @@ export function ProjectList({
             role="dialog"
             aria-label={`Opsi kategori ${colorTargetMeta.project.title}`}
             style={{ left: `${colorPopover.x}px`, top: `${colorPopover.y}px` }}
-            className="fixed z-50 flex w-[180px] flex-col gap-2 rounded-xl border border-white/10 bg-[#27292e] p-2"
+            className={`fixed z-50 flex w-[180px] flex-col gap-2 rounded-xl border border-white/10 bg-[#27292e] p-2 ${
+              !isFocusMode ? "popover-in" : ""
+            }`}
           >
             <div className="flex items-center justify-between gap-1.5">
               {PROJECT_COLOR_IDS.map((colorId) => {
@@ -4443,7 +4449,9 @@ export function ProjectList({
             role="menu"
             aria-label={`Pindah posisi atau kategori ${moveMenuTask.title}`}
             style={{ left: `${moveMenu.x}px`, top: `${moveMenu.y}px` }}
-            className="fixed z-50 max-h-[220px] w-[184px] overflow-y-auto rounded-xl border border-white/10 bg-[#27292e] p-1 text-xs text-[#ecece8]"
+            className={`fixed z-50 max-h-[220px] w-[184px] overflow-y-auto rounded-xl border border-white/10 bg-[#27292e] p-1 text-xs text-[#ecece8] ${
+              !isFocusMode ? "popover-in" : ""
+            }`}
           >
             <button
               type="button"
