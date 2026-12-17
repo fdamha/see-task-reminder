@@ -107,6 +107,8 @@ Update this file at the end of every execution session so the next agent (Antigr
 - [x] 13.1 Role-based colour tokens + `@theme inline` in `App.css` (Gelap = current values, Terang = `DESIGN.md`); contract in `agent_analysis/2026-12-17_fase13-tema/kontrak-token.md`. Local fonts bundled in `src/assets/fonts/` (Poppins 500/600, Inter 400/500/600 latin woff2 + licences, from @fontsource, user-approved download); body uses Inter, Poppins available as `font-display` but not applied yet.
 - [x] 13.2 Theme mode (system/light/dark): `themeMode` in `cache.json`, `set_theme_mode` + tray submenu, `theme-mode-changed`, `data-theme` + matchMedia + localStorage anti-flash hint, Ctrl+K actions
 - [x] 13.3 Components migrated to role classes (StatusBar, QuickAdd, CommandPalette, ProjectList, App toast/notch `#0a0a0a`)
+- [x] 13.K2 Category tabs: free scroll (no limit), active tab becomes a detached pill when <26px from the left edge (`isTabDocked`, 4px hysteresis), uniform 6px gaps, fillet 10px (`--tab-fillet`), feed corner 16px (`--feed-corner`), wheel scrolls the row horizontally; undo toast contrast, centered QuickAdd placeholder, dead-space trims
+- [x] 13.M4 Animated adaptive panel height (180ms ease-out cubic, Rust tween with generation counter), `set_panel_height(logicalHeight, animate)`, auto-remeasure on content changes (Mutation/ResizeObserver, value dedupe), no card entrance replay on category switch
 - [ ] 13.4 cleanup: leftover hex in `ProjectList.tsx`/`App.tsx` (intentional pastel/notch hex remain), light-theme visual QA
 
 ## Handoff Log
