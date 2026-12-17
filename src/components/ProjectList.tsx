@@ -2948,7 +2948,7 @@ export function ProjectList({
                 "--tab-bg": ALL_CATEGORY_FILL,
               } as CSSProperties
             }
-            className={`relative flex min-w-max flex-1 scroll-mx-4 items-center justify-center px-3 transition focus-visible:outline-2 focus-visible:outline-on-card focus-visible:-outline-offset-2 ${
+            className={`relative flex min-w-max flex-1 scroll-mx-6 items-center justify-center px-3 transition focus-visible:outline-2 focus-visible:outline-on-card focus-visible:-outline-offset-2 ${
               activeCategory === "all"
                 ? "category-tab-active category-tab-active-edge-left h-9 rounded-t-xl rounded-b-none pb-1 font-semibold"
                 : "mb-1 h-8 rounded-xl font-semibold opacity-70 hover:opacity-95"
@@ -2989,9 +2989,9 @@ export function ProjectList({
                 }
                 className={`${
                   isActive && !isDropTarget
-                    ? "sticky left-3 category-tab-sticky"
+                    ? "sticky left-6 category-tab-sticky"
                     : "relative"
-                } flex min-w-max flex-1 scroll-mx-4 items-center justify-center px-3 transition focus-visible:outline-2 focus-visible:outline-on-card focus-visible:-outline-offset-2 ${
+                } flex min-w-max flex-1 scroll-mx-6 items-center justify-center px-3 transition focus-visible:outline-2 focus-visible:outline-on-card focus-visible:-outline-offset-2 ${
                   isDropTarget
                     ? "mb-1 h-8 rounded-xl font-semibold opacity-100 ring-2 ring-ink ring-offset-2 ring-offset-canvas outline-2 outline-dashed outline-on-card -outline-offset-3"
                     : isActive
@@ -3082,8 +3082,8 @@ export function ProjectList({
             activeCategory === "all"
               ? "rounded-tl-none rounded-tr-xl"
               : activeCategory === "completed"
-                ? "rounded-tl-none rounded-tr-none"
-                : "rounded-tl-none rounded-tr-xl"
+                ? "rounded-tl-xl rounded-tr-none"
+                : "rounded-t-xl"
           }`}
         />
 
