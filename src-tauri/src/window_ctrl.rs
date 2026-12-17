@@ -317,9 +317,14 @@ impl WindowCtrlState {
     /// While a close is pending the window is not resized, but the requested height is kept
     /// so a cancelled close restores to it. Returns true when the request was deferred.
     fn defer_height_during_close(&self, logical_height: f64) -> bool {
-        if !self.has_any_pending_close() {
+        let guard = self
+            .pending_close
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if guard.is_none() {
             return false;
         }
+        // Held across the store so a concurrent cancel cannot restore a stale height.
         self.set_expanded_height_logical(Some(logical_height));
         true
     }

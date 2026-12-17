@@ -1341,21 +1341,27 @@ export function ProjectList({
 
   // Card menu a11y: focus first item on open, return focus to the trigger on close (Escape is global in App.tsx).
   const contextMenuTaskId = contextMenu?.taskId ?? null;
+  const menuTriggerRef = useRef<Element | null>(null);
   useEffect(() => {
     if (!contextMenuTaskId) {
       return;
     }
-    const trigger = document.activeElement;
+    // Re-opening on another card keeps the original trigger (focus is inside the old menu).
+    const active = document.activeElement;
+    if (!contextMenuRef.current?.contains(active)) {
+      menuTriggerRef.current = active;
+    }
     contextMenuRef.current
       ?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')
       ?.focus();
     return () => {
       requestAnimationFrame(() => {
-        const active = document.activeElement;
+        const now = document.activeElement;
+        const trigger = menuTriggerRef.current;
         if (
           trigger instanceof HTMLElement &&
           trigger.isConnected &&
-          (!active || active === document.body)
+          (!now || now === document.body)
         ) {
           trigger.focus();
         }
