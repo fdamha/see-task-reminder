@@ -11,6 +11,7 @@ import {
 import {
   buildCalendarMonthGrid,
   CARD_LAYOUT_PRESETS,
+  clampCategoryScrollLeft,
   clampTaskText,
   computeAdjacentReorderTarget,
   computeMoveTargetForCardDrop,
@@ -139,6 +140,7 @@ const COLOR_LABELS: Record<ProjectColorId, string> = {
 
 const ALL_CATEGORY_FILL = "#d9e3ac";
 const COMPLETED_CATEGORY_FILL = "#cfd4dc";
+const ACTIVE_TAB_MIN_LEFT_GAP_PX = 24;
 const PARENT_COMPLETE_CHIP_MS = 4000;
 const STAGGER_RESET_MS = 260;
 const SWIPE_SNAP_BACK_MS = 220;
@@ -2821,16 +2823,59 @@ export function ProjectList({
     if (!el) {
       return;
     }
+    const getActiveNonAllChip = (): HTMLElement | null => {
+      if (activeCategory === "all") {
+        return null;
+      }
+      return (
+        Array.from(
+          el.querySelectorAll<HTMLElement>("[data-category-tab]")
+        ).find((node) => node.dataset.categoryTab === activeCategory) ?? null
+      );
+    };
     const handleWheel = (event: WheelEvent) => {
       if (el.scrollWidth <= el.clientWidth || event.deltaY === 0) {
         return;
       }
       event.preventDefault();
-      el.scrollLeft += event.deltaY;
+      const target = el.scrollLeft + event.deltaY;
+      const activeChip = getActiveNonAllChip();
+      const activeChipLeftAtTarget = activeChip
+        ? activeChip.getBoundingClientRect().left -
+          el.getBoundingClientRect().left +
+          (el.scrollLeft - target)
+        : null;
+      const clamped = clampCategoryScrollLeft(
+        target,
+        activeChipLeftAtTarget,
+        ACTIVE_TAB_MIN_LEFT_GAP_PX
+      );
+      el.scrollTo({ left: clamped, behavior: "auto" });
+    };
+    const handleScroll = () => {
+      const activeChip = getActiveNonAllChip();
+      if (!activeChip) {
+        return;
+      }
+      const chipLeftNow =
+        activeChip.getBoundingClientRect().left -
+        el.getBoundingClientRect().left;
+      const clamped = clampCategoryScrollLeft(
+        el.scrollLeft,
+        chipLeftNow,
+        ACTIVE_TAB_MIN_LEFT_GAP_PX
+      );
+      if (clamped < el.scrollLeft - 0.5) {
+        el.scrollTo({ left: clamped, behavior: "instant" });
+      }
     };
     el.addEventListener("wheel", handleWheel, { passive: false });
-    return () => el.removeEventListener("wheel", handleWheel);
-  }, []);
+    el.addEventListener("scroll", handleScroll, { passive: true });
+    return () => {
+      el.removeEventListener("wheel", handleWheel);
+      el.removeEventListener("scroll", handleScroll);
+    };
+  }, [activeCategory]);
 
   useEffect(() => {
     const container = categoryScrollRef.current;
@@ -2987,11 +3032,7 @@ export function ProjectList({
                     "--tab-bg": fill,
                   } as CSSProperties
                 }
-                className={`${
-                  isActive && !isDropTarget
-                    ? "sticky left-6 category-tab-sticky"
-                    : "relative"
-                } flex min-w-max flex-1 scroll-mx-6 items-center justify-center px-3 transition focus-visible:outline-2 focus-visible:outline-on-card focus-visible:-outline-offset-2 ${
+                className={`relative flex min-w-max flex-1 scroll-mx-6 items-center justify-center px-3 transition focus-visible:outline-2 focus-visible:outline-on-card focus-visible:-outline-offset-2 ${
                   isDropTarget
                     ? "mb-1 h-8 rounded-xl font-semibold opacity-100 ring-2 ring-ink ring-offset-2 ring-offset-canvas outline-2 outline-dashed outline-on-card -outline-offset-3"
                     : isActive

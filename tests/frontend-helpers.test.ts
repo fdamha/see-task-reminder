@@ -4,6 +4,7 @@ import {
   applyMoveTaskToList,
   buildCalendarMonthGrid,
   clampCardLayout,
+  clampCategoryScrollLeft,
   clampTaskText,
   computeAdjacentReorderTarget,
   computeMoveTargetForCardDrop,
@@ -2146,5 +2147,24 @@ describe("resolveTheme", () => {
     assert.equal(resolveTheme("dark", false), "dark");
     assert.equal(resolveTheme("system", true), "dark");
     assert.equal(resolveTheme("system", false), "light");
+  });
+});
+
+describe("clampCategoryScrollLeft", () => {
+  it("returns target when activeChipLeftAtTarget is null (Semua or no active chip)", () => {
+    assert.equal(clampCategoryScrollLeft(120, null, 24), 120);
+    assert.equal(clampCategoryScrollLeft(0, null, 24), 0);
+    assert.equal(clampCategoryScrollLeft(-15, null, 24), 0);
+  });
+
+  it("keeps target unchanged when active chip stays at or inside minGap", () => {
+    assert.equal(clampCategoryScrollLeft(80, 40, 24), 80);
+    assert.equal(clampCategoryScrollLeft(80, 24, 24), 80);
+  });
+
+  it("clamps scroll target when active chip would cross minGap and floors at 0", () => {
+    assert.equal(clampCategoryScrollLeft(100, 10, 24), 86);
+    assert.equal(clampCategoryScrollLeft(100, -20, 24), 56);
+    assert.equal(clampCategoryScrollLeft(10, 5, 24), 0);
   });
 });

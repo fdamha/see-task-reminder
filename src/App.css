@@ -513,11 +513,6 @@
   z-index: 10;
 }
 
-.category-tab-active.category-tab-sticky {
-  position: sticky;
-  left: 24px;
-}
-
 .category-tab-active::before,
 .category-tab-active::after {
   content: "";

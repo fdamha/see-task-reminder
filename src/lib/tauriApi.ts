@@ -48,6 +48,18 @@ export function createDeferredAction(delayMs: number): {
   };
 }
 
+export function clampCategoryScrollLeft(
+  target: number,
+  activeChipLeftAtTarget: number | null,
+  minGap: number
+): number {
+  const safeTarget = Math.max(0, target);
+  if (activeChipLeftAtTarget === null || activeChipLeftAtTarget >= minGap) {
+    return safeTarget;
+  }
+  return Math.max(0, target - (minGap - activeChipLeftAtTarget));
+}
+
 export function clampTaskText(
   title: string,
   notes: string | null = null
