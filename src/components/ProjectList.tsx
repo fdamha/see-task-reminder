@@ -2933,7 +2933,7 @@ export function ProjectList({
       >
         <div
           ref={categoryScrollRef}
-          className="category-scroll fade-x flex min-w-0 flex-1 items-end gap-1.5 overflow-x-auto pt-[3px] pr-5 pl-0"
+          className="category-scroll fade-x-both flex min-w-0 flex-1 items-end gap-1.5 overflow-x-auto pt-[3px] pr-5 pl-0"
         >
           <button
             type="button"

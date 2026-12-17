@@ -1,6 +1,47 @@
 @import "tailwindcss";
 
+@font-face {
+  font-family: "Poppins";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./assets/fonts/poppins-latin-500-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Poppins";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./assets/fonts/poppins-latin-600-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./assets/fonts/inter-latin-400-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./assets/fonts/inter-latin-500-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./assets/fonts/inter-latin-600-normal.woff2") format("woff2");
+}
+
 @theme inline {
+  --font-display: Poppins, Inter, "Segoe UI", sans-serif;
   --color-canvas: var(--canvas);
   --color-surface: var(--surface);
   --color-popover: var(--popover);
@@ -112,7 +153,7 @@
     padding: 0;
     height: 100%;
     overflow: hidden;
-    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
   }
 
   button:not(:disabled),
@@ -551,8 +592,32 @@
   }
 }
 
+@keyframes fade-edge-both-20 {
+  0% {
+    mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+  }
+  1%,
+  99% {
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      #000 20px,
+      #000 calc(100% - 20px),
+      transparent
+    );
+  }
+  100% {
+    mask-image: linear-gradient(to right, transparent, #000 20px);
+  }
+}
+
 .fade-x {
   animation: fade-edge-20 linear both;
+  animation-timeline: scroll(self inline);
+}
+
+.fade-x-both {
+  animation: fade-edge-both-20 linear both;
   animation-timeline: scroll(self inline);
 }
 
@@ -565,7 +630,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *:not(.fade-text):not(.fade-x),
+  *:not(.fade-text):not(.fade-x):not(.fade-x-both),
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
