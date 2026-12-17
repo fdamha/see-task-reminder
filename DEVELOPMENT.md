@@ -1,6 +1,6 @@
 # Spesifikasi & Peta Jalan Proyek: Windows Edge-Docked Task Sidebar
 
-> **Status Terkini:** Fase 1–11.3 selesai (`v0.4.0` menunggu perbaikan `11.4a–11.4c` sebelum push & tag — lihat [`PROGRESS.md`](PROGRESS.md) untuk daftar centang detail & catatan langkah manual opsional).
+> **Status Terkini:** Fase 1–11 selesai, versi saat ini `v0.4.2`. Fase 12 (`v0.5.0`: subtask & keterangan) sedang dikerjakan — lihat [`PROGRESS.md`](PROGRESS.md) untuk daftar centang detail & catatan langkah manual opsional.
 
 ## 1. Ringkasan Konsep & Arsitektur
 * **Tujuan Utama:** Aplikasi pendamping di Windows yang tersembunyi di tepi layar (*edge-docked sidebar*) untuk mengatasi kebiasaan lupa tugas harian tanpa memakan ruang layar kerja.
@@ -51,8 +51,8 @@
   * Jika jumlah Google Task Lists **> 3**, baris kategori mendukung **scroll horizontal nyaman** (`overflow-x-auto` + konversi *mouse wheel* vertikal `onWheel` ke `scrollLeft += deltaY`), sedangkan **tombol pipih `Completed Task` (ikon centang saja) tetap di luar area scroll / menempel di ujung kanan**.
 * **Feed Bento Grid 2 Kolom (Checklist Catatan, Subtask, Inline Edit, Snooze & Auto-Link):**
   * **100% Google Tasks** sebagai *single source of truth*, dengan **warna setiap kartu mengikuti warna kategori/project-nya** agar langsung terbaca di tab `Semua`:
-    * **Kartu Catatan (`Note`, `col-span-2`):** item dengan `notes`. Memiliki **tombol checklist** di kiri atas, label kategori, judul, isi catatan dengan **Auto-Link URL** (`https://`/`http://`, strip tanda baca ujung, buka di browser default via `tauri-plugin-opener` melalui `tauriApi.ts`) serta **Path File Link (F6)** (`X:\...` dan `\\server\...`, path berspasi hanya jika dikutip; aksi **hanya *reveal* di Explorer** lewat `revealItemInDir`, tidak pernah membuka/menjalankan file), **subtasks interaktif** (lingkaran = toggle selesai, teks judul = double-click edit, tombol `×` hapus satuan saat hover/focus), serta tombol lingkaran solid `Copy` dan `Trash` saat hover/focus.
-    * **Kartu To-Do (`Task`, `col-span-1`):** item tanpa `notes`. Memiliki checklist + judul + **subtasks interaktif** + badge tanggal ringkas (`Hari ini`/`Terlewat`) + label kategori, serta tombol `Trash` saat hover/focus.
+    * **Kartu Catatan (`Note`, `col-span-2`):** item dengan `notes` **dan tanpa `dueDate`** (aturan klasifikasi diubah di Fase 12, lihat 12.0). Memiliki **tombol checklist** di kiri atas, label kategori, judul, isi catatan dengan **Auto-Link URL** (`https://`/`http://`, strip tanda baca ujung, buka di browser default via `tauri-plugin-opener` melalui `tauriApi.ts`) serta **Path File Link (F6)** (`X:\...` dan `\\server\...`, path berspasi hanya jika dikutip; aksi **hanya *reveal* di Explorer** lewat `revealItemInDir`, tidak pernah membuka/menjalankan file), **subtasks interaktif** (lingkaran = toggle selesai, teks judul = double-click edit, tombol `×` hapus satuan saat hover/focus), serta tombol lingkaran solid `Copy` dan `Trash` saat hover/focus.
+    * **Kartu To-Do (`Task`, `col-span-1`):** item tanpa `notes`, **atau dengan `notes` tetapi punya `dueDate`** (keterangan tampil 2 baris, bisa di-expand; Fase 12). Memiliki checklist + judul + **subtasks interaktif** + badge tanggal ringkas (`Hari ini`/`Terlewat`) + label kategori, serta tombol `Trash` saat hover/focus.
   * **Right-Click Context Menu, Snooze (F4), Inline Subtask & Inline Edit Cepat:**
     * Klik kanan pada kartu membuka menu aksi cepat (*Tandai Selesai / Kembalikan*, *Edit*, **Snooze**: *Hari ini* / *Besok* / *Senin depan* / *Tanpa tanggal* khusus kartu Catatan & To-Do bukan subtask via `update_task.due`, *Tambah Subtask*, *Salin Teks*, *Hapus*).
     * **Inline Edit Cepat:** *double-click* pada kartu Catatan, To-Do, atau judul Subtask (handler `dblclick` mengabaikan target `a, button, input, textarea`) atau klik kanan → *Edit* membuka editor inline. Catatan memakai **1 `<textarea>` menyatu** (baris 1 = judul, sisanya = `notes` — **jangan** pakai `parseNoteQuickAdd`), `Enter` simpan, `Shift+Enter` baris baru, *blur* simpan jika berubah, hanya `Esc` yang membuang. Semantik `notes`: `None` = jangan sentuh, `""` = hapus (Note → To-Do); jangan kirim `status`; tunda sync selama editor terbuka; 404 saat edit online → hapus lokal + beri tahu. Batas input `maxLength`: judul **1024**, notes **8192**.
@@ -122,7 +122,7 @@ src/
 
 ---
 
-## 5. Peta Jalan Pengerjaan (8 Fase Bertahap)
+## 5. Peta Jalan Pengerjaan (Fase Bertahap)
 
 ### Fase 1: Google Cloud & MCP Server (Tanpa Coding) — *(Selesai)*
 1. Buat proyek baru di `console.cloud.google.com`.
@@ -263,6 +263,16 @@ src/
 11. **11.4c Tambah Kategori Baru + Google Tasks API** — *(Selesai)* (`google_api.rs`, `storage.rs`, `lib.rs`, `tauriApi.ts`, `ProjectList.tsx`, `App.tsx`):
     - Tambah `create_project(title)` (`POST /users/@me/lists`, online-only, pegang `sync_lock()`, validasi `trim()` tidak kosong & `chars().count() <= 100`, append di akhir `cache.projects` via `add_project_to_cache_in_dir` + unit test Rust).
     - Tambah tombol `+` di luar `categoryScrollRef` (sebelum tombol pipih `Completed`, disabled saat `isOffline`) → popover clamp `368px` (masuk `hasOpenOverlay` untuk Esc Lapis 1, disable saat `isCreating`, pertahankan input bila gagal, panggil `handleSelectCategory(newId)` setelah `applyCache`).
+
+### Fase 12: v0.5.0 — Subtask & Keterangan (`/grill-me`) — *(Berjalan)*
+*Kerjakan satu sub-fitur per commit: 12.0 → 12.1 → 12.2. Versi tidak dibump sampai user memutuskan.*
+1. **12.0 Spesifikasi (dokumen saja).** Keputusan:
+   - **Klasifikasi baru:** `isNoteTask(task) = notes tidak kosong (trim) && !dueDate`. To-Do Quick-Add selalu punya `dueDate`, Note Quick-Add tidak, jadi pembeda ini tidak butuh field baru di Google Tasks. To-Do yang punya keterangan tetap kartu To-Do (`col-span-1` default), keterangan tampil **2 baris (`line-clamp-2`)** dan bisa di-expand lewat klik kartu yang sudah ada. Satu helper murni di `tauriApi.ts` dipakai `getEffectiveCardLayout` dan `ProjectList.tsx` (tidak ada lagi `hasNotes` lokal).
+   - **Batasan diketahui:** To-Do tanpa tanggal yang diberi keterangan (atau di-Snooze *Tanpa tanggal* saat sudah punya keterangan) akan tampil sebagai Catatan, karena Google Tasks tidak menyimpan jenis kartu.
+   - **Edit keterangan saat offline** diperbolehkan, last-write-wins lewat `OfflineOp::UpdateTask` seperti edit judul. Batas `MAX_NOTES_LENGTH` (8192) dan edit diblokir selama Arrange Mode.
+   - **Ditunda (tidak dikerjakan di Fase 12):** urut ulang subtask dan pindah induk subtask, karena risiko sinkron offline (urutan `previous`/`parent` pada antrean FIFO).
+2. **12.1 Bugfix double-click subtask membuka edit judul** (`ProjectList.tsx`, `tests/frontend-helpers.test.ts`): handler `onDoubleClick` + `startInlineEdit` pada span subtask sudah ada tetapi tidak pernah berhasil. Diagnosis akar masalah dulu (reproduksi dengan tes), perbaiki akar, tanpa ikon baru, tambah tes regresi.
+3. **12.2 Keterangan pada kartu To-Do** (`ProjectList.tsx`, `tauriApi.ts`, `tests/frontend-helpers.test.ts`): tambah/ubah `notes` To-Do tanpa ikon baru, memakai interaksi kartu yang sudah ada; backend `PATCH` notes sudah ada. Tambah tes untuk `isNoteTask`.
 
 ---
 

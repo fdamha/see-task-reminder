@@ -3,8 +3,8 @@
 Update this file at the end of every execution session so the next agent (Antigravity, Claude Code, Codex) resumes without re-discovering state.
 
 ## Current Status
-- **Active Phase:** Phase 11 (v0.4.0) — 11.1–11.4c complete & reviewed; ready for manual QA before push & tag v0.4.0
-- **Next Action:** Manual desktop QA (drag-reorder, corner resize, subtask Undo + `Ctrl+Z`, create category), then push & tag `v0.4.0`
+- **Active Phase:** Phase 12 (v0.5.0) — subtask & keterangan; current release `v0.4.2` (tag push pending approval)
+- **Next Action:** 12.1 subtask double-click fix, then 12.2 To-Do notes UI
 
 ## Environment Check (Last Verified)
 - `git`: installed (`2.56.0`) — repo initialized with `.gitignore` and initial commit (`2bb4709`)
@@ -91,6 +91,11 @@ Update this file at the end of every execution session so the next agent (Antigr
 - [x] 11.4a Fix drag-reorder & corner resize (`window` pointer listeners to eliminate `lostpointercapture` on DOM reorder + horizontal/vertical drop & resize fixes)
 - [x] 11.4b Subtask delete 4s Undo toast + `Ctrl+Z` panel Undo shortcut (guarded when typing)
 - [x] 11.4c Create category (`POST /users/@me/lists` online-only `create_project` holding `sync_lock()` + `+` button/popover in category bar)
+
+### Phase 12 — v0.5.0: Subtask & Keterangan
+- [x] 12.0 Spec in `DEVELOPMENT.md` (Note = notes && no due; To-Do notes 2-line expandable; offline notes edit LWW; subtask reorder/reparent deferred) + docs synced to v0.4.2
+- [ ] 12.1 Fix subtask double-click edit
+- [ ] 12.2 To-Do notes UI + classification helper tests
 
 ## Handoff Log
 - **2026-11-28:** Locked full specification via `/grill-me`, documented modular architecture in `rangkuman diskusi.md`, and created cross-agent docs (`AGENTS.md`, `CLAUDE.md`, `PROGRESS.md`).
