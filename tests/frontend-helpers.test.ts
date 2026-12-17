@@ -11,6 +11,7 @@ import {
   computeSnoozeDueDate,
   countActiveTasks,
   countCompletedStats,
+  createDeferredAction,
   daysUntilAutoDelete,
   detectExternalTaskChanges,
   didCompleteLastSubtask,
@@ -1958,5 +1959,55 @@ describe("bento layout helpers", () => {
       }),
       true
     );
+  });
+});
+
+describe("createDeferredAction", () => {
+  it("invokes scheduled callback once after delay", (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const deferred = createDeferredAction(300);
+    let calls = 0;
+
+    deferred.schedule(() => {
+      calls += 1;
+    });
+    t.mock.timers.tick(299);
+    assert.equal(calls, 0);
+
+    t.mock.timers.tick(1);
+    assert.equal(calls, 1);
+
+    t.mock.timers.tick(300);
+    assert.equal(calls, 1);
+  });
+
+  it("does not invoke callback if cancelled before delay", (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const deferred = createDeferredAction(300);
+    let calls = 0;
+
+    deferred.schedule(() => {
+      calls += 1;
+    });
+    t.mock.timers.tick(150);
+    deferred.cancel();
+    t.mock.timers.tick(500);
+    assert.equal(calls, 0);
+  });
+
+  it("only invokes the latest callback when scheduled consecutively", (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const deferred = createDeferredAction(300);
+    const invoked: string[] = [];
+
+    deferred.schedule(() => invoked.push("first"));
+    t.mock.timers.tick(100);
+    deferred.schedule(() => invoked.push("second"));
+
+    t.mock.timers.tick(299);
+    assert.deepEqual(invoked, []);
+
+    t.mock.timers.tick(1);
+    assert.deepEqual(invoked, ["second"]);
   });
 });

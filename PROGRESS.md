@@ -4,7 +4,7 @@ Update this file at the end of every execution session so the next agent (Antigr
 
 ## Current Status
 - **Active Phase:** Phase 12 (v0.5.0) — subtask & keterangan; current release `v0.4.2` (tag push pending approval)
-- **Next Action:** 12.1 subtask double-click fix, then 12.2 To-Do notes UI
+- **Next Action:** 12.2 To-Do notes UI
 
 ## Environment Check (Last Verified)
 - `git`: installed (`2.56.0`) — repo initialized with `.gitignore` and initial commit (`2bb4709`)
@@ -94,7 +94,7 @@ Update this file at the end of every execution session so the next agent (Antigr
 
 ### Phase 12 — v0.5.0: Subtask & Keterangan
 - [x] 12.0 Spec in `DEVELOPMENT.md` (Note = notes && no due; To-Do notes 2-line expandable; offline notes edit LWW; subtask reorder/reparent deferred) + docs synced to v0.4.2
-- [ ] 12.1 Fix subtask double-click edit
+- [x] 12.1 Fix subtask double-click edit: root cause = first click expanded subtasks (layout shift) so the 2nd click missed; card-expand toggle now deferred 300ms and cancelled on `dblclick` (`createDeferredAction`, `ProjectList.tsx`, `tauriApi.ts` + 3 tests)
 - [ ] 12.2 To-Do notes UI + classification helper tests
 
 ## Handoff Log

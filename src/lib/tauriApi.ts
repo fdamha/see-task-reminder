@@ -16,6 +16,30 @@ import type {
 export const MAX_TITLE_LENGTH = 1024;
 export const MAX_NOTES_LENGTH = 8192;
 export const MAX_PROJECT_TITLE_LENGTH = 100;
+export const DOUBLE_CLICK_DEFER_MS = 300;
+
+export function createDeferredAction(delayMs: number): {
+  schedule(fn: () => void): void;
+  cancel(): void;
+} {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const cancel = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+  return {
+    schedule(fn: () => void) {
+      cancel();
+      timer = setTimeout(() => {
+        timer = null;
+        fn();
+      }, delayMs);
+    },
+    cancel,
+  };
+}
 
 export function clampTaskText(
   title: string,

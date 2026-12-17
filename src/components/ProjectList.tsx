@@ -15,8 +15,10 @@ import {
   computeMoveTargetForCardDrop,
   computeRowUnit,
   computeSnoozeDueDate,
+  createDeferredAction,
   daysUntilAutoDelete,
   didCompleteLastSubtask,
+  DOUBLE_CLICK_DEFER_MS,
   evaluateSwipeMove,
   exceededPointerSlop,
   formatMonthYearId,
@@ -514,6 +516,10 @@ export function ProjectList({
   });
   const suppressClickTaskIdRef = useRef<string | null>(null);
   const swipeSnapTimerRef = useRef<number | null>(null);
+  const deferredExpandRef = useRef<ReturnType<typeof createDeferredAction> | null>(null);
+  if (!deferredExpandRef.current) {
+    deferredExpandRef.current = createDeferredAction(DOUBLE_CLICK_DEFER_MS);
+  }
   const prevCardRectsRef = useRef<Map<string, { left: number; top: number }>>(
     new Map()
   );
@@ -625,6 +631,7 @@ export function ProjectList({
         window.clearTimeout(swipeSnapTimerRef.current);
         swipeSnapTimerRef.current = null;
       }
+      deferredExpandRef.current?.cancel();
       const activeDrag = dragGestureRef.current;
       dragGestureRef.current = null;
       activeDrag?.detach();
@@ -1693,14 +1700,16 @@ export function ProjectList({
     if (selection && !selection.isCollapsed) {
       return;
     }
-    setExpandedSubtaskIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(taskId)) {
-        next.delete(taskId);
-      } else {
-        next.add(taskId);
-      }
-      return next;
+    deferredExpandRef.current?.schedule(() => {
+      setExpandedSubtaskIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(taskId)) {
+          next.delete(taskId);
+        } else {
+          next.add(taskId);
+        }
+        return next;
+      });
     });
   };
 
@@ -1788,6 +1797,7 @@ export function ProjectList({
                     tabIndex={isArranging ? -1 : 0}
                     aria-label={isArranging ? undefined : `Edit subtask ${sub.title}`}
                     onDoubleClick={(e) => {
+                      deferredExpandRef.current?.cancel();
                       if (isArranging) {
                         return;
                       }
@@ -3235,6 +3245,7 @@ export function ProjectList({
                 }
                 onContextMenu={(e) => openCardContextMenu(e, task.id)}
                 onDoubleClick={(e) => {
+                  deferredExpandRef.current?.cancel();
                   if (!isArranging && !isInteractiveTarget(e.target)) {
                     startInlineEdit(task);
                   }
