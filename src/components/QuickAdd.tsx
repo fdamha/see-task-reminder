@@ -556,8 +556,8 @@ export function QuickAdd({
           onKeyDown={handleKeyDown}
           placeholder={
             mode === "note"
-              ? "Catatan (#kategori, ! bintang, Shift+Enter baris baru)..."
-              : "To-Do (#kategori, besok, ! bintang)..."
+              ? "Catatan · #kategori · ! bintang"
+              : "To-Do · #kategori · besok · !"
           }
           disabled={isDisabled}
           className="min-h-[28px] max-h-[72px] flex-1 resize-none select-text rounded-lg bg-[#16171a] px-2.5 py-1 text-xs leading-snug font-normal text-[#ecece8] placeholder:text-[#9ea3ae] outline-none focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
