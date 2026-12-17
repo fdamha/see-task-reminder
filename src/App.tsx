@@ -4154,7 +4154,7 @@ function App() {
           )}
         </div>
 
-        <div className="shrink-0 border-t border-hairline-soft pt-1.5">
+        <div className="shrink-0 pt-1.5">
           <QuickAdd
             projects={cache?.projects ?? []}
             projectColors={cache?.projectColors ?? {}}
