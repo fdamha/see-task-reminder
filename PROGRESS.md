@@ -202,3 +202,4 @@ Update this file at the end of every execution session so the next agent (Antigr
 - **2026-12-17 (review pass, agy hydrogen-medium reviewer):** fixed 2 findings: defer_height_during_close holds the pending_close lock while storing height; context-menu trigger ref survives re-opening on another card.
 - **2026-12-17:** removed hairline above Quick-Add wrapper (App.tsx).
 - **2026-12-17:** reverted P2 (wheel scrollBy back to auto/smooth) at user request.
+- **2026-12-17:** Release v0.5.0 (Phase 12 subtask & keterangan + Phase 13 relayout/tema/animasi). Version bumped 0.4.2 -> 0.5.0 in package.json, package-lock.json, Cargo.toml, Cargo.lock, tauri.conf.json. Review fixes P1-P8 and antislop 4.1.1 findings already merged. Verified `cargo test`, `npm test` (91), `npm run build`; user did manual QA. Tag `v0.5.0` triggers the release workflow.

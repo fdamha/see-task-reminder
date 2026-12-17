@@ -1,6 +1,6 @@
 # Spesifikasi & Peta Jalan Proyek: Windows Edge-Docked Task Sidebar
 
-> **Status Terkini:** Fase 1–11 selesai, versi saat ini `v0.4.2`. Fase 12 (`v0.5.0`: subtask & keterangan) sedang dikerjakan — lihat [`PROGRESS.md`](PROGRESS.md) untuk daftar centang detail & catatan langkah manual opsional.
+> **Status Terkini:** Fase 1–11 selesai, versi saat ini `v0.5.0`. Fase 12 (subtask & keterangan) dan Fase 13 (relayout, tema, animasi) selesai — lihat [`PROGRESS.md`](PROGRESS.md) untuk daftar centang detail & catatan langkah manual opsional.
 
 ## 1. Ringkasan Konsep & Arsitektur
 * **Tujuan Utama:** Aplikasi pendamping di Windows yang tersembunyi di tepi layar (*edge-docked sidebar*) untuk mengatasi kebiasaan lupa tugas harian tanpa memakan ruang layar kerja.
