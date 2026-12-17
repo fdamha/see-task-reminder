@@ -696,6 +696,39 @@ export function transitionMorphPhase(
   }
 }
 
+export function nextPlayOpenMorph(
+  prevPhase: MorphPhase,
+  nextPhase: MorphPhase,
+  currentPlayOpenMorph: boolean
+): boolean {
+  if (nextPhase === "closed") {
+    return false;
+  }
+  if (prevPhase === "closed" && nextPhase === "open") {
+    return true;
+  }
+  if (
+    nextPhase === "closing" ||
+    (prevPhase === "closing" && nextPhase === "open")
+  ) {
+    return false;
+  }
+  return currentPlayOpenMorph;
+}
+
+export function resolvePanelMorphClass(
+  phase: MorphPhase,
+  playOpenMorph: boolean
+): "sidebar-morph-closing" | "sidebar-morph-open" | "" {
+  if (phase === "closing") {
+    return "sidebar-morph-closing";
+  }
+  if (phase === "open" && playOpenMorph) {
+    return "sidebar-morph-open";
+  }
+  return "";
+}
+
 export function shouldHoverCancelClosing(
   reason: ActiveCloseReason | null
 ): boolean {

@@ -49,6 +49,7 @@ import {
   MAX_TITLE_LENGTH,
   moveNotchToCursor,
   moveTask,
+  nextPlayOpenMorph,
   onFocusModeChanged,
   onPowerAutoPopup,
   onPowerSyncPause,
@@ -71,6 +72,7 @@ import {
   PROJECT_COLOR_HEX,
   reloginGoogle,
   resolveEscapeAction,
+  resolvePanelMorphClass,
   resolvePanelShortcut,
   resolveProjectColorId,
   resolveRestartAction,
@@ -215,6 +217,8 @@ export { transitionMorphPhase, type MorphEvent, type MorphPhase };
 
 function App() {
   const [morphPhase, setMorphPhase] = useState<MorphPhase>("closed");
+  const [shouldPlayOpenMorph, setShouldPlayOpenMorph] = useState<boolean>(false);
+  const [isNotchLaunching, setIsNotchLaunching] = useState<boolean>(false);
   const [panelOpenSeq, setPanelOpenSeq] = useState<number>(0);
   const [externalSyncSeq, setExternalSyncSeq] = useState<number>(0);
   const [closeOverlaysSignal, setCloseOverlaysSignal] = useState<number>(0);
@@ -261,6 +265,10 @@ function App() {
   const [qcPrefillSeq, setQcPrefillSeq] = useState<number>(0);
 
   const morphPhaseRef = useRef<MorphPhase>("closed");
+  const shouldPlayOpenMorphRef = useRef<boolean>(false);
+  const isNotchLaunchingRef = useRef<boolean>(false);
+  const notchLaunchFrameRef = useRef<number | null>(null);
+  const commitActiveUndoToastRef = useRef<() => void>(() => {});
   const isQuickCaptureOpenRef = useRef<boolean>(false);
   isQuickCaptureOpenRef.current = isQuickCaptureOpen;
   const isCommandPaletteOpenRef = useRef<boolean>(false);
@@ -351,12 +359,28 @@ function App() {
     }, EXTERNAL_HIGHLIGHT_MS);
   }, []);
 
+  const cancelNotchLaunch = useCallback(() => {
+    if (notchLaunchFrameRef.current !== null) {
+      window.cancelAnimationFrame(notchLaunchFrameRef.current);
+      notchLaunchFrameRef.current = null;
+    }
+    isNotchLaunchingRef.current = false;
+    setIsNotchLaunching(false);
+  }, []);
+
   const applyMorphEvent = useCallback(
     (event: MorphEvent) => {
       const prev = morphPhaseRef.current;
       const next = transitionMorphPhase(prev, event);
+      const nextPlay = nextPlayOpenMorph(
+        prev,
+        next,
+        shouldPlayOpenMorphRef.current
+      );
       morphPhaseRef.current = next;
+      shouldPlayOpenMorphRef.current = nextPlay;
       setMorphPhase(next);
+      setShouldPlayOpenMorph(nextPlay);
       if (prev === "closed" && next === "open") {
         openedAtRef.current = Date.now();
         setPanelOpenSeq((seq) => seq + 1);
@@ -366,6 +390,15 @@ function App() {
           setExternalChangedIds([]);
           triggerExternalHighlight(pendingIds);
         }
+      } else if (prev !== "closed" && next === "closed") {
+        // Commit undo toast and reset UI overlays only once collapse is confirmed, never on cancellable will-close.
+        commitActiveUndoToastRef.current();
+        hasOpenMenuRef.current = false;
+        hasOpenQuickAddMenuRef.current = false;
+        isCommandPaletteOpenRef.current = false;
+        setIsCommandPaletteOpen(false);
+        exitArrangeModeRef.current({ showSessionUndo: false });
+        setCloseOverlaysSignal((n) => n + 1);
       }
     },
     [triggerExternalHighlight]
@@ -438,8 +471,6 @@ function App() {
       applyMorphEvent("cancelClosing");
     }
   }, [applyMorphEvent, clearCloseAnimTimer]);
-
-  const commitActiveUndoToastRef = useRef<() => void>(() => {});
 
   const requestAnimatedCollapse = useCallback(
     (reason: "mouse-leave" | "manual" = "manual") => {
@@ -2376,6 +2407,7 @@ function App() {
 
     onQuickCaptureOpened(({ prefill }) => {
       if (!disposed) {
+        cancelNotchLaunch();
         clearLongPressTimer();
         notchPointerDownPosRef.current = null;
         isNotchDraggingRef.current = false;
@@ -2433,6 +2465,7 @@ function App() {
 
     onSidebarStateChanged((open) => {
       if (!disposed) {
+        cancelNotchLaunch();
         clearLongPressTimer();
         notchPointerDownPosRef.current = null;
         isNotchDraggingRef.current = false;
@@ -2442,12 +2475,6 @@ function App() {
         activeCloseReasonRef.current = null;
         applyMorphEvent(open ? "rustOpen" : "rustClosed");
         if (!open) {
-          commitActiveUndoToastRef.current();
-          hasOpenMenuRef.current = false;
-          hasOpenQuickAddMenuRef.current = false;
-          isCommandPaletteOpenRef.current = false;
-          setIsCommandPaletteOpen(false);
-          exitArrangeModeRef.current({ showSessionUndo: false });
           isSidebarHoveredRef.current = false;
           isPinnedRef.current = false;
           setIsPinned(false);
@@ -2470,15 +2497,8 @@ function App() {
       if (disposed) {
         return;
       }
-      commitActiveUndoToastRef.current();
       cancelMouseLeaveClose();
       cancelAutoPopup();
-      hasOpenMenuRef.current = false;
-      hasOpenQuickAddMenuRef.current = false;
-      isCommandPaletteOpenRef.current = false;
-      setIsCommandPaletteOpen(false);
-      exitArrangeModeRef.current({ showSessionUndo: false });
-      setCloseOverlaysSignal((n) => n + 1);
 
       if (prefersReducedMotion() || morphPhaseRef.current === "closed") {
         clearCloseAnimTimer();
@@ -2673,6 +2693,7 @@ function App() {
       unlistenTrayInstallUpdate?.();
       unlistenUpdateStatus?.();
       clearCloseAnimTimer();
+      cancelNotchLaunch();
       cancelMouseLeaveClose();
       cancelAutoPopup();
       clearLongPressTimer();
@@ -2682,6 +2703,7 @@ function App() {
     cancelAutoPopup,
     cancelClosingMorph,
     cancelMouseLeaveClose,
+    cancelNotchLaunch,
     clearCloseAnimTimer,
     clearLongPressTimer,
     finishRustAnimatedClose,
@@ -2820,19 +2842,39 @@ function App() {
       suppressNextNotchClickRef.current = false;
       return;
     }
+    if (isNotchLaunchingRef.current) {
+      return;
+    }
     handleNotchLeave();
-    expandSidebar(false, true)
-      .then((opened) => {
-        if (
-          opened &&
-          isMountedRef.current &&
-          !isPinnedRef.current &&
-          !isSidebarHoveredRef.current
-        ) {
-          startMouseLeaveClose();
+    isNotchLaunchingRef.current = true;
+    setIsNotchLaunching(true);
+    // Wait two frames so WebView2 commits the transparent notch frame before SetWindowPos expands HWND.
+    notchLaunchFrameRef.current = window.requestAnimationFrame(() => {
+      notchLaunchFrameRef.current = window.requestAnimationFrame(() => {
+        notchLaunchFrameRef.current = null;
+        if (!isMountedRef.current || !isNotchLaunchingRef.current) {
+          return;
         }
-      })
-      .catch(() => {});
+        expandSidebar(false, true)
+          .then((opened) => {
+            if (!isMountedRef.current) {
+              return;
+            }
+            if (!opened) {
+              cancelNotchLaunch();
+              return;
+            }
+            if (!isPinnedRef.current && !isSidebarHoveredRef.current) {
+              startMouseLeaveClose();
+            }
+          })
+          .catch(() => {
+            if (isMountedRef.current) {
+              cancelNotchLaunch();
+            }
+          });
+      });
+    });
   };
 
   const handleTogglePin = useCallback(() => {
@@ -3145,12 +3187,15 @@ function App() {
 
   const hasLoadedCache = cache !== null;
 
-  // Measure adaptive panel height strictly on panel open and category tab switches.
+  // Measure adaptive panel height on open and layout/category changes, skipping closing->open cancels.
   useEffect(() => {
-    if (morphPhase !== "open" || !hasLoadedCache) {
+    if (morphPhaseRef.current !== "open" || !hasLoadedCache) {
       return;
     }
     const frame = window.requestAnimationFrame(() => {
+      if (morphPhaseRef.current !== "open") {
+        return;
+      }
       const mainEl = panelMainRef.current;
       if (!mainEl) {
         return;
@@ -3173,7 +3218,6 @@ function App() {
     });
     return () => window.cancelAnimationFrame(frame);
   }, [
-    morphPhase,
     panelOpenSeq,
     activeCategory,
     hasLoadedCache,
@@ -3605,9 +3649,14 @@ function App() {
                 ? "Mode Fokus aktif (Popup otomatis mati). Klik atau Alt+Shift+T untuk buka, tahan klik untuk geser"
                 : "Buka panel catatan dan tugas (Klik, Alt+Shift+T, atau tahan klik untuk geser)"
           }
+          style={
+            isNotchLaunching ? { opacity: 0, transition: "none" } : undefined
+          }
           className={`notch-button group relative flex h-[116px] w-[22px] flex-col items-center justify-between rounded-l-[14px] bg-[#16171a] py-3 text-[#ecece8] transition-colors hover:bg-[#1d1f23] active:bg-[#25282e] focus-visible:outline-2 focus-visible:outline-[#ecece8] focus-visible:outline-offset-[-2px] ${
             isFocusMode ? "notch-focus-mode" : ""
-          } ${isNotchDragging ? "notch-dragging" : ""}`}
+          } ${isNotchDragging ? "notch-dragging" : ""} ${
+            isNotchLaunching ? "opacity-0 transition-none" : ""
+          }`}
         >
           <svg
             className="pointer-events-none absolute -top-[13px] right-0 h-3.5 w-3.5 text-[#16171a] transition-colors group-hover:text-[#1d1f23] group-active:text-[#25282e]"
@@ -3710,8 +3759,15 @@ function App() {
           }
         }}
         onAnimationEnd={(event) => {
+          if (event.target !== event.currentTarget) {
+            return;
+          }
+          if (event.animationName === "sidebar-morph-open") {
+            shouldPlayOpenMorphRef.current = false;
+            setShouldPlayOpenMorph(false);
+            return;
+          }
           if (
-            event.target !== event.currentTarget ||
             event.animationName !== "sidebar-morph-close" ||
             morphPhaseRef.current !== "closing"
           ) {
@@ -3732,9 +3788,10 @@ function App() {
           lastKeystrokeAtRef.current = Date.now();
           cancelClosingMorph();
         }}
-        className={`dark-bento-panel relative flex h-full w-full flex-col rounded-[24px] p-2.5 text-[#ecece8] select-none ${
-          morphPhase === "closing" ? "sidebar-morph-closing" : "sidebar-morph-open"
-        }`}
+        className={`dark-bento-panel relative flex h-full w-full flex-col rounded-[24px] p-2.5 text-[#ecece8] select-none ${resolvePanelMorphClass(
+          morphPhase,
+          shouldPlayOpenMorph
+        )}`}
       >
         <StatusBar
           onOpenPalette={() => {

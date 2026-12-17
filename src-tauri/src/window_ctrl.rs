@@ -2072,7 +2072,8 @@ mod win32 {
         DispatchMessageW, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow,
         GetMessageW, GetWindowRect, GetWindowThreadProcessId, IsWindow, SetForegroundWindow,
         SetWindowPos, TranslateMessage, WindowFromPoint, EVENT_SYSTEM_FOREGROUND, GA_ROOT, MSG,
-        SWP_NOACTIVATE, SWP_NOZORDER, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+        SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOZORDER, WINEVENT_OUTOFCONTEXT,
+        WINEVENT_SKIPOWNPROCESS,
     };
 
     use super::{
@@ -2094,7 +2095,7 @@ mod win32 {
         let Ok(height) = i32::try_from(rect.height) else {
             return false;
         };
-        // Single SetWindowPos avoids an intermediate DWM frame between move and resize without stealing focus or z-order.
+        // Single SetWindowPos avoids an intermediate DWM frame between move and resize without stealing focus or z-order; SWP_NOCOPYBITS discards stale client bits at (0,0).
         unsafe {
             SetWindowPos(
                 hwnd as HWND,
@@ -2103,7 +2104,7 @@ mod win32 {
                 rect.y,
                 width,
                 height,
-                SWP_NOACTIVATE | SWP_NOZORDER,
+                SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOCOPYBITS,
             ) != 0
         }
     }

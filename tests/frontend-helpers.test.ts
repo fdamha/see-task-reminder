@@ -35,6 +35,7 @@ import {
   MAX_NOTES_LENGTH,
   MAX_TITLE_LENGTH,
   mergeAllTabOrder,
+  nextPlayOpenMorph,
   parseCommandPaletteQuery,
   parseNoteInlineEdit,
   parseNoteQuickAdd,
@@ -46,6 +47,7 @@ import {
   PROJECT_COLOR_IDS,
   reorderIds,
   resolveEscapeAction,
+  resolvePanelMorphClass,
   resolvePanelShortcut,
   resolveProjectColorId,
   resolveRestartAction,
@@ -180,6 +182,33 @@ describe("transitionMorphPhase", () => {
     assert.equal(transitionMorphPhase("closed", "cancelClosing"), "closed");
     assert.equal(transitionMorphPhase("closing", "rustClosed"), "closed");
     assert.equal(transitionMorphPhase("open", "rustClosed"), "closed");
+  });
+});
+
+describe("nextPlayOpenMorph & resolvePanelMorphClass", () => {
+  it("plays open morph only on closed -> open, skips replay on cancelClosing, and replays on next open cycle", () => {
+    let play = nextPlayOpenMorph("closed", "open", false);
+    assert.equal(play, true);
+    assert.equal(resolvePanelMorphClass("open", play), "sidebar-morph-open");
+
+    play = nextPlayOpenMorph("open", "closing", play);
+    assert.equal(play, false);
+    assert.equal(
+      resolvePanelMorphClass("closing", play),
+      "sidebar-morph-closing"
+    );
+
+    play = nextPlayOpenMorph("closing", "open", play);
+    assert.equal(play, false);
+    assert.equal(resolvePanelMorphClass("open", play), "");
+
+    play = nextPlayOpenMorph("open", "closed", play);
+    assert.equal(play, false);
+    assert.equal(resolvePanelMorphClass("closed", play), "");
+
+    play = nextPlayOpenMorph("closed", "open", play);
+    assert.equal(play, true);
+    assert.equal(resolvePanelMorphClass("open", play), "sidebar-morph-open");
   });
 });
 
