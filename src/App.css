@@ -103,6 +103,8 @@
     --tint-danger-deep: #2a191b;
     --tab-tint-alpha: 64%;
     --feed-base-alpha: 14%;
+    --tab-fillet: 10px;
+    --feed-corner: 16px;
     --motion-fast: 120ms;
     --motion-base: 180ms;
     --motion-panel-open: 210ms;
@@ -518,26 +520,26 @@
   content: "";
   position: absolute;
   bottom: 0;
-  width: 12px;
-  height: 12px;
+  width: var(--tab-fillet);
+  height: var(--tab-fillet);
   pointer-events: none;
 }
 
 .category-tab-active::before {
-  left: -12px;
+  left: calc(var(--tab-fillet) * -1);
   background: radial-gradient(
     circle at 0 0,
-    transparent 11.5px,
-    var(--tab-bg) 12px
+    transparent calc(var(--tab-fillet) - 0.5px),
+    var(--tab-bg) var(--tab-fillet)
   );
 }
 
 .category-tab-active::after {
-  right: -12px;
+  right: calc(var(--tab-fillet) * -1);
   background: radial-gradient(
     circle at 100% 0,
-    transparent 11.5px,
-    var(--tab-bg) 12px
+    transparent calc(var(--tab-fillet) - 0.5px),
+    var(--tab-bg) var(--tab-fillet)
   );
 }
 

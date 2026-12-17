@@ -219,7 +219,7 @@ export function QuickAdd({
       return;
     }
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 72)}px`;
+    el.style.height = `${Math.max(32, Math.min(el.scrollHeight, 72))}px`;
   };
 
   useEffect(() => {
@@ -506,7 +506,7 @@ export function QuickAdd({
         </div>
       )}
 
-      <div className="flex items-end gap-1.5">
+      <div className="flex items-center gap-1.5">
         <button
           type="button"
           onClick={() => onModeChange(mode === "note" ? "todo" : "note")}
@@ -581,7 +581,7 @@ export function QuickAdd({
               : "To-Do · #kategori · besok · !"
           }
           disabled={isDisabled}
-          className="min-h-[32px] max-h-[72px] flex-1 resize-none select-text rounded-lg bg-surface-strong px-2.5 py-1 text-xs leading-snug font-normal text-ink placeholder:text-muted-2 outline-none focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-50"
+          className="min-h-[32px] max-h-[72px] flex-1 resize-none select-text rounded-lg bg-surface-strong px-2.5 py-[7px] text-xs leading-[18px] font-normal text-ink placeholder:text-muted-2 outline-none focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-50"
         />
 
         <button

@@ -4,7 +4,6 @@ import {
   applyMoveTaskToList,
   buildCalendarMonthGrid,
   clampCardLayout,
-  clampCategoryScrollLeft,
   clampTaskText,
   computeAdjacentReorderTarget,
   computeMoveTargetForCardDrop,
@@ -33,6 +32,7 @@ import {
   getTaskCurrentPreviousId,
   hasActiveDraftOrTyping,
   isNoteTask,
+  isTabDocked,
   MAX_NOTES_LENGTH,
   MAX_TITLE_LENGTH,
   mergeAllTabOrder,
@@ -2150,21 +2150,11 @@ describe("resolveTheme", () => {
   });
 });
 
-describe("clampCategoryScrollLeft", () => {
-  it("returns target when activeChipLeftAtTarget is null (Semua or no active chip)", () => {
-    assert.equal(clampCategoryScrollLeft(120, null, 24), 120);
-    assert.equal(clampCategoryScrollLeft(0, null, 24), 0);
-    assert.equal(clampCategoryScrollLeft(-15, null, 24), 0);
-  });
-
-  it("keeps target unchanged when active chip stays at or inside minGap", () => {
-    assert.equal(clampCategoryScrollLeft(80, 40, 24), 80);
-    assert.equal(clampCategoryScrollLeft(80, 24, 24), 80);
-  });
-
-  it("clamps scroll target when active chip would cross minGap and floors at 0", () => {
-    assert.equal(clampCategoryScrollLeft(100, 10, 24), 86);
-    assert.equal(clampCategoryScrollLeft(100, -20, 24), 56);
-    assert.equal(clampCategoryScrollLeft(10, 5, 24), 0);
+describe("isTabDocked", () => {
+  it("returns true when chipLeft is below threshold, and false at or above threshold", () => {
+    assert.equal(isTabDocked(25, 26), true);
+    assert.equal(isTabDocked(-10, 26), true);
+    assert.equal(isTabDocked(26, 26), false);
+    assert.equal(isTabDocked(27, 26), false);
   });
 });

@@ -3958,7 +3958,7 @@ function App() {
               <button
                 type="button"
                 onClick={loadInitial}
-                className="rounded-full bg-[#f4d18c] px-3 py-1 font-display text-xs font-semibold text-on-card transition hover:bg-[#ecc474] focus-visible:outline-2 focus-visible:outline-ink"
+                className="rounded-full bg-ink px-3 py-1 font-display text-xs font-semibold text-canvas transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink"
               >
                 Coba lagi
               </button>
@@ -4024,7 +4024,7 @@ function App() {
               key={activeUndoToast.id}
               role="status"
               aria-live="polite"
-              className={`absolute right-0 bottom-1.5 left-0 z-30 overflow-hidden rounded-xl border border-hairline bg-ink text-xs text-canvas ${
+              className={`absolute right-1.5 bottom-1.5 left-1.5 z-30 overflow-hidden rounded-xl border border-hairline bg-ink text-xs text-canvas ${
                 !isFocusMode ? "undo-toast-in" : ""
               }`}
             >
@@ -4035,14 +4035,14 @@ function App() {
                 <button
                   type="button"
                   onClick={handleUndoToastClick}
-                  className="shrink-0 rounded-full bg-[#f4d18c] px-2.5 py-0.5 font-display text-[10.5px] font-semibold text-on-card transition hover:bg-[#ecc474] focus-visible:outline-2 focus-visible:outline-canvas"
+                  className="shrink-0 rounded-full bg-canvas px-2.5 py-0.5 font-display text-[10.5px] font-semibold text-ink transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-canvas"
                 >
                   Urungkan
                 </button>
               </div>
               <div className="h-[2.5px] w-full bg-canvas/20" aria-hidden="true">
                 <div
-                  className={`h-full w-full bg-[#f4d18c] ${
+                  className={`h-full w-full bg-canvas ${
                     isFocusMode
                       ? "undo-countdown-bar-static"
                       : "undo-countdown-bar"
@@ -4053,7 +4053,7 @@ function App() {
           )}
         </div>
 
-        <div className="mt-1.5 shrink-0 border-t border-hairline-soft pt-1.5">
+        <div className="shrink-0 border-t border-hairline-soft pt-1.5">
           <QuickAdd
             projects={cache?.projects ?? []}
             projectColors={cache?.projectColors ?? {}}

@@ -48,16 +48,8 @@ export function createDeferredAction(delayMs: number): {
   };
 }
 
-export function clampCategoryScrollLeft(
-  target: number,
-  activeChipLeftAtTarget: number | null,
-  minGap: number
-): number {
-  const safeTarget = Math.max(0, target);
-  if (activeChipLeftAtTarget === null || activeChipLeftAtTarget >= minGap) {
-    return safeTarget;
-  }
-  return Math.max(0, target - (minGap - activeChipLeftAtTarget));
+export function isTabDocked(chipLeft: number, threshold: number): boolean {
+  return chipLeft < threshold;
 }
 
 export function clampTaskText(

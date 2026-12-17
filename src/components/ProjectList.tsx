@@ -11,7 +11,6 @@ import {
 import {
   buildCalendarMonthGrid,
   CARD_LAYOUT_PRESETS,
-  clampCategoryScrollLeft,
   clampTaskText,
   computeAdjacentReorderTarget,
   computeMoveTargetForCardDrop,
@@ -31,6 +30,7 @@ import {
   getTaskCardColorHex,
   hashTaskId,
   isNoteTask,
+  isTabDocked,
   MAX_NOTES_LENGTH,
   MAX_PROJECT_TITLE_LENGTH,
   MAX_TITLE_LENGTH,
@@ -140,7 +140,10 @@ const COLOR_LABELS: Record<ProjectColorId, string> = {
 
 const ALL_CATEGORY_FILL = "#d9e3ac";
 const COMPLETED_CATEGORY_FILL = "#cfd4dc";
-const ACTIVE_TAB_MIN_LEFT_GAP_PX = 24;
+// Harus sama dengan --tab-fillet dan --feed-corner di App.css
+const TAB_FILLET_PX = 10;
+const FEED_CORNER_PX = 16;
+const DOCK_THRESHOLD_PX = TAB_FILLET_PX + FEED_CORNER_PX;
 const PARENT_COMPLETE_CHIP_MS = 4000;
 const STAGGER_RESET_MS = 260;
 const SWIPE_SNAP_BACK_MS = 220;
@@ -481,6 +484,7 @@ export function ProjectList({
     layout: CardLayout;
   } | null>(null);
   const [liveOrderIds, setLiveOrderIds] = useState<string[] | null>(null);
+  const [isActiveTabDocked, setIsActiveTabDocked] = useState<boolean>(false);
 
   const parentPromptTimerRef = useRef<number | null>(null);
   const onMenuOpenChangeRef = useRef(onMenuOpenChange);
@@ -2820,62 +2824,44 @@ export function ProjectList({
 
   useEffect(() => {
     const el = categoryScrollRef.current;
-    if (!el) {
+    if (!el || activeCategory === "all" || activeCategory === "completed") {
+      setIsActiveTabDocked((prev) => (prev ? false : prev));
       return;
     }
-    const getActiveNonAllChip = (): HTMLElement | null => {
-      if (activeCategory === "all") {
-        return null;
-      }
-      return (
-        Array.from(
-          el.querySelectorAll<HTMLElement>("[data-category-tab]")
-        ).find((node) => node.dataset.categoryTab === activeCategory) ?? null
-      );
-    };
-    const handleWheel = (event: WheelEvent) => {
-      if (el.scrollWidth <= el.clientWidth || event.deltaY === 0) {
-        return;
-      }
-      event.preventDefault();
-      const target = el.scrollLeft + event.deltaY;
-      const activeChip = getActiveNonAllChip();
-      const activeChipLeftAtTarget = activeChip
-        ? activeChip.getBoundingClientRect().left -
-          el.getBoundingClientRect().left +
-          (el.scrollLeft - target)
-        : null;
-      const clamped = clampCategoryScrollLeft(
-        target,
-        activeChipLeftAtTarget,
-        ACTIVE_TAB_MIN_LEFT_GAP_PX
-      );
-      el.scrollTo({ left: clamped, behavior: "auto" });
-    };
-    const handleScroll = () => {
-      const activeChip = getActiveNonAllChip();
+    const updateDocked = () => {
+      const activeChip = Array.from(
+        el.querySelectorAll<HTMLElement>("[data-category-tab]")
+      ).find((node) => node.dataset.categoryTab === activeCategory);
       if (!activeChip) {
+        setIsActiveTabDocked((prev) => (prev ? false : prev));
         return;
       }
-      const chipLeftNow =
-        activeChip.getBoundingClientRect().left -
-        el.getBoundingClientRect().left;
-      const clamped = clampCategoryScrollLeft(
-        el.scrollLeft,
-        chipLeftNow,
-        ACTIVE_TAB_MIN_LEFT_GAP_PX
-      );
-      if (clamped < el.scrollLeft - 0.5) {
-        el.scrollTo({ left: clamped, behavior: "instant" });
-      }
+      const chipLeft =
+        activeChip.getBoundingClientRect().left - el.getBoundingClientRect().left;
+      const next = isTabDocked(chipLeft, DOCK_THRESHOLD_PX);
+      setIsActiveTabDocked((prev) => (prev === next ? prev : next));
     };
-    el.addEventListener("wheel", handleWheel, { passive: false });
+
+    updateDocked();
+
+    let frameId: number | null = null;
+    const handleScroll = () => {
+      if (frameId !== null) {
+        return;
+      }
+      frameId = window.requestAnimationFrame(() => {
+        frameId = null;
+        updateDocked();
+      });
+    };
     el.addEventListener("scroll", handleScroll, { passive: true });
     return () => {
-      el.removeEventListener("wheel", handleWheel);
       el.removeEventListener("scroll", handleScroll);
+      if (frameId !== null) {
+        window.cancelAnimationFrame(frameId);
+      }
     };
-  }, [activeCategory]);
+  }, [activeCategory, projects.length]);
 
   useEffect(() => {
     const container = categoryScrollRef.current;
@@ -2896,7 +2882,7 @@ export function ProjectList({
   }, [activeCategory, projects.length]);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col pt-1.5">
+    <div className="flex min-h-0 flex-1 flex-col">
       {!isArranging && starredTasks.length > 0 && (
         <section
           aria-label="Fokus hari ini"
@@ -2995,8 +2981,8 @@ export function ProjectList({
             }
             className={`relative flex min-w-max flex-1 scroll-mx-6 items-center justify-center px-3 transition focus-visible:outline-2 focus-visible:outline-on-card focus-visible:-outline-offset-2 ${
               activeCategory === "all"
-                ? "category-tab-active category-tab-active-edge-left h-9 rounded-t-xl rounded-b-none pb-1 font-semibold"
-                : "mb-1 h-8 rounded-xl font-semibold opacity-70 hover:opacity-95"
+                ? "category-tab-active category-tab-active-edge-left h-[38px] rounded-t-[10px] rounded-b-none pb-1.5 font-semibold"
+                : "mb-1.5 h-8 rounded-xl font-semibold opacity-70 hover:opacity-95"
             }`}
           >
             <span className="font-display whitespace-nowrap text-[10.5px] leading-none tracking-tight">
@@ -3034,12 +3020,14 @@ export function ProjectList({
                 }
                 className={`relative flex min-w-max flex-1 scroll-mx-6 items-center justify-center px-3 transition focus-visible:outline-2 focus-visible:outline-on-card focus-visible:-outline-offset-2 ${
                   isDropTarget
-                    ? "mb-1 h-8 rounded-xl font-semibold opacity-100 ring-2 ring-ink ring-offset-2 ring-offset-canvas outline-2 outline-dashed outline-on-card -outline-offset-3"
-                    : isActive
-                      ? "category-tab-active h-9 rounded-t-xl rounded-b-none pb-1 font-semibold"
-                      : isValidDropTile
-                        ? "mb-1 h-8 rounded-xl font-semibold opacity-95"
-                        : "mb-1 h-8 rounded-xl font-semibold opacity-70 hover:opacity-95"
+                    ? "mb-1.5 h-8 rounded-xl font-semibold opacity-100 ring-2 ring-ink ring-offset-2 ring-offset-canvas outline-2 outline-dashed outline-on-card -outline-offset-3"
+                    : isActive && !isActiveTabDocked
+                      ? "category-tab-active h-[38px] rounded-t-[10px] rounded-b-none pb-1.5 font-semibold"
+                      : isActive
+                        ? "mb-1.5 h-8 rounded-xl font-semibold"
+                        : isValidDropTile
+                          ? "mb-1.5 h-8 rounded-xl font-semibold opacity-95"
+                          : "mb-1.5 h-8 rounded-xl font-semibold opacity-70 hover:opacity-95"
                 }`}
               >
                 <span className="inline-flex items-center gap-0.5 text-[10.5px] leading-none tracking-tight">
@@ -3066,7 +3054,7 @@ export function ProjectList({
               ? "Butuh koneksi untuk membuat kategori"
               : "Buat kategori baru"
           }
-          className={`mb-1 flex h-8 w-8 flex-none items-center justify-center rounded-xl border border-hairline text-sm font-semibold leading-none transition focus-visible:outline-2 focus-visible:outline-ink disabled:cursor-not-allowed disabled:opacity-45 ${
+          className={`mb-1.5 flex h-8 w-8 flex-none items-center justify-center rounded-xl border border-hairline text-sm font-semibold leading-none transition focus-visible:outline-2 focus-visible:outline-ink disabled:cursor-not-allowed disabled:opacity-45 ${
             createCategoryPopover
               ? "bg-surface-hover text-ink ring-2 ring-ink"
               : "bg-popover text-body hover:bg-surface-hover hover:text-ink"
@@ -3097,8 +3085,8 @@ export function ProjectList({
           }
           className={`relative flex w-8 flex-none items-center justify-center transition focus-visible:outline-2 focus-visible:outline-on-card focus-visible:-outline-offset-2 ${
             activeCategory === "completed"
-              ? "category-tab-active category-tab-active-edge-right h-9 rounded-t-xl rounded-b-none pb-1"
-              : "mb-1 h-8 rounded-xl opacity-70 hover:opacity-95"
+              ? "category-tab-active category-tab-active-edge-right h-[38px] rounded-t-[10px] rounded-b-none pb-1.5"
+              : "mb-1.5 h-8 rounded-xl opacity-70 hover:opacity-95"
           }`}
         >
           <svg
@@ -3119,12 +3107,12 @@ export function ProjectList({
       >
         <div
           aria-hidden="true"
-          className={`feed-tint-backdrop rounded-b-xl ${
+          className={`feed-tint-backdrop rounded-b-[var(--feed-corner)] ${
             activeCategory === "all"
-              ? "rounded-tl-none rounded-tr-xl"
+              ? "rounded-tl-none rounded-tr-[var(--feed-corner)]"
               : activeCategory === "completed"
-                ? "rounded-tl-xl rounded-tr-none"
-                : "rounded-t-xl"
+                ? "rounded-tl-[var(--feed-corner)] rounded-tr-none"
+                : "rounded-t-[var(--feed-corner)]"
           }`}
         />
 
@@ -3210,7 +3198,7 @@ export function ProjectList({
             </div>
             <div
               aria-hidden="true"
-              className={`col-span-2 space-y-2 rounded-xl bg-surface px-3 py-2.5 ${
+              className={`col-span-2 space-y-2 rounded-xl bg-surface px-2.5 py-2 ${
                 isFocusMode ? "opacity-65" : "skeleton-pulse"
               }`}
             >
@@ -3228,7 +3216,7 @@ export function ProjectList({
               <div
                 key={skeletonIdx}
                 aria-hidden="true"
-                className={`col-span-1 flex flex-col justify-between gap-3 rounded-xl bg-surface px-2.5 py-2.5 ${
+                className={`col-span-1 flex flex-col justify-between gap-1.5 rounded-xl bg-surface px-2.5 py-2 ${
                   isFocusMode ? "opacity-65" : "skeleton-pulse"
                 }`}
               >
@@ -3247,7 +3235,7 @@ export function ProjectList({
             ))}
             <div
               aria-hidden="true"
-              className={`col-span-2 space-y-2 rounded-xl bg-surface px-3 py-2.5 ${
+              className={`col-span-2 space-y-2 rounded-xl bg-surface px-2.5 py-2 ${
                 isFocusMode ? "opacity-65" : "skeleton-pulse"
               }`}
             >
@@ -3260,16 +3248,16 @@ export function ProjectList({
             </div>
           </>
         ) : projects.length === 0 ? (
-          <div className="col-span-2 rounded-xl bg-surface px-3 py-8 text-center text-xs font-medium text-muted">
+          <div className="col-span-2 rounded-xl bg-surface px-3 py-4 text-center text-xs font-medium text-muted">
             Belum ada daftar proyek. Klik Sync di atas untuk memuat data Google Tasks.
           </div>
         ) : visibleCards.length === 0 ? (
           activeCategory === "completed" ? (
-            <div className="col-span-2 rounded-xl bg-surface px-3 py-8 text-center text-xs font-medium text-muted">
+            <div className="col-span-2 rounded-xl bg-surface px-3 py-4 text-center text-xs font-medium text-muted">
               Belum ada catatan atau tugas selesai.
             </div>
           ) : (
-            <div className="col-span-2 flex flex-col items-center justify-center gap-2.5 rounded-xl bg-surface px-4 py-7 text-center">
+            <div className="col-span-2 flex flex-col items-center justify-center gap-2 rounded-xl bg-surface px-3 py-4 text-center">
               <svg
                 width="44"
                 height="44"
