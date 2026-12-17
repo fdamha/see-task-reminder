@@ -167,11 +167,11 @@ export function StatusBar({
             <span className="truncate text-[#b4b8c2]">{statusLabel}</span>
           </div>
           <span
-            title={`${completedWeekCount} selesai minggu ini`}
+            title={`${completedTodayCount} selesai hari ini · ${completedWeekCount} minggu ini`}
             aria-label={`${completedTodayCount} selesai hari ini, ${completedWeekCount} selesai minggu ini`}
             className="shrink-0 text-[10px] font-bold tracking-tight text-[#d9e3ac] tabular-nums"
           >
-            ✓ {completedTodayCount} hari ini
+            ✓ {completedTodayCount}
           </span>
           {updateStatus.status === "available" && (
             <button
