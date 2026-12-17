@@ -275,6 +275,17 @@ src/
 2. **12.1 Bugfix double-click subtask membuka edit judul** (`ProjectList.tsx`, `tests/frontend-helpers.test.ts`): handler `onDoubleClick` + `startInlineEdit` pada span subtask sudah ada tetapi tidak pernah berhasil. Diagnosis akar masalah dulu (reproduksi dengan tes), perbaiki akar, tanpa ikon baru, tambah tes regresi.
 3. **12.2 Keterangan pada kartu To-Do** (`ProjectList.tsx`, `tauriApi.ts`, `tests/frontend-helpers.test.ts`): tambah/ubah `notes` To-Do tanpa ikon baru, memakai interaksi kartu yang sudah ada; backend `PATCH` notes sudah ada. Tambah tes untuk `isNoteTask`.
 
+### Fase 13: Relayout UI, Animasi & Tema (`/grill-me` + audit agy) — *(Berjalan)*
+*Satu sub-fitur per commit, urutan di bawah. Versi tidak dibump. Rujukan: `DESIGN.md`, `agent_analysis/2026-12-17_konsolidasi/` (laporan + rencana).*
+1. **Keputusan terkunci (grill 2026-12-17):**
+   - **Baris kategori:** TANPA singkatan; chip tetap nama penuh pastel (non-aktif tidak berubah). Tab aktif "sambung": dasar datar tanpa lengkung, tanpa ring/underline, di bawahnya zona tint statis 56px (`border-top 2px` warna tab + gradient `color-mix` 16% Gelap, 13% Terang saat tema Terang ada) di dalam pembungkus feed; banner Completed/Mode Atur masuk pembungkus feed. Tab aktif otomatis digulir ke tampak. Deteksi overflow nyata (bukan `projects.length > 3`).
+   - **Strip "Fokus hari ini"** di ATAS baris kategori; tampil di semua tab kecuali Mode Atur; kosong = tidak dirender; F8 dihitung ulang saat jumlah bintang berubah.
+   - **Header:** indikator sync berbentuk ikon (klik = Refresh), pil `✓ N`; tombol kanan Cari (`Ctrl+K`), Pin, Tutup. **Overlay kartu 1×1:** ★ + `⋯`. Ukuran kartu berbentuk glyph mini-grid SVG. Ikon: inline SVG solid, tanpa `lucide-react`.
+   - **Animasi tutup saat blur/klik-luar/hotkey:** handshake `sidebar-will-close` (Rust emit, frontend animasi, `confirm/cancel_animated_collapse(seq)`, fallback 260ms, debounce tray 320ms). Quick Capture tetap tutup instan. Lalu resize jendela atomik (urutan pindah/ubah ukuran dijaga agar tak melebar ke monitor kanan) dan koreografi motion `<=210ms` hanya `transform`+`opacity`.
+   - **Default Fase 13:** 6 ID warna kategori (`teal` jadi pastel), dark `primary` `#5244e5`, jarak `DESIGN.md` (8/12px) dulu lalu QA visual F8, input Quick Capture 32px (jendela tetap 88px), kontrol tema di `Ctrl+K` + tray, ikon solid.
+2. **Urutan:** M2 animasi tutup → M1 resize atomik → K1 tab sambung + Fokus atas → 4a header → 4b glyph ukuran + overlay kartu → M3 koreografi motion → 13.1 token CSS + font lokal → 13.2 tema + persistensi → 13.3 migrasi komponen → 13.4 pembersihan.
+3. **Ditolak/ditunda:** saturasi kartu -15% (tanpa dasar ukur), `gap 6px/padding 10px` (kembali ke `DESIGN.md` dulu), 8 warna kategori Clay (sesi terpisah bila 6 warna kurang).
+
 ---
 
 ## 6. Aturan Main Full Vibecoding
