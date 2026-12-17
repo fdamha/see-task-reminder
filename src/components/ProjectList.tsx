@@ -2824,9 +2824,22 @@ export function ProjectList({
 
   useEffect(() => {
     const el = categoryScrollRef.current;
-    if (!el || activeCategory === "all" || activeCategory === "completed") {
+    if (!el) {
       setIsActiveTabDocked((prev) => (prev ? false : prev));
       return;
+    }
+    const handleWheel = (event: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth || event.deltaY === 0) return;
+      event.preventDefault();
+      el.scrollBy({ left: event.deltaY, behavior: "auto" });
+    };
+    el.addEventListener("wheel", handleWheel, { passive: false });
+
+    if (activeCategory === "all" || activeCategory === "completed") {
+      setIsActiveTabDocked((prev) => (prev ? false : prev));
+      return () => {
+        el.removeEventListener("wheel", handleWheel);
+      };
     }
     const updateDocked = () => {
       const activeChip = Array.from(
@@ -2856,6 +2869,7 @@ export function ProjectList({
     };
     el.addEventListener("scroll", handleScroll, { passive: true });
     return () => {
+      el.removeEventListener("wheel", handleWheel);
       el.removeEventListener("scroll", handleScroll);
       if (frameId !== null) {
         window.cancelAnimationFrame(frameId);
