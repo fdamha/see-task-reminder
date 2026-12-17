@@ -8,12 +8,14 @@ import { QuickAdd, type QuickAddSubmitOptions } from "./components/QuickAdd";
 import { StatusBar } from "./components/StatusBar";
 import {
   applyMoveTaskToList,
+  cancelAnimatedCollapse,
   checkForUpdate,
   closeQuickCapture,
   coalescePendingSync,
   collapseSidebar,
   completeTask,
   computeSnoozeDueDate,
+  confirmAnimatedCollapse,
   countActiveTasks,
   countCompletedStats,
   createProject,
@@ -54,6 +56,7 @@ import {
   onQuickCaptureClosed,
   onQuickCaptureOpened,
   onSidebarStateChanged,
+  onSidebarWillClose,
   onTrayInstallUpdate,
   onTrayReloginGoogle,
   onTraySyncNow,
@@ -80,6 +83,7 @@ import {
   setPinned,
   setProjectColor,
   setStarredTaskIds,
+  shouldHoverCancelClosing,
   shouldPauseAutoClose,
   shouldRunSync,
   syncNow,
@@ -88,6 +92,7 @@ import {
   TYPING_GRACE_MS,
   uncompleteTask,
   updateTask,
+  type ActiveCloseReason,
   type ComposeMode,
   type EditingDraft,
   type FocusModeSetting,
@@ -285,6 +290,8 @@ function App() {
   const dragMoveInFlightRef = useRef<boolean>(false);
   const dragMoveQueuedRef = useRef<boolean>(false);
   const closeAnimTimerRef = useRef<number | null>(null);
+  const activeCloseSeqRef = useRef<number | null>(null);
+  const activeCloseReasonRef = useRef<ActiveCloseReason | null>(null);
   const cacheRef = useRef<AppCache | null>(null);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const isMountedRef = useRef<boolean>(true);
@@ -371,32 +378,18 @@ function App() {
     }
   }, []);
 
-  const cancelClosingMorph = useCallback(() => {
-    clearCloseAnimTimer();
-    if (morphPhaseRef.current === "closing") {
-      applyMorphEvent("cancelClosing");
-    }
-  }, [applyMorphEvent, clearCloseAnimTimer]);
-
-  const commitActiveUndoToastRef = useRef<() => void>(() => {});
-
-  const requestAnimatedCollapse = useCallback(() => {
-    if (morphPhaseRef.current !== "open") {
-      return;
-    }
-    commitActiveUndoToastRef.current();
-    if (prefersReducedMotion()) {
+  const finishRustAnimatedClose = useCallback(
+    (seq: number) => {
+      if (
+        morphPhaseRef.current !== "closing" ||
+        activeCloseSeqRef.current !== seq
+      ) {
+        return;
+      }
       clearCloseAnimTimer();
-      collapseSidebar().catch(() => {});
-      return;
-    }
-
-    // Shrink panel via CSS first so Win32 resize snaps only after morph finishes.
-    applyMorphEvent("startClosing");
-    clearCloseAnimTimer();
-    closeAnimTimerRef.current = window.setTimeout(() => {
-      closeAnimTimerRef.current = null;
-      collapseSidebar()
+      activeCloseSeqRef.current = null;
+      activeCloseReasonRef.current = null;
+      confirmAnimatedCollapse(seq)
         .then((stillOpen) => {
           if (!stillOpen && isMountedRef.current) {
             applyMorphEvent("rustClosed");
@@ -407,8 +400,74 @@ function App() {
             applyMorphEvent("collapseFailed");
           }
         });
-    }, CLOSE_MORPH_DURATION_MS);
+    },
+    [applyMorphEvent, clearCloseAnimTimer]
+  );
+
+  const finishLocalAnimatedClose = useCallback(() => {
+    if (
+      morphPhaseRef.current !== "closing" ||
+      activeCloseSeqRef.current !== null
+    ) {
+      return;
+    }
+    clearCloseAnimTimer();
+    activeCloseReasonRef.current = null;
+    collapseSidebar()
+      .then((stillOpen) => {
+        if (!stillOpen && isMountedRef.current) {
+          applyMorphEvent("rustClosed");
+        }
+      })
+      .catch(() => {
+        if (isMountedRef.current) {
+          applyMorphEvent("collapseFailed");
+        }
+      });
   }, [applyMorphEvent, clearCloseAnimTimer]);
+
+  const cancelClosingMorph = useCallback(() => {
+    clearCloseAnimTimer();
+    const pendingSeq = activeCloseSeqRef.current;
+    activeCloseSeqRef.current = null;
+    activeCloseReasonRef.current = null;
+    if (pendingSeq !== null) {
+      cancelAnimatedCollapse(pendingSeq).catch(() => {});
+    }
+    if (morphPhaseRef.current === "closing") {
+      applyMorphEvent("cancelClosing");
+    }
+  }, [applyMorphEvent, clearCloseAnimTimer]);
+
+  const commitActiveUndoToastRef = useRef<() => void>(() => {});
+
+  const requestAnimatedCollapse = useCallback(
+    (reason: "mouse-leave" | "manual" = "manual") => {
+      if (morphPhaseRef.current !== "open") {
+        return;
+      }
+      commitActiveUndoToastRef.current();
+      if (prefersReducedMotion()) {
+        clearCloseAnimTimer();
+        activeCloseSeqRef.current = null;
+        activeCloseReasonRef.current = null;
+        collapseSidebar().catch(() => {});
+        return;
+      }
+
+      activeCloseSeqRef.current = null;
+      activeCloseReasonRef.current = reason;
+      // Shrink panel via CSS first so Win32 resize snaps only after morph finishes.
+      applyMorphEvent("startClosing");
+      clearCloseAnimTimer();
+      // Fallback if animationend is throttled; tracks CLOSE_MORPH_DURATION_MS + 20ms margin.
+      closeAnimTimerRef.current = window.setTimeout(() => {
+        closeAnimTimerRef.current = null;
+        finishLocalAnimatedClose();
+      }, CLOSE_MORPH_DURATION_MS + 20);
+    },
+    [applyMorphEvent, clearCloseAnimTimer, finishLocalAnimatedClose]
+  );
 
   const applyCache = useCallback(
     (next: AppCache) => {
@@ -2174,7 +2233,7 @@ function App() {
         if (remainingMs <= 0) {
           clearIntervalRef(timerRef);
           onRemainingSeconds?.(null);
-          requestAnimatedCollapse();
+          requestAnimatedCollapse("mouse-leave");
         }
       }, tickMs);
     },
@@ -2275,6 +2334,8 @@ function App() {
     getSidebarOpen()
       .then((open) => {
         clearCloseAnimTimer();
+        activeCloseSeqRef.current = null;
+        activeCloseReasonRef.current = null;
         applyMorphEvent(open ? "rustOpen" : "rustClosed");
       })
       .catch(() => {});
@@ -2299,6 +2360,7 @@ function App() {
       .catch(() => {});
 
     let unlistenSidebar: (() => void) | undefined;
+    let unlistenSidebarWillClose: (() => void) | undefined;
     let unlistenQcOpen: (() => void) | undefined;
     let unlistenQcClose: (() => void) | undefined;
     let unlistenFocusMode: (() => void) | undefined;
@@ -2319,6 +2381,8 @@ function App() {
         isNotchDraggingRef.current = false;
         setIsNotchDragging(false);
         clearCloseAnimTimer();
+        activeCloseSeqRef.current = null;
+        activeCloseReasonRef.current = null;
         cancelMouseLeaveClose();
         cancelAutoPopup();
         setErrorMessage(null);
@@ -2374,6 +2438,8 @@ function App() {
         isNotchDraggingRef.current = false;
         setIsNotchDragging(false);
         clearCloseAnimTimer();
+        activeCloseSeqRef.current = null;
+        activeCloseReasonRef.current = null;
         applyMorphEvent(open ? "rustOpen" : "rustClosed");
         if (!open) {
           commitActiveUndoToastRef.current();
@@ -2397,6 +2463,53 @@ function App() {
         fn();
       } else {
         unlistenSidebar = fn;
+      }
+    });
+
+    onSidebarWillClose(({ seq, reason }) => {
+      if (disposed) {
+        return;
+      }
+      commitActiveUndoToastRef.current();
+      cancelMouseLeaveClose();
+      cancelAutoPopup();
+      hasOpenMenuRef.current = false;
+      hasOpenQuickAddMenuRef.current = false;
+      isCommandPaletteOpenRef.current = false;
+      setIsCommandPaletteOpen(false);
+      exitArrangeModeRef.current({ showSessionUndo: false });
+      setCloseOverlaysSignal((n) => n + 1);
+
+      if (prefersReducedMotion() || morphPhaseRef.current === "closed") {
+        clearCloseAnimTimer();
+        activeCloseSeqRef.current = null;
+        activeCloseReasonRef.current = null;
+        confirmAnimatedCollapse(seq)
+          .then((stillOpen) => {
+            if (!stillOpen && isMountedRef.current) {
+              applyMorphEvent("rustClosed");
+            }
+          })
+          .catch(() => {});
+        return;
+      }
+
+      activeCloseSeqRef.current = seq;
+      activeCloseReasonRef.current = reason;
+      if (morphPhaseRef.current === "open") {
+        applyMorphEvent("startClosing");
+      }
+      clearCloseAnimTimer();
+      // Fallback if animationend is throttled; tracks CLOSE_MORPH_DURATION_MS + 20ms margin.
+      closeAnimTimerRef.current = window.setTimeout(() => {
+        closeAnimTimerRef.current = null;
+        finishRustAnimatedClose(seq);
+      }, CLOSE_MORPH_DURATION_MS + 20);
+    }).then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlistenSidebarWillClose = fn;
       }
     });
 
@@ -2547,6 +2660,7 @@ function App() {
     return () => {
       disposed = true;
       unlistenSidebar?.();
+      unlistenSidebarWillClose?.();
       unlistenQcOpen?.();
       unlistenQcClose?.();
       unlistenFocusMode?.();
@@ -2570,6 +2684,7 @@ function App() {
     cancelMouseLeaveClose,
     clearCloseAnimTimer,
     clearLongPressTimer,
+    finishRustAnimatedClose,
     flushPendingSync,
     handleRefresh,
     handleRelogin,
@@ -2810,7 +2925,7 @@ function App() {
     commitActiveUndoToast();
     cancelMouseLeaveClose();
     cancelAutoPopup();
-    requestAnimatedCollapse();
+    requestAnimatedCollapse("manual");
   }, [
     cancelAutoPopup,
     cancelMouseLeaveClose,
@@ -3559,7 +3674,9 @@ function App() {
       onMouseEnter={() => {
         isSidebarHoveredRef.current = true;
         cancelMouseLeaveClose();
-        cancelClosingMorph();
+        if (shouldHoverCancelClosing(activeCloseReasonRef.current)) {
+          cancelClosingMorph();
+        }
       }}
       onMouseLeave={() => {
         isSidebarHoveredRef.current = false;
@@ -3569,7 +3686,9 @@ function App() {
         if (!isSidebarHoveredRef.current) {
           isSidebarHoveredRef.current = true;
           cancelMouseLeaveClose();
-          cancelClosingMorph();
+          if (shouldHoverCancelClosing(activeCloseReasonRef.current)) {
+            cancelClosingMorph();
+          }
         }
       }}
       onClick={(event) => {
@@ -3584,6 +3703,26 @@ function App() {
     >
       <main
         ref={panelMainRef}
+        onPointerDownCapture={() => {
+          if (morphPhaseRef.current === "closing") {
+            cancelClosingMorph();
+          }
+        }}
+        onAnimationEnd={(event) => {
+          if (
+            event.target !== event.currentTarget ||
+            event.animationName !== "sidebar-morph-close" ||
+            morphPhaseRef.current !== "closing"
+          ) {
+            return;
+          }
+          const seq = activeCloseSeqRef.current;
+          if (seq !== null) {
+            finishRustAnimatedClose(seq);
+          } else {
+            finishLocalAnimatedClose();
+          }
+        }}
         onKeyDownCapture={() => {
           lastKeystrokeAtRef.current = Date.now();
           cancelClosingMorph();

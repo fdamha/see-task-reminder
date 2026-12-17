@@ -41,6 +41,8 @@ pub fn run() {
             ping,
             window_ctrl::expand_sidebar,
             window_ctrl::collapse_sidebar,
+            window_ctrl::confirm_animated_collapse,
+            window_ctrl::cancel_animated_collapse,
             window_ctrl::toggle_sidebar,
             window_ctrl::get_sidebar_open,
             window_ctrl::set_pinned,

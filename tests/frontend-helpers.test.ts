@@ -51,6 +51,7 @@ import {
   resolveRestartAction,
   resolveSwipeAction,
   shiftCalendarMonth,
+  shouldHoverCancelClosing,
   shouldPauseAutoClose,
   snapResize,
   toggleStarTaskIds,
@@ -179,6 +180,17 @@ describe("transitionMorphPhase", () => {
     assert.equal(transitionMorphPhase("closed", "cancelClosing"), "closed");
     assert.equal(transitionMorphPhase("closing", "rustClosed"), "closed");
     assert.equal(transitionMorphPhase("open", "rustClosed"), "closed");
+  });
+});
+
+describe("shouldHoverCancelClosing", () => {
+  it("only cancels hover-triggered closing and ignores blur/outside-click/toggle", () => {
+    assert.equal(shouldHoverCancelClosing("mouse-leave"), true);
+    assert.equal(shouldHoverCancelClosing("blur"), false);
+    assert.equal(shouldHoverCancelClosing("outside-click"), false);
+    assert.equal(shouldHoverCancelClosing("toggle"), false);
+    assert.equal(shouldHoverCancelClosing("manual"), false);
+    assert.equal(shouldHoverCancelClosing(null), false);
   });
 });
 

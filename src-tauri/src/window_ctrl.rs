@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{
@@ -9,6 +9,7 @@ use tauri::{
 };
 
 pub const EVENT_SIDEBAR_STATE_CHANGED: &str = "sidebar-state-changed";
+pub const EVENT_SIDEBAR_WILL_CLOSE: &str = "sidebar-will-close";
 pub const EVENT_QUICK_CAPTURE_OPENED: &str = "quick-capture-opened";
 pub const EVENT_QUICK_CAPTURE_CLOSED: &str = "quick-capture-closed";
 pub const EVENT_TRAY_SYNC_NOW: &str = "tray-sync-now";
@@ -28,7 +29,8 @@ const DEFAULT_NOTCH_Y_RATIO: f64 = 0.5;
 const QUICK_CAPTURE_WIDTH_LOGICAL: f64 = 378.0;
 const QUICK_CAPTURE_HEIGHT_LOGICAL: f64 = 88.0;
 const CLIPBOARD_MAX_CHARS: usize = 500;
-const TRAY_BLUR_DEBOUNCE: Duration = Duration::from_millis(250);
+const TRAY_BLUR_DEBOUNCE: Duration = Duration::from_millis(320);
+const ANIMATED_CLOSE_FALLBACK_TIMEOUT: Duration = Duration::from_millis(260);
 const FOCUS_MODE_ONE_HOUR: Duration = Duration::from_secs(3600);
 #[cfg(target_os = "windows")]
 const OUTSIDE_CLICK_POLL_INTERVAL: Duration = Duration::from_millis(30);
@@ -86,6 +88,19 @@ enum ManualFocusMode {
     UntilOff,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PendingClose {
+    seq: u64,
+    restore_focus: bool,
+    allow_when_pinned: bool,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct SidebarWillClosePayload {
+    seq: u64,
+    reason: &'static str,
+}
+
 #[derive(Clone, serde::Serialize)]
 struct QuickCaptureOpenedPayload {
     prefill: String,
@@ -125,6 +140,8 @@ pub struct WindowCtrlState {
     is_quick_capture: AtomicBool,
     is_pinned: AtomicBool,
     main_hwnd: AtomicIsize,
+    close_seq: AtomicU64,
+    pending_close: Mutex<Option<PendingClose>>,
     last_blur_collapse: Mutex<Option<Instant>>,
     poll_wakeup: (Mutex<()>, Condvar),
     focus_mode_manual: AtomicBool,
@@ -150,6 +167,8 @@ impl Default for WindowCtrlState {
             is_quick_capture: AtomicBool::new(false),
             is_pinned: AtomicBool::new(false),
             main_hwnd: AtomicIsize::new(0),
+            close_seq: AtomicU64::new(0),
+            pending_close: Mutex::new(None),
             last_blur_collapse: Mutex::new(None),
             poll_wakeup: (Mutex::new(()), Condvar::new()),
             focus_mode_manual: AtomicBool::new(false),
@@ -202,8 +221,84 @@ impl WindowCtrlState {
 
     pub fn set_pinned(&self, pinned: bool) -> bool {
         self.is_pinned.store(pinned, Ordering::SeqCst);
+        if pinned {
+            self.cancel_pending_close(None);
+        }
         self.notify_poll_state();
         pinned
+    }
+
+    fn begin_pending_close(&self, restore_focus: bool, allow_when_pinned: bool) -> Option<u64> {
+        if !self.is_open()
+            || self.is_quick_capture()
+            || (!allow_when_pinned && self.is_pinned())
+        {
+            return None;
+        }
+        let mut guard = self
+            .pending_close
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if guard.is_some() {
+            return None;
+        }
+        let seq = self.close_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        *guard = Some(PendingClose {
+            seq,
+            restore_focus,
+            allow_when_pinned,
+        });
+        Some(seq)
+    }
+
+    fn has_pending_close(&self, seq: u64) -> bool {
+        self.pending_close
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_some_and(|p| p.seq == seq)
+    }
+
+    fn take_pending_close(&self, seq: u64) -> Option<PendingClose> {
+        let mut guard = self
+            .pending_close
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let pending = match *guard {
+            Some(p) if p.seq == seq => {
+                *guard = None;
+                p
+            }
+            _ => return None,
+        };
+        drop(guard);
+        if self.is_open() && (pending.allow_when_pinned || !self.is_pinned()) {
+            Some(pending)
+        } else {
+            None
+        }
+    }
+
+    fn cancel_pending_close(&self, seq: Option<u64>) -> bool {
+        let mut guard = self
+            .pending_close
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        match seq {
+            Some(target_seq) => {
+                if guard.is_some_and(|p| p.seq == target_seq) {
+                    *guard = None;
+                    self.close_seq.fetch_add(1, Ordering::SeqCst);
+                    true
+                } else {
+                    false
+                }
+            }
+            None => {
+                let had_pending = guard.take().is_some();
+                self.close_seq.fetch_add(1, Ordering::SeqCst);
+                had_pending
+            }
+        }
     }
 
     fn set_main_hwnd(&self, hwnd: isize) {
@@ -641,6 +736,7 @@ fn set_sidebar_open_inner(
         .get_webview_window(MAIN_WINDOW_LABEL)
         .ok_or_else(|| "main window not found".to_string())?;
     let state = app.state::<WindowCtrlState>();
+    state.cancel_pending_close(None);
     debug_tray_log("set_sidebar_open_inner before apply_dock_geometry");
     apply_dock_geometry(
         &window,
@@ -724,6 +820,7 @@ pub fn open_quick_capture_inner(app: &AppHandle) -> Result<bool, String> {
     let prefill = String::new();
 
     let state = app.state::<WindowCtrlState>();
+    state.cancel_pending_close(None);
     apply_quick_capture_geometry(&window, None, state.notch_y_ratio())?;
 
     let was_open = state.swap_open(false);
@@ -749,6 +846,7 @@ fn close_quick_capture_inner(app: &AppHandle, restore_focus: bool) -> Result<boo
         .get_webview_window(MAIN_WINDOW_LABEL)
         .ok_or_else(|| "main window not found".to_string())?;
     let state = app.state::<WindowCtrlState>();
+    state.cancel_pending_close(None);
     apply_dock_geometry(&window, false, None, state.notch_y_ratio(), None)?;
 
     let was_qc = state.swap_quick_capture(false);
@@ -773,13 +871,66 @@ fn close_quick_capture_inner(app: &AppHandle, restore_focus: bool) -> Result<boo
     Ok(false)
 }
 
-fn collapse_if_unpinned_or_qc(app: &AppHandle) {
+fn request_animated_close(
+    app: &AppHandle,
+    reason: &'static str,
+    restore_focus: bool,
+    allow_when_pinned: bool,
+) -> bool {
     let state = app.state::<WindowCtrlState>();
     if state.is_quick_capture() {
-        let _ = close_quick_capture_inner(app, false);
-    } else if state.should_collapse_on_blur() {
-        let _ = set_sidebar_open_inner(app, false, false, false);
+        let _ = close_quick_capture_inner(app, restore_focus);
+        return true;
     }
+    let Some(seq) = state.begin_pending_close(restore_focus, allow_when_pinned) else {
+        return false;
+    };
+    debug_tray_log(&format!(
+        "request_animated_close emit seq={seq} reason={reason} restore={restore_focus}"
+    ));
+    if app
+        .emit(
+            EVENT_SIDEBAR_WILL_CLOSE,
+            SidebarWillClosePayload { seq, reason },
+        )
+        .is_err()
+    {
+        if let Some(pending) = state.take_pending_close(seq) {
+            let _ = set_sidebar_open_inner(app, false, false, pending.restore_focus);
+        }
+        return true;
+    }
+
+    // Force collapse if the webview hangs or drops confirmation so the window never sticks open.
+    let app_fallback = app.clone();
+    let _ = std::thread::Builder::new()
+        .name("close-fallback".to_string())
+        .spawn(move || {
+            std::thread::sleep(ANIMATED_CLOSE_FALLBACK_TIMEOUT);
+            if !app_fallback
+                .state::<WindowCtrlState>()
+                .has_pending_close(seq)
+            {
+                return;
+            }
+            let app_for_main = app_fallback.clone();
+            let _ = app_fallback.run_on_main_thread(move || {
+                let state = app_for_main.state::<WindowCtrlState>();
+                if let Some(pending) = state.take_pending_close(seq) {
+                    debug_tray_log(&format!(
+                        "animated_close fallback forcing collapse seq={seq} restore={}",
+                        pending.restore_focus
+                    ));
+                    let _ = set_sidebar_open_inner(
+                        &app_for_main,
+                        false,
+                        false,
+                        pending.restore_focus,
+                    );
+                }
+            });
+        });
+    true
 }
 
 // Tauri's run_on_main_thread executes inline when already on the main thread; bounce via async_runtime
@@ -795,11 +946,11 @@ where
     });
 }
 
-fn schedule_blur_collapse(app: &AppHandle) {
+fn schedule_blur_collapse(app: &AppHandle, reason: &'static str) {
     let state = app.state::<WindowCtrlState>();
     let should = state.should_collapse_on_blur();
     debug_tray_log(&format!(
-        "schedule_blur_collapse should={should} is_open={} is_pinned={} is_qc={}",
+        "schedule_blur_collapse reason={reason} should={should} is_open={} is_pinned={} is_qc={}",
         state.is_open(),
         state.is_pinned(),
         state.is_quick_capture()
@@ -809,10 +960,10 @@ fn schedule_blur_collapse(app: &AppHandle) {
     }
     // Record immediately so a tray left-click that triggered this blur won't bounce-reopen.
     state.record_blur_collapse();
-    dispatch_on_main_thread(app, |app_for_main| {
-        debug_tray_log("run_on_main_thread(blur_collapse) start");
-        collapse_if_unpinned_or_qc(app_for_main);
-        debug_tray_log("run_on_main_thread(blur_collapse) end");
+    dispatch_on_main_thread(app, move |app_for_main| {
+        debug_tray_log(&format!("run_on_main_thread(blur_collapse:{reason}) start"));
+        request_animated_close(app_for_main, reason, false, false);
+        debug_tray_log(&format!("run_on_main_thread(blur_collapse:{reason}) end"));
     });
     debug_tray_log("schedule_blur_collapse dispatched");
 }
@@ -827,8 +978,11 @@ pub fn toggle_sidebar_inner(app: &AppHandle) -> Result<bool, String> {
     if !is_open && recent_blur {
         return Ok(false);
     }
-    let next = !is_open;
-    set_sidebar_open(app, next, next)
+    if is_open {
+        request_animated_close(app, "toggle", true, true);
+        return Ok(false);
+    }
+    set_sidebar_open(app, true, true)
 }
 
 pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
@@ -852,7 +1006,7 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
             debug_tray_log(&format!("WindowEvent::Focused({focused})"));
             if !*focused {
                 // Defer geometry/emit off WM_KILLFOCUS so TrackPopupMenu/SetForegroundWindow never re-enters WndProc.
-                schedule_blur_collapse(&app_handle);
+                schedule_blur_collapse(&app_handle, "blur");
             }
         }
         WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
@@ -1678,6 +1832,20 @@ pub fn collapse_sidebar(app: AppHandle) -> Result<bool, String> {
 }
 
 #[tauri::command]
+pub fn confirm_animated_collapse(app: AppHandle, seq: u64) -> Result<bool, String> {
+    let state = app.state::<WindowCtrlState>();
+    let Some(pending) = state.take_pending_close(seq) else {
+        return Ok(state.is_open());
+    };
+    set_sidebar_open_inner(&app, false, false, pending.restore_focus)
+}
+
+#[tauri::command]
+pub fn cancel_animated_collapse(state: tauri::State<'_, WindowCtrlState>, seq: u64) -> bool {
+    state.cancel_pending_close(Some(seq))
+}
+
+#[tauri::command]
 pub fn toggle_sidebar(app: AppHandle) -> Result<bool, String> {
     toggle_sidebar_inner(&app)
 }
@@ -2071,7 +2239,7 @@ mod win32 {
                                 && unsafe { is_outside_collapsible_click(hwnd as HWND, current_pid) };
                             if should_collapse {
                                 debug_tray_log("outside_click_poll triggering schedule_blur_collapse");
-                                schedule_blur_collapse(&app);
+                                schedule_blur_collapse(&app, "outside-click");
                             }
                             guard = lock.lock().unwrap_or_else(|p| p.into_inner());
                         }
@@ -2620,5 +2788,80 @@ mod tests {
         let (mode3, active3) = state.set_manual_focus_at(ManualFocusMode::Off, t0);
         assert_eq!(mode3, ManualFocusMode::Off);
         assert!(!active3);
+    }
+
+    #[test]
+    fn pending_close_requires_open_unpinned_and_is_idempotent() {
+        let state = WindowCtrlState::default();
+        assert_eq!(state.begin_pending_close(false, false), None);
+
+        state.swap_open(true);
+        state.set_pinned(true);
+        assert_eq!(state.begin_pending_close(false, false), None);
+
+        // Explicit toggle can start a pending close even when pinned, and stays idempotent.
+        let toggle_seq = state.begin_pending_close(true, true).unwrap();
+        assert_eq!(state.begin_pending_close(true, true), None);
+        assert_eq!(
+            state.take_pending_close(toggle_seq),
+            Some(PendingClose {
+                seq: toggle_seq,
+                restore_focus: true,
+                allow_when_pinned: true,
+            })
+        );
+
+        state.set_pinned(false);
+        state.swap_quick_capture(true);
+        assert_eq!(state.begin_pending_close(false, false), None);
+    }
+
+    #[test]
+    fn pending_close_confirm_checks_seq_and_is_idempotent() {
+        let state = WindowCtrlState::default();
+        state.swap_open(true);
+
+        let seq = state.begin_pending_close(false, false).unwrap();
+        assert!(state.has_pending_close(seq));
+        assert!(!state.has_pending_close(seq + 1));
+
+        // Wrong seq is a no-op and keeps pending close intact.
+        assert_eq!(state.take_pending_close(seq + 99), None);
+        assert!(state.has_pending_close(seq));
+
+        // Matching seq consumes pending close exactly once.
+        assert_eq!(
+            state.take_pending_close(seq),
+            Some(PendingClose {
+                seq,
+                restore_focus: false,
+                allow_when_pinned: false,
+            })
+        );
+        assert!(!state.has_pending_close(seq));
+        assert_eq!(state.take_pending_close(seq), None);
+    }
+
+    #[test]
+    fn pending_close_cancel_and_pin_advance_seq_and_block_stale_confirm() {
+        let state = WindowCtrlState::default();
+        state.swap_open(true);
+
+        let seq1 = state.begin_pending_close(false, false).unwrap();
+        assert!(!state.cancel_pending_close(Some(seq1 + 1)));
+        assert!(state.has_pending_close(seq1));
+
+        assert!(state.cancel_pending_close(Some(seq1)));
+        assert!(!state.has_pending_close(seq1));
+        assert_eq!(state.take_pending_close(seq1), None);
+
+        // Cancel incremented close_seq, so the next pending close gets a strictly newer seq.
+        let seq2 = state.begin_pending_close(true, false).unwrap();
+        assert!(seq2 > seq1 + 1);
+
+        // Pinning cancels any in-flight close and invalidates its seq.
+        state.set_pinned(true);
+        assert!(!state.has_pending_close(seq2));
+        assert_eq!(state.take_pending_close(seq2), None);
     }
 }

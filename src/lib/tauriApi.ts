@@ -165,6 +165,14 @@ export function collapseSidebar(): Promise<boolean> {
   return invoke<boolean>("collapse_sidebar");
 }
 
+export function confirmAnimatedCollapse(seq: number): Promise<boolean> {
+  return invoke<boolean>("confirm_animated_collapse", { seq });
+}
+
+export function cancelAnimatedCollapse(seq: number): Promise<boolean> {
+  return invoke<boolean>("cancel_animated_collapse", { seq });
+}
+
 export function toggleSidebar(): Promise<boolean> {
   return invoke<boolean>("toggle_sidebar");
 }
@@ -254,10 +262,26 @@ export function resolveRestartAction(state: {
   return "install";
 }
 
+export type SidebarCloseReason = "blur" | "outside-click" | "toggle";
+export type ActiveCloseReason = SidebarCloseReason | "mouse-leave" | "manual";
+
+export interface SidebarWillClosePayload {
+  seq: number;
+  reason: SidebarCloseReason;
+}
+
 export function onSidebarStateChanged(
   handler: (isOpen: boolean) => void
 ): Promise<UnlistenFn> {
   return listen<boolean>("sidebar-state-changed", (event) => {
+    handler(event.payload);
+  });
+}
+
+export function onSidebarWillClose(
+  handler: (payload: SidebarWillClosePayload) => void
+): Promise<UnlistenFn> {
+  return listen<SidebarWillClosePayload>("sidebar-will-close", (event) => {
     handler(event.payload);
   });
 }
@@ -670,6 +694,12 @@ export function transitionMorphPhase(
     case "collapseFailed":
       return current === "closing" ? "open" : current;
   }
+}
+
+export function shouldHoverCancelClosing(
+  reason: ActiveCloseReason | null
+): boolean {
+  return reason === "mouse-leave";
 }
 
 export function prefersReducedMotion(): boolean {
