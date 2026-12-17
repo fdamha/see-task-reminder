@@ -3069,12 +3069,12 @@ export function ProjectList({
 
       {/* -mt-px closes subpixel seams between the active tab and anchor line at 125/150% DPI */}
       <div
-        className="relative -mt-px flex min-h-0 flex-1 flex-col pt-4"
+        className="relative -mt-px flex min-h-0 flex-1 flex-col px-1.5 pt-4 pb-1.5"
         style={{ "--active-tab-bg": activeTabHex } as CSSProperties}
       >
         <div
           aria-hidden="true"
-          className={`feed-tint-backdrop ${
+          className={`feed-tint-backdrop rounded-b-xl ${
             activeCategory === "all"
               ? "rounded-tl-none rounded-tr-xl"
               : activeCategory === "completed"
