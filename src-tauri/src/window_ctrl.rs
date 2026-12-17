@@ -24,6 +24,7 @@ const COLLAPSED_HEIGHT_LOGICAL: f64 = 144.0;
 const EXPANDED_WIDTH_LOGICAL: f64 = 378.0;
 const EXPANDED_HEIGHT_RATIO: f64 = 0.80;
 const MIN_EXPANDED_HEIGHT_LOGICAL: f64 = 320.0;
+const PANEL_HEIGHT_SKIP_THRESHOLD_LOGICAL: f64 = 4.0;
 const NOTCH_EDGE_MARGIN_RATIO: f64 = 0.15;
 const DEFAULT_NOTCH_Y_RATIO: f64 = 0.5;
 const QUICK_CAPTURE_WIDTH_LOGICAL: f64 = 378.0;
@@ -593,6 +594,45 @@ pub fn compute_expanded_rect(
     }
 }
 
+fn clamp_expanded_height_logical(
+    work_area: WorkArea,
+    scale_factor: f64,
+    desired_logical_height: Option<f64>,
+) -> f64 {
+    let scale = normalized_scale(scale_factor);
+    let max_work_logical = (work_area.height.max(1) as f64) / scale;
+    let max_allowed_logical = (work_area.height as f64 * EXPANDED_HEIGHT_RATIO) / scale;
+    let min_logical = MIN_EXPANDED_HEIGHT_LOGICAL;
+    let upper_logical = max_allowed_logical.max(min_logical);
+    let raw = match desired_logical_height {
+        Some(h) if h.is_finite() && h > 0.0 => h,
+        _ => max_allowed_logical,
+    };
+    raw.clamp(min_logical, upper_logical)
+        .min(max_work_logical)
+        .max(1.0 / scale)
+}
+
+fn resolve_panel_height_update(
+    work_area: WorkArea,
+    scale_factor: f64,
+    current_logical_height: Option<f64>,
+    requested_logical_height: f64,
+) -> Option<f64> {
+    if !requested_logical_height.is_finite() || requested_logical_height <= 0.0 {
+        return None;
+    }
+    let current_clamped =
+        clamp_expanded_height_logical(work_area, scale_factor, current_logical_height);
+    let requested_clamped =
+        clamp_expanded_height_logical(work_area, scale_factor, Some(requested_logical_height));
+    if (requested_clamped - current_clamped).abs() < PANEL_HEIGHT_SKIP_THRESHOLD_LOGICAL {
+        None
+    } else {
+        Some(requested_clamped)
+    }
+}
+
 #[cfg(test)]
 pub fn compute_dock_rect(work_area: WorkArea, scale_factor: f64, expanded: bool) -> PhysicalRect {
     if expanded {
@@ -624,6 +664,32 @@ fn primary_work_area(window: &WebviewWindow) -> Result<(WorkArea, f64), String> 
     ))
 }
 
+fn apply_physical_rect(
+    window: &WebviewWindow,
+    rect: PhysicalRect,
+    move_before_resize: bool,
+) -> Result<(), String> {
+    // Keep rect clamped inside the primary monitor work area so the window never spills onto a right-hand monitor.
+    #[cfg(target_os = "windows")]
+    if let Ok(hwnd) = window.hwnd() {
+        if win32::set_window_rect_atomic(hwnd.0 as isize, rect) {
+            return Ok(());
+        }
+    }
+
+    let size = Size::Physical(PhysicalSize::new(rect.width, rect.height));
+    let pos = Position::Physical(PhysicalPosition::new(rect.x, rect.y));
+    // Fallback / non-Windows: move before growing (and shrink before moving) to avoid spilling onto a right-hand monitor.
+    if move_before_resize {
+        window.set_position(pos).map_err(|e| e.to_string())?;
+        window.set_size(size).map_err(|e| e.to_string())?;
+    } else {
+        window.set_size(size).map_err(|e| e.to_string())?;
+        window.set_position(pos).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 fn apply_dock_geometry(
     window: &WebviewWindow,
     expanded: bool,
@@ -638,18 +704,7 @@ fn apply_dock_geometry(
     } else {
         compute_collapsed_rect(work_area, scale, notch_y_ratio)
     };
-
-    let size = Size::Physical(PhysicalSize::new(rect.width, rect.height));
-    let pos = Position::Physical(PhysicalPosition::new(rect.x, rect.y));
-    // Move before growing (and shrink before moving) so the window never spills onto a right-hand monitor.
-    if expanded {
-        window.set_position(pos).map_err(|e| e.to_string())?;
-        window.set_size(size).map_err(|e| e.to_string())?;
-    } else {
-        window.set_size(size).map_err(|e| e.to_string())?;
-        window.set_position(pos).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    apply_physical_rect(window, rect, expanded)
 }
 
 pub fn filter_clipboard_prefill(raw: &str) -> Option<String> {
@@ -694,12 +749,7 @@ fn apply_quick_capture_geometry(
     let notch = compute_collapsed_rect(work_area, scale, notch_y_ratio);
     let notch_center_y = notch.y + (notch.height / 2) as i32;
     let rect = compute_quick_capture_rect(work_area, scale, notch_center_y);
-
-    let size = Size::Physical(PhysicalSize::new(rect.width, rect.height));
-    let pos = Position::Physical(PhysicalPosition::new(rect.x, rect.y));
-    window.set_position(pos).map_err(|e| e.to_string())?;
-    window.set_size(size).map_err(|e| e.to_string())?;
-    Ok(())
+    apply_physical_rect(window, rect, true)
 }
 
 pub fn redock_current(app: &AppHandle) {
@@ -1932,13 +1982,22 @@ pub fn set_panel_height(app: AppHandle, logical_height: f64) -> Result<(), Strin
     let window = app
         .get_webview_window(MAIN_WINDOW_LABEL)
         .ok_or_else(|| "main window not found".to_string())?;
-    state.set_expanded_height_logical(Some(logical_height));
+    let (work_area, scale) = primary_work_area(&window)?;
+    let Some(next_height) = resolve_panel_height_update(
+        work_area,
+        scale,
+        state.expanded_height_logical(),
+        logical_height,
+    ) else {
+        return Ok(());
+    };
+    state.set_expanded_height_logical(Some(next_height));
     apply_dock_geometry(
         &window,
         true,
         None,
         state.notch_y_ratio(),
-        Some(logical_height),
+        Some(next_height),
     )
 }
 
@@ -2012,18 +2071,42 @@ mod win32 {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         DispatchMessageW, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow,
         GetMessageW, GetWindowRect, GetWindowThreadProcessId, IsWindow, SetForegroundWindow,
-        TranslateMessage, WindowFromPoint, EVENT_SYSTEM_FOREGROUND, GA_ROOT, MSG,
-        WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+        SetWindowPos, TranslateMessage, WindowFromPoint, EVENT_SYSTEM_FOREGROUND, GA_ROOT, MSG,
+        SWP_NOACTIVATE, SWP_NOZORDER, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
     };
 
     use super::{
         debug_tray_log, filter_clipboard_prefill, is_fullscreen_notification_state,
         is_ignored_foreground_class, is_taskbar_or_tray_class, schedule_blur_collapse,
-        WindowCtrlState, EVENT_FOCUS_MODE_CHANGED, FOCUS_POLL_INTERVAL,
+        PhysicalRect, WindowCtrlState, EVENT_FOCUS_MODE_CHANGED, FOCUS_POLL_INTERVAL,
         OUTSIDE_CLICK_POLL_INTERVAL,
     };
 
     static LAST_FOREIGN_HWND: AtomicIsize = AtomicIsize::new(0);
+
+    pub(super) fn set_window_rect_atomic(hwnd: isize, rect: PhysicalRect) -> bool {
+        if hwnd == 0 {
+            return false;
+        }
+        let Ok(width) = i32::try_from(rect.width) else {
+            return false;
+        };
+        let Ok(height) = i32::try_from(rect.height) else {
+            return false;
+        };
+        // Single SetWindowPos avoids an intermediate DWM frame between move and resize without stealing focus or z-order.
+        unsafe {
+            SetWindowPos(
+                hwnd as HWND,
+                ptr::null_mut(),
+                rect.x,
+                rect.y,
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            ) != 0
+        }
+    }
 
     pub(super) fn get_cursor_y() -> Option<i32> {
         let mut pt = POINT { x: 0, y: 0 };
@@ -2863,5 +2946,85 @@ mod tests {
         state.set_pinned(true);
         assert!(!state.has_pending_close(seq2));
         assert_eq!(state.take_pending_close(seq2), None);
+    }
+
+    #[test]
+    fn panel_height_update_skips_within_4px_threshold_and_applies_at_or_above() {
+        let work_area = WorkArea {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1040,
+        };
+        // Within < 4 logical px of current height -> skip resize.
+        assert_eq!(resolve_panel_height_update(work_area, 1.0, Some(500.0), 500.0), None);
+        assert_eq!(resolve_panel_height_update(work_area, 1.0, Some(500.0), 503.9), None);
+        assert_eq!(resolve_panel_height_update(work_area, 1.0, Some(500.0), 496.1), None);
+
+        // At or above 4 logical px -> apply clamped height.
+        assert_eq!(
+            resolve_panel_height_update(work_area, 1.0, Some(500.0), 504.0),
+            Some(504.0)
+        );
+        assert_eq!(
+            resolve_panel_height_update(work_area, 1.0, Some(500.0), 496.0),
+            Some(496.0)
+        );
+
+        // First open (current = None -> 80% = 832.0): clamped tall or near-max request skips double resize.
+        assert_eq!(resolve_panel_height_update(work_area, 1.0, None, 950.0), None);
+        assert_eq!(resolve_panel_height_update(work_area, 1.0, None, 829.0), None);
+        assert_eq!(
+            resolve_panel_height_update(work_area, 1.0, None, 600.0),
+            Some(600.0)
+        );
+
+        // Lower bound clamping (320.0) is applied before threshold comparison.
+        assert_eq!(resolve_panel_height_update(work_area, 1.0, Some(322.0), 180.0), None);
+        assert_eq!(
+            resolve_panel_height_update(work_area, 1.0, Some(325.0), 180.0),
+            Some(320.0)
+        );
+
+        // 125% DPI: max 80% of 1000px = 800 physical = 640 logical.
+        let wa_125 = WorkArea {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1000,
+        };
+        assert_eq!(resolve_panel_height_update(wa_125, 1.25, None, 700.0), None);
+        assert_eq!(
+            resolve_panel_height_update(wa_125, 1.25, None, 635.0),
+            Some(635.0)
+        );
+
+        // Invalid heights always skip.
+        assert_eq!(resolve_panel_height_update(work_area, 1.0, Some(500.0), 0.0), None);
+        assert_eq!(resolve_panel_height_update(work_area, 1.0, Some(500.0), -10.0), None);
+        assert_eq!(resolve_panel_height_update(work_area, 1.0, Some(500.0), f64::NAN), None);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn atomic_set_window_rect_rejects_null_hwnd_and_overflow_for_fallback() {
+        assert!(!win32::set_window_rect_atomic(
+            0,
+            PhysicalRect {
+                x: 1542,
+                y: 104,
+                width: 378,
+                height: 832,
+            }
+        ));
+        assert!(!win32::set_window_rect_atomic(
+            1,
+            PhysicalRect {
+                x: 0,
+                y: 0,
+                width: u32::MAX,
+                height: 100,
+            }
+        ));
     }
 }
