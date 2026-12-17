@@ -1426,7 +1426,7 @@ function App() {
         "next-week": "Dijadwalkan +1 minggu",
         none: "Tanggal dihapus",
       };
-      await handleUpdateTask(
+      return handleUpdateTask(
         task.projectId,
         task.id,
         { due },
@@ -1443,7 +1443,7 @@ function App() {
         getLocalDateString(0),
         getLocalDateString(1)
       );
-      await handleUpdateTask(
+      return handleUpdateTask(
         task.projectId,
         task.id,
         { due: dueDate },

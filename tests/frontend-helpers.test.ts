@@ -24,7 +24,7 @@ import {
   formatPickedDateToastLabel,
   getActiveHashAutocomplete,
   getEffectiveCardLayout,
-  getLayoutToLockOnNotesChange,
+  getLayoutToLockOnTaskChange,
   getFailedTaskIds,
   getNextCardLayoutPreset,
   getNotchUrgency,
@@ -2100,27 +2100,46 @@ describe("createDeferredAction", () => {
   });
 });
 
-describe("getLayoutToLockOnNotesChange", () => {
+describe("getLayoutToLockOnTaskChange dueDate", () => {
+  it("locks width when a date flips a note to a to-do and vice versa", () => {
+    const note = makeTask({ id: "n", notes: "isi", dueDate: null });
+    assert.deepEqual(
+      getLayoutToLockOnTaskChange(note, "all", undefined, { dueDate: "2026-12-20" }),
+      { colSpan: 2, rowSpan: 1 }
+    );
+    const dated = makeTask({ id: "d", notes: "isi", dueDate: "2026-12-20" });
+    assert.deepEqual(
+      getLayoutToLockOnTaskChange(dated, "proj", undefined, { dueDate: null }),
+      { colSpan: 1, rowSpan: 1 }
+    );
+    assert.equal(
+      getLayoutToLockOnTaskChange(note, "completed", undefined, { dueDate: "2026-12-20" }),
+      null
+    );
+  });
+});
+
+describe("getLayoutToLockOnTaskChange", () => {
   const todo = makeTask({ id: "x", notes: null, dueDate: null });
 
   it("locks the pre-edit layout when notes flip the default width", () => {
     assert.deepEqual(
-      getLayoutToLockOnNotesChange(todo, "all", undefined, "baru"),
+      getLayoutToLockOnTaskChange(todo, "all", undefined, { notes: "baru" }),
       { colSpan: 1, rowSpan: 1 }
     );
     const note = makeTask({ id: "y", notes: "isi", dueDate: null });
     assert.deepEqual(
-      getLayoutToLockOnNotesChange(note, "all", undefined, ""),
+      getLayoutToLockOnTaskChange(note, "all", undefined, { notes: "" }),
       { colSpan: 2, rowSpan: 1 }
     );
   });
 
   it("returns null for saved layouts, unchanged width, and completed tab", () => {
     const saved = { all: { x: { colSpan: 2 as const, rowSpan: 1 as const } } };
-    assert.equal(getLayoutToLockOnNotesChange(todo, "all", saved, "baru"), null);
+    assert.equal(getLayoutToLockOnTaskChange(todo, "all", saved, { notes: "baru" }), null);
     const dated = makeTask({ id: "z", notes: null, dueDate: "2026-12-01" });
-    assert.equal(getLayoutToLockOnNotesChange(dated, "all", undefined, "baru"), null);
-    assert.equal(getLayoutToLockOnNotesChange(todo, "completed", undefined, "baru"), null);
+    assert.equal(getLayoutToLockOnTaskChange(dated, "all", undefined, { notes: "baru" }), null);
+    assert.equal(getLayoutToLockOnTaskChange(todo, "completed", undefined, { notes: "baru" }), null);
   });
 });
 

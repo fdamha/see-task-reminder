@@ -16,7 +16,7 @@ import type {
 export const MAX_TITLE_LENGTH = 1024;
 export const MAX_NOTES_LENGTH = 8192;
 export const MAX_PROJECT_TITLE_LENGTH = 100;
-export const DOUBLE_CLICK_DEFER_MS = 300;
+export const DOUBLE_CLICK_DEFER_MS = 500;
 
 export function createDeferredAction(delayMs: number): {
   schedule(fn: () => void): void;
@@ -1205,18 +1205,19 @@ export function getEffectiveCardLayout(
   return { colSpan: isNoteTask(task) ? 2 : 1, rowSpan: 1 };
 }
 
-export function getLayoutToLockOnNotesChange(
+// Active tab only: other tabs keep their derived default (note/to-do width).
+export function getLayoutToLockOnTaskChange(
   task: Pick<TaskItem, "id" | "notes" | "dueDate">,
   tabKey: string,
   cardLayouts: Record<string, Record<string, CardLayout>> | undefined,
-  nextNotes: string
+  next: { notes?: string; dueDate?: string | null }
 ): CardLayout | null {
   if (tabKey === "completed" || cardLayouts?.[tabKey]?.[task.id]) {
     return null;
   }
   const before = getEffectiveCardLayout(task, tabKey, cardLayouts);
   const after = getEffectiveCardLayout(
-    { ...task, notes: nextNotes },
+    { ...task, ...next },
     tabKey,
     cardLayouts
   );

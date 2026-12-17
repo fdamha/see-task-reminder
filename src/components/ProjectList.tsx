@@ -24,7 +24,7 @@ import {
   exceededPointerSlop,
   formatMonthYearId,
   getEffectiveCardLayout,
-  getLayoutToLockOnNotesChange,
+  getLayoutToLockOnTaskChange,
   getLocalDateString,
   getNextCardLayoutPreset,
   getTaskCardColorHex,
@@ -106,11 +106,11 @@ interface ProjectListProps {
     destinationProjectId: string | null,
     previousTaskId: string | null
   ) => Promise<boolean> | void;
-  onSnoozeTask: (task: TaskItem, choice: SnoozeChoice) => void | Promise<void>;
+  onSnoozeTask: (task: TaskItem, choice: SnoozeChoice) => Promise<boolean>;
   onSetTaskDueDate: (
     task: TaskItem,
     dueDate: string | null
-  ) => void | Promise<void>;
+  ) => Promise<boolean>;
   onOpenUrl: (url: string) => void;
   onRevealPath: (path: string) => void;
   onCreateSubtask: (
@@ -1325,6 +1325,20 @@ export function ProjectList({
     setDatePicker({ taskId: task.id, x, y, year, monthIndex });
   };
 
+  // Keeps the card's current width when a due-date change would flip note/to-do default.
+  const changeDueDate = async (
+    task: TaskItem,
+    dueDate: string | null,
+    apply: () => Promise<boolean>
+  ) => {
+    const locked = getLayoutToLockOnTaskChange(task, activeCategory, cardLayouts, {
+      dueDate,
+    });
+    if ((await apply()) && locked) {
+      onSetCardLayout?.(activeCategory, task.id, locked);
+    }
+  };
+
   const startInlineEdit = (task: TaskItem) => {
     if (isArranging) {
       return;
@@ -1378,21 +1392,18 @@ export function ProjectList({
       return;
     }
 
-    if (patch.notes !== undefined) {
-      const locked = getLayoutToLockOnNotesChange(
-        task,
-        activeCategory,
-        cardLayouts,
-        patch.notes
-      );
-      if (locked) {
-        onSetCardLayout?.(activeCategory, task.id, locked);
-      }
-    }
+    const locked =
+      patch.notes !== undefined
+        ? getLayoutToLockOnTaskChange(task, activeCategory, cardLayouts, {
+            notes: patch.notes,
+          })
+        : null;
 
     isSavingEditRef.current = true;
     try {
-      await onUpdateTask(task.projectId, task.id, patch);
+      if ((await onUpdateTask(task.projectId, task.id, patch)) && locked) {
+        onSetCardLayout?.(activeCategory, task.id, locked);
+      }
     } finally {
       isSavingEditRef.current = false;
     }
@@ -1757,7 +1768,7 @@ export function ProjectList({
 
     startSwipeSnapBack(task.id, direction, gesture.cardWidth);
     if (action === "snooze-tomorrow") {
-      void onSetTaskDueDate(task, tomorrow);
+      void changeDueDate(task, tomorrow, () => onSetTaskDueDate(task, tomorrow));
     }
   };
 
@@ -4028,7 +4039,11 @@ export function ProjectList({
                   type="button"
                   role="menuitem"
                   onClick={() => {
-                    void onSnoozeTask(contextTask, opt.choice);
+                    void changeDueDate(
+                      contextTask,
+                      computeSnoozeDueDate(opt.choice),
+                      () => onSnoozeTask(contextTask, opt.choice)
+                    );
                     setContextMenu(null);
                   }}
                   className="rounded-lg bg-surface-hover/70 px-2 py-1 text-left text-[10.5px] font-medium text-ink transition hover:bg-surface-press focus-visible:outline-2 focus-visible:outline-ink"
@@ -4206,7 +4221,9 @@ export function ProjectList({
                   onClick={() => {
                     const nextDue = computeSnoozeDueDate(chip.choice);
                     setDatePicker(null);
-                    void onSetTaskDueDate(datePickerTask, nextDue);
+                    void changeDueDate(datePickerTask, nextDue, () =>
+                      onSetTaskDueDate(datePickerTask, nextDue)
+                    );
                   }}
                   className="rounded-full bg-surface-strong px-2 py-0.5 text-[10px] font-semibold text-ink transition hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-ink"
                 >
@@ -4295,7 +4312,9 @@ export function ProjectList({
                     aria-pressed={cell.isSelected}
                     onClick={() => {
                       setDatePicker(null);
-                      void onSetTaskDueDate(datePickerTask, cell.dateStr);
+                      void changeDueDate(datePickerTask, cell.dateStr, () =>
+                        onSetTaskDueDate(datePickerTask, cell.dateStr)
+                      );
                     }}
                     className={`flex h-6 items-center justify-center rounded-md text-[10.5px] tabular-nums transition focus-visible:outline-2 focus-visible:outline-ink ${
                       cell.isSelected

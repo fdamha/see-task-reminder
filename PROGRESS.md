@@ -194,3 +194,4 @@ Update this file at the end of every execution session so the next agent (Antigr
 - **2026-12-17 (review fix P1):** debug_tray_log stops appending once tray-debug.log exceeds 1 MB.
 - **2026-12-17 (review fix P2):** Category-row wheel scrollBy uses behavior instant (no smooth lag).
 - **2026-12-17 (review fix P8):** --faint raised to AA (dark #8a8f9b, light #6b6b6b); declined audit recommendations recorded in DEVELOPMENT.md Fase 13.
+- **2026-12-17 (review fix P3):** DOUBLE_CLICK_DEFER_MS 300->500; card layout lock now also on dueDate change (Snooze, date picker, swipe), active tab only (spec: other tabs keep derived default), written only after the update returns true (`getLayoutToLockOnTaskChange`; App snooze/due handlers now return boolean). Test added.
