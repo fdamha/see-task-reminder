@@ -1339,6 +1339,46 @@ export function ProjectList({
     }
   };
 
+  // Card menu a11y: focus first item on open, return focus to the trigger on close (Escape is global in App.tsx).
+  const contextMenuTaskId = contextMenu?.taskId ?? null;
+  useEffect(() => {
+    if (!contextMenuTaskId) {
+      return;
+    }
+    const trigger = document.activeElement;
+    contextMenuRef.current
+      ?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')
+      ?.focus();
+    return () => {
+      requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (
+          trigger instanceof HTMLElement &&
+          trigger.isConnected &&
+          (!active || active === document.body)
+        ) {
+          trigger.focus();
+        }
+      });
+    };
+  }, [contextMenuTaskId]);
+
+  const handleContextMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") {
+      return;
+    }
+    const items = Array.from(
+      e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])')
+    );
+    if (items.length === 0) {
+      return;
+    }
+    e.preventDefault();
+    const idx = items.indexOf(document.activeElement as HTMLElement);
+    const step = e.key === "ArrowDown" ? 1 : -1;
+    items[(idx + step + items.length) % items.length].focus();
+  };
+
   const startInlineEdit = (task: TaskItem) => {
     if (isArranging) {
       return;
@@ -3922,6 +3962,7 @@ export function ProjectList({
           ref={contextMenuRef}
           role="menu"
           aria-label={`Aksi untuk ${contextTask.title}`}
+          onKeyDown={handleContextMenuKeyDown}
           style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
           className={`fixed z-50 min-w-[168px] rounded-xl border border-hairline bg-popover p-1 text-xs text-ink ${
             !isFocusMode ? "popover-in" : ""
