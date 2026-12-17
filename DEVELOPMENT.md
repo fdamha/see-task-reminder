@@ -285,6 +285,7 @@ src/
    - **Default Fase 13:** 6 ID warna kategori (`teal` jadi pastel), dark `primary` `#5244e5`, jarak `DESIGN.md` (8/12px) dulu lalu QA visual F8, input Quick Capture 32px (jendela tetap 88px), kontrol tema di `Ctrl+K` + tray, ikon solid.
 2. **Urutan:** M2 animasi tutup → M1 resize atomik → K1 tab sambung + Fokus atas → 4a header → 4b glyph ukuran + overlay kartu → M3 koreografi motion → 13.1 token CSS + font lokal → 13.2 tema + persistensi → 13.3 migrasi komponen → 13.4 pembersihan.
 3. **Ditolak/ditunda:** saturasi kartu -15% (tanpa dasar ukur), `gap 6px/padding 10px` (kembali ke `DESIGN.md` dulu), 8 warna kategori Clay (sesi terpisah bila 6 warna kurang).
+4. **Rekomendasi audit yang sengaja TIDAK diadopsi (keputusan 2026-12-17):** turunkan saturasi pastel 15% (tanpa dasar ukur), `spacing.xs` 6px (tetap `DESIGN.md`), target klik 32px (panel padat; ikon tetap), `teal` jadi pastel (sudah pastel di default Fase 13), label tab 10,5px vs 14px di `DESIGN.md` (10,5px dipertahankan demi muat di lebar 378px). Diadopsi: `--faint` naik ke kontras AA (Gelap `#8a8f9b`, Terang `#6b6b6b`).
 
 ---
 
