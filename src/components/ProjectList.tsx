@@ -2989,7 +2989,7 @@ export function ProjectList({
                 }
                 className={`${
                   isActive && !isDropTarget
-                    ? "sticky left-3 right-5 category-tab-sticky"
+                    ? "sticky left-3 category-tab-sticky"
                     : "relative"
                 } flex min-w-max flex-1 scroll-mx-4 items-center justify-center px-3 transition focus-visible:outline-2 focus-visible:outline-on-card focus-visible:-outline-offset-2 ${
                   isDropTarget

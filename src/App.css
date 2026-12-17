@@ -510,7 +510,6 @@
 .category-tab-active.category-tab-sticky {
   position: sticky;
   left: 12px;
-  right: 20px;
 }
 
 .category-tab-active::before,
