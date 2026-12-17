@@ -56,6 +56,7 @@ import {
   resolveSwipeAction,
   resolveTheme,
   shiftCalendarMonth,
+  shouldAnimatePanelHeight,
   shouldHoverCancelClosing,
   shouldPauseAutoClose,
   snapResize,
@@ -2151,10 +2152,58 @@ describe("resolveTheme", () => {
 });
 
 describe("isTabDocked", () => {
-  it("returns true when chipLeft is below threshold, and false at or above threshold", () => {
-    assert.equal(isTabDocked(25, 26), true);
-    assert.equal(isTabDocked(-10, 26), true);
-    assert.equal(isTabDocked(26, 26), false);
-    assert.equal(isTabDocked(27, 26), false);
+  it("docks below threshold, undocks at or above threshold + hysteresis, and holds state in between", () => {
+    // Below threshold: always docked
+    assert.equal(isTabDocked(25, 26, false), true);
+    assert.equal(isTabDocked(-10, 26, false), true);
+    assert.equal(isTabDocked(25, 26, true), true);
+
+    // Hysteresis zone [26, 30): stays undocked if wasDocked=false, stays docked if wasDocked=true
+    assert.equal(isTabDocked(26, 26, false), false);
+    assert.equal(isTabDocked(29, 26, false), false);
+    assert.equal(isTabDocked(26, 26, true), true);
+    assert.equal(isTabDocked(29, 26, true), true);
+
+    // At or above threshold + hysteresis (30): always undocked
+    assert.equal(isTabDocked(30, 26, false), false);
+    assert.equal(isTabDocked(30, 26, true), false);
+    assert.equal(isTabDocked(35, 26, true), false);
+  });
+});
+
+describe("shouldAnimatePanelHeight", () => {
+  it("animates only when not first after open, reduced motion is off, and focus mode is off", () => {
+    assert.equal(
+      shouldAnimatePanelHeight({
+        firstAfterOpen: false,
+        reducedMotion: false,
+        focusMode: false,
+      }),
+      true
+    );
+    assert.equal(
+      shouldAnimatePanelHeight({
+        firstAfterOpen: true,
+        reducedMotion: false,
+        focusMode: false,
+      }),
+      false
+    );
+    assert.equal(
+      shouldAnimatePanelHeight({
+        firstAfterOpen: false,
+        reducedMotion: true,
+        focusMode: false,
+      }),
+      false
+    );
+    assert.equal(
+      shouldAnimatePanelHeight({
+        firstAfterOpen: false,
+        reducedMotion: false,
+        focusMode: true,
+      }),
+      false
+    );
   });
 });

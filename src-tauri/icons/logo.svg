@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <rect width="128" height="128" rx="28" fill="#16171a"/>
+  <!-- Geometric S (stroke-width 21): bottom tip (x=34) aligns with leftmost curve (x=34) -->
+  <path d="M67 26H53C42.5066 26 34 34.5066 34 45C34 55.4934 42.5066 64 53 64H73C83.4934 64 92 72.5066 92 83C92 93.4934 83.4934 102 73 102H34" stroke="#ecece8" stroke-width="21" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Yellow dot diameter (21, r=10.5) matches stroke width, 4px gap from S top tip and flush right with x=92 -->
+  <circle cx="92" cy="26" r="10.5" fill="#facc15"/>
+</svg>

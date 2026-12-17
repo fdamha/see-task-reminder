@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
@@ -26,6 +26,8 @@ const EXPANDED_WIDTH_LOGICAL: f64 = 378.0;
 const EXPANDED_HEIGHT_RATIO: f64 = 0.80;
 const MIN_EXPANDED_HEIGHT_LOGICAL: f64 = 320.0;
 const PANEL_HEIGHT_SKIP_THRESHOLD_LOGICAL: f64 = 4.0;
+const HEIGHT_ANIM_DURATION: Duration = Duration::from_millis(180);
+const HEIGHT_ANIM_FRAME_INTERVAL: Duration = Duration::from_millis(16);
 const NOTCH_EDGE_MARGIN_RATIO: f64 = 0.15;
 const DEFAULT_NOTCH_Y_RATIO: f64 = 0.5;
 const QUICK_CAPTURE_WIDTH_LOGICAL: f64 = 378.0;
@@ -154,6 +156,8 @@ pub struct WindowCtrlState {
     focus_mode_kind: Mutex<(ManualFocusMode, Option<Instant>)>,
     notch_y_ratio: Mutex<f64>,
     expanded_height_logical: Mutex<Option<f64>>,
+    current_height_logical: Mutex<Option<f64>>,
+    height_anim_gen: AtomicU64,
     update_status: Mutex<UpdateStatusPayload>,
     update_op_in_flight: AtomicBool,
     #[cfg(desktop)]
@@ -189,6 +193,8 @@ impl Default for WindowCtrlState {
             focus_mode_kind: Mutex::new((ManualFocusMode::Off, None)),
             notch_y_ratio: Mutex::new(DEFAULT_NOTCH_Y_RATIO),
             expanded_height_logical: Mutex::new(None),
+            current_height_logical: Mutex::new(None),
+            height_anim_gen: AtomicU64::new(0),
             update_status: Mutex::new(UpdateStatusPayload::default()),
             update_op_in_flight: AtomicBool::new(false),
             #[cfg(desktop)]
@@ -295,6 +301,13 @@ impl WindowCtrlState {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .is_some_and(|p| p.seq == seq)
+    }
+
+    fn has_any_pending_close(&self) -> bool {
+        self.pending_close
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_some()
     }
 
     fn take_pending_close(&self, seq: u64) -> Option<PendingClose> {
@@ -509,6 +522,31 @@ impl WindowCtrlState {
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = height;
     }
+
+    pub fn current_height_logical(&self) -> Option<f64> {
+        *self
+            .current_height_logical
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub fn set_current_height_logical(&self, height: Option<f64>) {
+        *self
+            .current_height_logical
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = height;
+    }
+
+    fn bump_height_anim_gen(&self) -> u64 {
+        self.height_anim_gen.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    fn can_apply_height_tween_frame(&self, anim_gen: u64) -> bool {
+        self.height_anim_gen.load(Ordering::SeqCst) == anim_gen
+            && self.is_open()
+            && !self.is_quick_capture()
+            && !self.has_any_pending_close()
+    }
 }
 
 pub(crate) fn is_ignored_foreground_class(class_name: &str) -> bool {
@@ -671,6 +709,31 @@ fn resolve_panel_height_update(
     }
 }
 
+fn ease_out_cubic(t: f64) -> f64 {
+    if !t.is_finite() {
+        return 1.0;
+    }
+    let inv = 1.0 - t.clamp(0.0, 1.0);
+    1.0 - inv * inv * inv
+}
+
+fn tween_height(start: f64, target: f64, t: f64) -> f64 {
+    if t <= 0.0 {
+        return start;
+    }
+    if t >= 1.0 || !t.is_finite() {
+        return target;
+    }
+    start + (target - start) * ease_out_cubic(t)
+}
+
+fn should_animate_panel_height(animate: Option<bool>, start: f64, target: f64) -> bool {
+    animate == Some(true)
+        && start.is_finite()
+        && target.is_finite()
+        && (target - start).abs() >= PANEL_HEIGHT_SKIP_THRESHOLD_LOGICAL
+}
+
 #[cfg(test)]
 pub fn compute_dock_rect(work_area: WorkArea, scale_factor: f64, expanded: bool) -> PhysicalRect {
     if expanded {
@@ -728,13 +791,14 @@ fn apply_physical_rect(
     Ok(())
 }
 
-fn apply_dock_geometry(
+fn apply_dock_geometry_inner(
     window: &WebviewWindow,
     expanded: bool,
     scale_override: Option<f64>,
     notch_y_ratio: f64,
     desired_logical_height: Option<f64>,
-) -> Result<(), String> {
+    skip_if_rect_eq: Option<PhysicalRect>,
+) -> Result<PhysicalRect, String> {
     let (work_area, monitor_scale) = primary_work_area(window)?;
     let scale = scale_override.unwrap_or(monitor_scale);
     let rect = if expanded {
@@ -742,7 +806,34 @@ fn apply_dock_geometry(
     } else {
         compute_collapsed_rect(work_area, scale, notch_y_ratio)
     };
-    apply_physical_rect(window, rect, expanded)
+    if skip_if_rect_eq != Some(rect) {
+        apply_physical_rect(window, rect, expanded)?;
+    }
+    if expanded {
+        let applied = clamp_expanded_height_logical(work_area, scale, desired_logical_height);
+        window
+            .state::<WindowCtrlState>()
+            .set_current_height_logical(Some(applied));
+    }
+    Ok(rect)
+}
+
+fn apply_dock_geometry(
+    window: &WebviewWindow,
+    expanded: bool,
+    scale_override: Option<f64>,
+    notch_y_ratio: f64,
+    desired_logical_height: Option<f64>,
+) -> Result<(), String> {
+    apply_dock_geometry_inner(
+        window,
+        expanded,
+        scale_override,
+        notch_y_ratio,
+        desired_logical_height,
+        None,
+    )
+    .map(|_| ())
 }
 
 pub fn filter_clipboard_prefill(raw: &str) -> Option<String> {
@@ -793,6 +884,7 @@ fn apply_quick_capture_geometry(
 pub fn redock_current(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         let state = app.state::<WindowCtrlState>();
+        state.bump_height_anim_gen();
         if state.is_quick_capture() {
             let _ = apply_quick_capture_geometry(&window, None, state.notch_y_ratio());
         } else {
@@ -825,6 +917,7 @@ fn set_sidebar_open_inner(
         .ok_or_else(|| "main window not found".to_string())?;
     let state = app.state::<WindowCtrlState>();
     state.cancel_pending_close(None);
+    state.bump_height_anim_gen();
     debug_tray_log("set_sidebar_open_inner before apply_dock_geometry");
     apply_dock_geometry(
         &window,
@@ -909,6 +1002,7 @@ pub fn open_quick_capture_inner(app: &AppHandle) -> Result<bool, String> {
 
     let state = app.state::<WindowCtrlState>();
     state.cancel_pending_close(None);
+    state.bump_height_anim_gen();
     apply_quick_capture_geometry(&window, None, state.notch_y_ratio())?;
 
     let was_open = state.swap_open(false);
@@ -935,6 +1029,7 @@ fn close_quick_capture_inner(app: &AppHandle, restore_focus: bool) -> Result<boo
         .ok_or_else(|| "main window not found".to_string())?;
     let state = app.state::<WindowCtrlState>();
     state.cancel_pending_close(None);
+    state.bump_height_anim_gen();
     apply_dock_geometry(&window, false, None, state.notch_y_ratio(), None)?;
 
     let was_qc = state.swap_quick_capture(false);
@@ -973,6 +1068,7 @@ fn request_animated_close(
     let Some(seq) = state.begin_pending_close(restore_focus, allow_when_pinned) else {
         return false;
     };
+    state.bump_height_anim_gen();
     debug_tray_log(&format!(
         "request_animated_close emit seq={seq} reason={reason} restore={restore_focus}"
     ));
@@ -1100,6 +1196,7 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
         WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
             if let Some(win) = app_handle.get_webview_window(MAIN_WINDOW_LABEL) {
                 let state = app_handle.state::<WindowCtrlState>();
+                state.bump_height_anim_gen();
                 if state.is_quick_capture() {
                     let _ = apply_quick_capture_geometry(
                         &win,
@@ -1978,8 +2075,17 @@ pub fn confirm_animated_collapse(app: AppHandle, seq: u64) -> Result<bool, Strin
 }
 
 #[tauri::command]
-pub fn cancel_animated_collapse(state: tauri::State<'_, WindowCtrlState>, seq: u64) -> bool {
-    state.cancel_pending_close(Some(seq))
+pub fn cancel_animated_collapse(app: AppHandle, seq: u64) -> bool {
+    let state = app.state::<WindowCtrlState>();
+    let cancelled = state.cancel_pending_close(Some(seq));
+    if cancelled && state.is_open() && !state.is_quick_capture() {
+        if let Some(target) = state.expanded_height_logical() {
+            if state.current_height_logical() != Some(target) {
+                let _ = set_panel_height_inner(&app, target, Some(true));
+            }
+        }
+    }
+    cancelled
 }
 
 #[tauri::command]
@@ -2062,10 +2168,72 @@ pub fn move_notch_to_cursor(app: AppHandle, persist: bool) -> Result<f64, String
     Ok(clamped)
 }
 
-#[tauri::command]
-pub fn set_panel_height(app: AppHandle, logical_height: f64) -> Result<(), String> {
+fn spawn_height_tween(
+    app: AppHandle,
+    anim_gen: u64,
+    start: f64,
+    target: f64,
+    initial_rect: PhysicalRect,
+) -> bool {
+    let last_rect = Arc::new(Mutex::new(Some(initial_rect)));
+    std::thread::Builder::new()
+        .name("height-tween".to_string())
+        .spawn(move || {
+            let started = Instant::now();
+            loop {
+                std::thread::sleep(HEIGHT_ANIM_FRAME_INTERVAL);
+                if !app
+                    .state::<WindowCtrlState>()
+                    .can_apply_height_tween_frame(anim_gen)
+                {
+                    return;
+                }
+                let elapsed = started.elapsed();
+                let is_final = elapsed >= HEIGHT_ANIM_DURATION;
+                let h = if is_final {
+                    target
+                } else {
+                    let t = elapsed.as_secs_f64() / HEIGHT_ANIM_DURATION.as_secs_f64();
+                    tween_height(start, target, t)
+                };
+                let app_for_main = app.clone();
+                let last_rect_main = Arc::clone(&last_rect);
+                let _ = app.run_on_main_thread(move || {
+                    let state = app_for_main.state::<WindowCtrlState>();
+                    if !state.can_apply_height_tween_frame(anim_gen) {
+                        return;
+                    }
+                    let Some(window) = app_for_main.get_webview_window(MAIN_WINDOW_LABEL) else {
+                        return;
+                    };
+                    let prev = *last_rect_main.lock().unwrap_or_else(|p| p.into_inner());
+                    if let Ok(applied_rect) = apply_dock_geometry_inner(
+                        &window,
+                        true,
+                        None,
+                        state.notch_y_ratio(),
+                        Some(h),
+                        prev,
+                    ) {
+                        *last_rect_main.lock().unwrap_or_else(|p| p.into_inner()) =
+                            Some(applied_rect);
+                    }
+                });
+                if is_final {
+                    return;
+                }
+            }
+        })
+        .is_ok()
+}
+
+fn set_panel_height_inner(
+    app: &AppHandle,
+    logical_height: f64,
+    animate: Option<bool>,
+) -> Result<(), String> {
     let state = app.state::<WindowCtrlState>();
-    if !state.is_open() || state.is_quick_capture() {
+    if !state.is_open() || state.is_quick_capture() || state.has_any_pending_close() {
         return Ok(());
     }
     if !logical_height.is_finite() || logical_height <= 0.0 {
@@ -2075,15 +2243,29 @@ pub fn set_panel_height(app: AppHandle, logical_height: f64) -> Result<(), Strin
         .get_webview_window(MAIN_WINDOW_LABEL)
         .ok_or_else(|| "main window not found".to_string())?;
     let (work_area, scale) = primary_work_area(&window)?;
-    let Some(next_height) = resolve_panel_height_update(
-        work_area,
-        scale,
-        state.expanded_height_logical(),
-        logical_height,
-    ) else {
+    let prev_target = state.expanded_height_logical();
+    let start_opt = state.current_height_logical().or(prev_target);
+    let start_clamped = clamp_expanded_height_logical(work_area, scale, start_opt);
+    let Some(next_height) =
+        resolve_panel_height_update(work_area, scale, Some(start_clamped), logical_height)
+    else {
+        if prev_target
+            .is_some_and(|t| (t - start_clamped).abs() >= PANEL_HEIGHT_SKIP_THRESHOLD_LOGICAL)
+        {
+            state.bump_height_anim_gen();
+            state.set_expanded_height_logical(Some(start_clamped));
+        }
         return Ok(());
     };
     state.set_expanded_height_logical(Some(next_height));
+    let anim_gen = state.bump_height_anim_gen();
+    if should_animate_panel_height(animate, start_clamped, next_height) {
+        let initial_rect =
+            compute_expanded_rect(work_area, scale, Some(start_clamped), state.notch_y_ratio());
+        if spawn_height_tween(app.clone(), anim_gen, start_clamped, next_height, initial_rect) {
+            return Ok(());
+        }
+    }
     apply_dock_geometry(
         &window,
         true,
@@ -2091,6 +2273,15 @@ pub fn set_panel_height(app: AppHandle, logical_height: f64) -> Result<(), Strin
         state.notch_y_ratio(),
         Some(next_height),
     )
+}
+
+#[tauri::command]
+pub fn set_panel_height(
+    app: AppHandle,
+    logical_height: f64,
+    animate: Option<bool>,
+) -> Result<(), String> {
+    set_panel_height_inner(&app, logical_height, animate)
 }
 
 #[tauri::command]
@@ -2188,6 +2379,7 @@ mod win32 {
             return false;
         };
         // Single SetWindowPos avoids an intermediate DWM frame between move and resize without stealing focus or z-order; SWP_NOCOPYBITS discards stale client bits at (0,0).
+        // shortcut: keeps SWP_NOCOPYBITS during height-only tween (may trigger full WebView2 repaint per frame), drop it for same-width moves if flicker shows up.
         unsafe {
             SetWindowPos(
                 hwnd as HWND,
@@ -3119,5 +3311,83 @@ mod tests {
                 height: 100,
             }
         ));
+    }
+
+    #[test]
+    fn ease_out_cubic_hits_endpoints_clamps_and_is_monotonic() {
+        assert_eq!(ease_out_cubic(0.0), 0.0);
+        assert_eq!(ease_out_cubic(1.0), 1.0);
+        assert_eq!(ease_out_cubic(-0.5), 0.0);
+        assert_eq!(ease_out_cubic(1.5), 1.0);
+        assert!((ease_out_cubic(0.5) - 0.875).abs() < 1e-12);
+
+        let mut prev = ease_out_cubic(0.0);
+        for step in 1..=20 {
+            let cur = ease_out_cubic(step as f64 / 20.0);
+            assert!(cur >= prev);
+            prev = cur;
+        }
+    }
+
+    #[test]
+    fn tween_height_hits_endpoints_and_is_monotonic_both_directions() {
+        assert_eq!(tween_height(400.0, 700.0, 0.0), 400.0);
+        assert_eq!(tween_height(400.0, 700.0, 1.0), 700.0);
+        assert_eq!(tween_height(400.0, 700.0, -0.2), 400.0);
+        assert_eq!(tween_height(400.0, 700.0, 1.5), 700.0);
+
+        let mut prev_up = tween_height(400.0, 700.0, 0.0);
+        for step in 1..=20 {
+            let cur = tween_height(400.0, 700.0, step as f64 / 20.0);
+            assert!(cur >= prev_up);
+            prev_up = cur;
+        }
+        assert_eq!(prev_up, 700.0);
+
+        let mut prev_down = tween_height(700.0, 400.0, 0.0);
+        for step in 1..=20 {
+            let cur = tween_height(700.0, 400.0, step as f64 / 20.0);
+            assert!(cur <= prev_down);
+            prev_down = cur;
+        }
+        assert_eq!(prev_down, 400.0);
+    }
+
+    #[test]
+    fn should_animate_panel_height_respects_flag_and_threshold() {
+        assert!(!should_animate_panel_height(None, 400.0, 600.0));
+        assert!(!should_animate_panel_height(Some(false), 400.0, 600.0));
+        assert!(!should_animate_panel_height(Some(true), 400.0, 400.0));
+        assert!(!should_animate_panel_height(Some(true), 400.0, 403.9));
+        assert!(!should_animate_panel_height(Some(true), 400.0, 396.1));
+        assert!(!should_animate_panel_height(Some(true), f64::NAN, 600.0));
+
+        assert!(should_animate_panel_height(Some(true), 400.0, 404.0));
+        assert!(should_animate_panel_height(Some(true), 400.0, 396.0));
+        assert!(should_animate_panel_height(Some(true), 400.0, 720.0));
+    }
+
+    #[test]
+    fn height_anim_gen_and_pending_close_gate_tween_frames() {
+        let state = WindowCtrlState::default();
+        let anim_gen = state.bump_height_anim_gen();
+        assert!(!state.can_apply_height_tween_frame(anim_gen));
+
+        state.swap_open(true);
+        assert!(state.can_apply_height_tween_frame(anim_gen));
+
+        let seq = state.begin_pending_close(false, false).unwrap();
+        assert!(!state.can_apply_height_tween_frame(anim_gen));
+        state.cancel_pending_close(Some(seq));
+        assert!(state.can_apply_height_tween_frame(anim_gen));
+
+        state.swap_quick_capture(true);
+        assert!(!state.can_apply_height_tween_frame(anim_gen));
+        state.swap_quick_capture(false);
+        assert!(state.can_apply_height_tween_frame(anim_gen));
+
+        let next_gen = state.bump_height_anim_gen();
+        assert!(!state.can_apply_height_tween_frame(anim_gen));
+        assert!(state.can_apply_height_tween_frame(next_gen));
     }
 }

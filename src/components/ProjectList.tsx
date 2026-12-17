@@ -849,7 +849,7 @@ export function ProjectList({
     return () => window.cancelAnimationFrame(frame);
   }, [createCategoryPopover]);
 
-  // Replay staggered card entrance only when opening the panel or switching categories.
+  // Replay staggered card entrance only when opening the panel.
   useEffect(() => {
     if (isFocusMode || prefersReducedMotion()) {
       setIsStaggerActive(false);
@@ -860,7 +860,7 @@ export function ProjectList({
       setIsStaggerActive(false);
     }, STAGGER_RESET_MS);
     return () => window.clearTimeout(timer);
-  }, [panelOpenSeq, activeCategory, isFocusMode]);
+  }, [panelOpenSeq, isFocusMode]);
 
   useEffect(() => {
     setExpandedSubtaskIds((prev) => (prev.size === 0 ? prev : new Set()));
@@ -2851,8 +2851,10 @@ export function ProjectList({
       }
       const chipLeft =
         activeChip.getBoundingClientRect().left - el.getBoundingClientRect().left;
-      const next = isTabDocked(chipLeft, DOCK_THRESHOLD_PX);
-      setIsActiveTabDocked((prev) => (prev === next ? prev : next));
+      setIsActiveTabDocked((prev) => {
+        const next = isTabDocked(chipLeft, DOCK_THRESHOLD_PX, prev);
+        return prev === next ? prev : next;
+      });
     };
 
     updateDocked();

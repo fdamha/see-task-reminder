@@ -48,8 +48,13 @@ export function createDeferredAction(delayMs: number): {
   };
 }
 
-export function isTabDocked(chipLeft: number, threshold: number): boolean {
-  return chipLeft < threshold;
+export function isTabDocked(
+  chipLeft: number,
+  threshold: number,
+  wasDocked: boolean,
+  hysteresis = 4
+): boolean {
+  return wasDocked ? chipLeft < threshold + hysteresis : chipLeft < threshold;
 }
 
 export function clampTaskText(
@@ -247,8 +252,21 @@ export function moveNotchToCursor(persist = false): Promise<number> {
   return invoke<number>("move_notch_to_cursor", { persist });
 }
 
-export function setPanelHeight(logicalHeight: number): Promise<void> {
-  return invoke<void>("set_panel_height", { logicalHeight });
+export function setPanelHeight(
+  logicalHeight: number,
+  animate = false
+): Promise<void> {
+  return invoke<void>("set_panel_height", { logicalHeight, animate });
+}
+
+export function shouldAnimatePanelHeight(options: {
+  firstAfterOpen: boolean;
+  reducedMotion: boolean;
+  focusMode: boolean;
+}): boolean {
+  return (
+    !options.firstAfterOpen && !options.reducedMotion && !options.focusMode
+  );
 }
 
 export type UpdateStatusKind =

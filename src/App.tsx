@@ -89,6 +89,7 @@ import {
   setProjectColor,
   setStarredTaskIds,
   setThemeMode,
+  shouldAnimatePanelHeight,
   shouldHoverCancelClosing,
   shouldPauseAutoClose,
   shouldRunSync,
@@ -347,6 +348,9 @@ function App() {
   const isSidebarHoveredRef = useRef<boolean>(false);
   const isPinnedRef = useRef<boolean>(false);
   const isFocusModeRef = useRef<boolean>(false);
+  isFocusModeRef.current = isFocusMode;
+  const lastSentPanelHeightRef = useRef<number | null>(null);
+  const lastMeasuredOpenSeqRef = useRef<number>(0);
   const quickAddTextRef = useRef<string>("");
   quickAddTextRef.current = quickAddText;
   const editingDraftRef = useRef<EditingDraft | null>(null);
@@ -3289,45 +3293,6 @@ function App() {
 
   const hasLoadedCache = cache !== null;
 
-  // Measure adaptive panel height on open and layout/category changes, skipping closing->open cancels.
-  useEffect(() => {
-    if (morphPhaseRef.current !== "open" || !hasLoadedCache) {
-      return;
-    }
-    const frame = window.requestAnimationFrame(() => {
-      if (morphPhaseRef.current !== "open") {
-        return;
-      }
-      const mainEl = panelMainRef.current;
-      if (!mainEl) {
-        return;
-      }
-      const scrollEl = mainEl.querySelector<HTMLElement>(".bento-scroll");
-      if (!scrollEl) {
-        return;
-      }
-      const overhead = Math.max(0, mainEl.clientHeight - scrollEl.clientHeight);
-      let cardsHeight = 0;
-      for (const child of Array.from(scrollEl.children)) {
-        const el = child as HTMLElement;
-        const bottom = el.offsetTop + el.offsetHeight;
-        if (bottom > cardsHeight) {
-          cardsHeight = bottom;
-        }
-      }
-      const desiredHeight = Math.ceil(overhead + cardsHeight + 4);
-      setPanelHeight(desiredHeight).catch(() => {});
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [
-    panelOpenSeq,
-    activeCategory,
-    hasLoadedCache,
-    layoutVersion,
-    isArranging,
-    cache?.starredTaskIds?.length,
-  ]);
-
   const visibleTasks = useMemo(() => {
     const base = cache?.tasks ?? [];
     if (!activeUndoToast?.deferredTask) {
@@ -3373,6 +3338,142 @@ function App() {
     );
     return raw.filter((id) => activeIds.has(id)).slice(0, MAX_STARRED_TASKS);
   }, [cache?.starredTaskIds, visibleTasks]);
+
+  const measureAndApplyPanelHeight = useCallback((animate: boolean) => {
+    if (morphPhaseRef.current !== "open") {
+      return;
+    }
+    const mainEl = panelMainRef.current;
+    if (!mainEl) {
+      return;
+    }
+    const scrollEl = mainEl.querySelector<HTMLElement>(".bento-scroll");
+    if (!scrollEl) {
+      return;
+    }
+    const overhead = Math.max(0, mainEl.clientHeight - scrollEl.clientHeight);
+    let cardsHeight = 0;
+    for (const child of Array.from(scrollEl.children)) {
+      const el = child as HTMLElement;
+      // Skip position:absolute overlays (e.g. showAllDoneCheck) so they don't pin height at clientHeight.
+      if (window.getComputedStyle(el).position === "absolute") {
+        continue;
+      }
+      const bottom = el.offsetTop + el.offsetHeight;
+      if (bottom > cardsHeight) {
+        cardsHeight = bottom;
+      }
+    }
+    const desiredHeight = Math.ceil(overhead + cardsHeight + 4);
+    const prevSentHeight = lastSentPanelHeightRef.current;
+    if (prevSentHeight === desiredHeight) {
+      return;
+    }
+    const firstAfterOpen = prevSentHeight === null;
+    lastSentPanelHeightRef.current = desiredHeight;
+    const shouldAnimate =
+      animate &&
+      shouldAnimatePanelHeight({
+        firstAfterOpen,
+        reducedMotion: prefersReducedMotion(),
+        focusMode: isFocusModeRef.current,
+      });
+    setPanelHeight(desiredHeight, shouldAnimate).catch(() => {
+      if (lastSentPanelHeightRef.current === desiredHeight) {
+        lastSentPanelHeightRef.current = prevSentHeight;
+      }
+    });
+  }, []);
+
+  // Measure adaptive panel height on open and layout/category changes, skipping closing->open cancels.
+  useEffect(() => {
+    if (lastMeasuredOpenSeqRef.current !== panelOpenSeq) {
+      lastMeasuredOpenSeqRef.current = panelOpenSeq;
+      lastSentPanelHeightRef.current = null;
+    }
+    if (morphPhaseRef.current !== "open" || !hasLoadedCache) {
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      measureAndApplyPanelHeight(true);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [
+    panelOpenSeq,
+    activeCategory,
+    hasLoadedCache,
+    layoutVersion,
+    isArranging,
+    visibleStarredTaskIds.length,
+    measureAndApplyPanelHeight,
+  ]);
+
+  // Re-measure on in-flow DOM mutations (.bento-scroll) and header/footer resizes without adding dozens of deps.
+  useEffect(() => {
+    if (morphPhaseRef.current !== "open" || !hasLoadedCache) {
+      return;
+    }
+    const mainEl = panelMainRef.current;
+    if (!mainEl) {
+      return;
+    }
+    const scrollEl = mainEl.querySelector<HTMLElement>(".bento-scroll");
+    if (!scrollEl) {
+      return;
+    }
+
+    let frameId: number | null = null;
+    const scheduleMeasure = () => {
+      if (frameId !== null) {
+        window.cancelAnimationFrame(frameId);
+      }
+      frameId = window.requestAnimationFrame(() => {
+        frameId = null;
+        measureAndApplyPanelHeight(true);
+      });
+    };
+
+    const mutationObserver = new MutationObserver(scheduleMeasure);
+    mutationObserver.observe(scrollEl, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+
+    const resizeObserver = new ResizeObserver(scheduleMeasure);
+    const observeChrome = () => {
+      resizeObserver.disconnect();
+      for (const child of Array.from(mainEl.children)) {
+        const el = child as HTMLElement;
+        // Skip .bento-scroll, its flex-1 wrapper, and absolute overlays so window resize doesn't loop.
+        if (
+          el === scrollEl ||
+          el.contains(scrollEl) ||
+          window.getComputedStyle(el).position === "absolute"
+        ) {
+          continue;
+        }
+        resizeObserver.observe(el);
+      }
+    };
+    observeChrome();
+
+    const mainChildrenObserver = new MutationObserver(() => {
+      observeChrome();
+      scheduleMeasure();
+    });
+    mainChildrenObserver.observe(mainEl, { childList: true });
+
+    return () => {
+      mutationObserver.disconnect();
+      mainChildrenObserver.disconnect();
+      resizeObserver.disconnect();
+      if (frameId !== null) {
+        window.cancelAnimationFrame(frameId);
+      }
+    };
+  }, [morphPhase, hasLoadedCache, measureAndApplyPanelHeight]);
 
   const visibleTasksRef = useRef<TaskItem[]>(visibleTasks);
   visibleTasksRef.current = visibleTasks;
