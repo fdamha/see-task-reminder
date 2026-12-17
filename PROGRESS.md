@@ -200,3 +200,4 @@ Update this file at the end of every execution session so the next agent (Antigr
 - **2026-12-17 (review fix P7):** card context menu: initial focus on first item, ArrowUp/Down cycling, focus returns to trigger on close (Escape already centralized in App.tsx, no duplicate). REMAINING: Pindah (move) menu and date/color popovers (role=dialog) still lack the same focus handling. Not verified visually.
 - **2026-12-17 (review pass, agy hydrogen-medium reviewer):** fixed 2 findings: defer_height_during_close holds the pending_close lock while storing height; context-menu trigger ref survives re-opening on another card.
 - **2026-12-17:** removed hairline above Quick-Add wrapper (App.tsx).
+- **2026-12-17:** reverted P2 (wheel scrollBy back to auto/smooth) at user request.
