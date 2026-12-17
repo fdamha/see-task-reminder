@@ -1076,6 +1076,24 @@ export function getEffectiveCardLayout(
   return { colSpan: isNoteTask(task) ? 2 : 1, rowSpan: 1 };
 }
 
+export function getLayoutToLockOnNotesChange(
+  task: Pick<TaskItem, "id" | "notes" | "dueDate">,
+  tabKey: string,
+  cardLayouts: Record<string, Record<string, CardLayout>> | undefined,
+  nextNotes: string
+): CardLayout | null {
+  if (tabKey === "completed" || cardLayouts?.[tabKey]?.[task.id]) {
+    return null;
+  }
+  const before = getEffectiveCardLayout(task, tabKey, cardLayouts);
+  const after = getEffectiveCardLayout(
+    { ...task, notes: nextNotes },
+    tabKey,
+    cardLayouts
+  );
+  return before.colSpan === after.colSpan ? null : before;
+}
+
 export function mergeAllTabOrder(
   allTabOrder: string[] | undefined,
   visibleIds: string[]

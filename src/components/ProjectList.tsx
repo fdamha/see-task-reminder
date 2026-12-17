@@ -23,6 +23,7 @@ import {
   exceededPointerSlop,
   formatMonthYearId,
   getEffectiveCardLayout,
+  getLayoutToLockOnNotesChange,
   getLocalDateString,
   getNextCardLayoutPreset,
   getTaskCardColorHex,
@@ -1307,6 +1308,18 @@ export function ProjectList({
     onEditingDraftChange(null);
     if (!patch) {
       return;
+    }
+
+    if (patch.notes !== undefined) {
+      const locked = getLayoutToLockOnNotesChange(
+        task,
+        activeCategory,
+        cardLayouts,
+        patch.notes
+      );
+      if (locked) {
+        onSetCardLayout?.(activeCategory, task.id, locked);
+      }
     }
 
     isSavingEditRef.current = true;
