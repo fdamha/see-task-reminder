@@ -103,7 +103,35 @@ pub struct CardLayout {
     pub row_span: u8,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub const DEFAULT_THEME_MODE: &str = "system";
+
+pub fn validate_theme_mode(raw: &str) -> Result<&'static str, String> {
+    match raw {
+        "system" => Ok("system"),
+        "light" => Ok("light"),
+        "dark" => Ok("dark"),
+        _ => Err(format!("Invalid theme mode: {raw}")),
+    }
+}
+
+pub fn normalize_theme_mode(raw: Option<&str>) -> &'static str {
+    raw.and_then(|s| validate_theme_mode(s).ok())
+        .unwrap_or(DEFAULT_THEME_MODE)
+}
+
+fn default_theme_mode() -> String {
+    DEFAULT_THEME_MODE.to_string()
+}
+
+fn deserialize_theme_mode<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let raw = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(normalize_theme_mode(raw.as_ref().and_then(|v| v.as_str())).to_string())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppCache {
     pub projects: Vec<Project>,
@@ -125,8 +153,35 @@ pub struct AppCache {
     pub card_layouts: HashMap<String, HashMap<String, CardLayout>>,
     #[serde(default)]
     pub all_tab_order: Vec<String>,
+    #[serde(
+        default = "default_theme_mode",
+        deserialize_with = "deserialize_theme_mode"
+    )]
+    pub theme_mode: String,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Default for AppCache {
+    fn default() -> Self {
+        Self {
+            projects: Vec::new(),
+            tasks: Vec::new(),
+            expanded_projects: HashMap::new(),
+            project_colors: HashMap::new(),
+            last_used_project_id: None,
+            last_synced_at: None,
+            offline_queue: Vec::new(),
+            failed_ops: Vec::new(),
+            auth_expired: false,
+            notch_y_ratio: None,
+            starred_task_ids: Vec::new(),
+            card_layouts: HashMap::new(),
+            all_tab_order: Vec::new(),
+            theme_mode: default_theme_mode(),
+            extra: serde_json::Map::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -147,5 +202,47 @@ mod tests {
         let json = serde_json::to_string(&cache).expect("serialize AppCache");
         let value: serde_json::Value = serde_json::from_str(&json).expect("parse serialized JSON");
         assert_eq!(value.get("futureField"), Some(&serde_json::json!(1)));
+    }
+
+    #[test]
+    fn theme_mode_validation_and_normalization() {
+        for mode in ["system", "light", "dark"] {
+            assert_eq!(validate_theme_mode(mode), Ok(mode));
+            assert_eq!(normalize_theme_mode(Some(mode)), mode);
+        }
+        for invalid in ["", "auto", "LIGHT", " dark ", "sepia"] {
+            assert!(validate_theme_mode(invalid).is_err());
+            assert_eq!(normalize_theme_mode(Some(invalid)), DEFAULT_THEME_MODE);
+        }
+        assert_eq!(normalize_theme_mode(None), DEFAULT_THEME_MODE);
+    }
+
+    #[test]
+    fn app_cache_theme_mode_defaults_normalizes_and_roundtrips() {
+        assert_eq!(AppCache::default().theme_mode, "system");
+
+        let legacy: AppCache = serde_json::from_str(r#"{"projects":[]}"#).expect("legacy json");
+        assert_eq!(legacy.theme_mode, "system");
+
+        for raw in [
+            r#"{"themeMode":"invalid"}"#,
+            r#"{"themeMode":null}"#,
+            r#"{"themeMode":123}"#,
+        ] {
+            let parsed: AppCache = serde_json::from_str(raw).expect("invalid themeMode fallback");
+            assert_eq!(parsed.theme_mode, "system");
+        }
+
+        for mode in ["system", "light", "dark"] {
+            let cache = AppCache {
+                theme_mode: mode.to_string(),
+                ..AppCache::default()
+            };
+            let json = serde_json::to_string(&cache).expect("serialize cache");
+            let value: serde_json::Value = serde_json::from_str(&json).expect("parse json");
+            assert_eq!(value.get("themeMode"), Some(&serde_json::json!(mode)));
+            let decoded: AppCache = serde_json::from_str(&json).expect("deserialize cache");
+            assert_eq!(decoded, cache);
+        }
     }
 }

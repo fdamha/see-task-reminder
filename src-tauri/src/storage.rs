@@ -1106,6 +1106,27 @@ pub fn save_notch_y_ratio(ratio: f64) -> Result<f64, String> {
     Ok(clamped)
 }
 
+pub fn set_theme_mode_in_dir(dir: &Path, mode: &str) -> Result<AppCache, String> {
+    let valid = crate::models::validate_theme_mode(mode)?;
+    update_cache_in_dir(dir, |cache| {
+        cache.theme_mode = valid.to_string();
+    })
+}
+
+pub fn load_theme_mode() -> String {
+    app_data_dir()
+        .and_then(|dir| load_cache_from_dir(&dir))
+        .map(|cache| crate::models::normalize_theme_mode(Some(&cache.theme_mode)).to_string())
+        .unwrap_or_else(|_| crate::models::DEFAULT_THEME_MODE.to_string())
+}
+
+pub fn save_theme_mode(mode: &str) -> Result<&'static str, String> {
+    let valid = crate::models::validate_theme_mode(mode)?;
+    let dir = app_data_dir()?;
+    set_theme_mode_in_dir(&dir, valid)?;
+    Ok(valid)
+}
+
 pub fn resolve_data_dir_reveal_path(dir: &Path) -> PathBuf {
     let cache_file = dir.join(CACHE_FILE_NAME);
     if cache_file.exists() {
@@ -1219,6 +1240,7 @@ mod tests {
             starred_task_ids: vec![],
             card_layouts: HashMap::new(),
             all_tab_order: vec![],
+            theme_mode: crate::models::DEFAULT_THEME_MODE.to_string(),
             extra: Default::default(),
         };
 
@@ -2938,6 +2960,46 @@ mod tests {
         assert_eq!(
             fs::read_to_string(backup.path()).expect("read backup"),
             "{rusak"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_theme_mode_validates_persists_and_legacy_cache_defaults_to_system() {
+        let dir = make_temp_dir("theme_mode");
+        let legacy_json = r#"{
+            "projects": [{"id": "p1", "title": "Kerja"}],
+            "tasks": [],
+            "expandedProjects": {},
+            "projectColors": {},
+            "offlineQueue": [],
+            "authExpired": false
+        }"#;
+        fs::write(dir.join(CACHE_FILE_NAME), legacy_json).expect("write legacy cache");
+
+        let loaded = load_cache_from_dir(&dir).expect("load legacy cache");
+        assert_eq!(loaded.theme_mode, "system");
+
+        for mode in ["light", "dark", "system"] {
+            let saved = set_theme_mode_in_dir(&dir, mode).expect("save valid theme mode");
+            assert_eq!(saved.theme_mode, mode);
+            assert_eq!(saved.projects.len(), 1);
+            assert_eq!(
+                load_cache_from_dir(&dir).expect("reload cache").theme_mode,
+                mode
+            );
+        }
+
+        set_theme_mode_in_dir(&dir, "dark").expect("set dark");
+        for rejected in ["", "auto", "DARK", " light "] {
+            assert!(set_theme_mode_in_dir(&dir, rejected).is_err());
+        }
+        assert_eq!(
+            load_cache_from_dir(&dir)
+                .expect("reload after rejected")
+                .theme_mode,
+            "dark"
         );
 
         let _ = fs::remove_dir_all(&dir);

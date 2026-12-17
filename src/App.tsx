@@ -50,6 +50,7 @@ import {
   moveNotchToCursor,
   moveTask,
   nextPlayOpenMorph,
+  normalizeThemeMode,
   onFocusModeChanged,
   onPowerAutoPopup,
   onPowerSyncPause,
@@ -58,6 +59,7 @@ import {
   onQuickCaptureOpened,
   onSidebarStateChanged,
   onSidebarWillClose,
+  onThemeModeChanged,
   onTrayInstallUpdate,
   onTrayReloginGoogle,
   onTraySyncNow,
@@ -76,6 +78,7 @@ import {
   resolvePanelShortcut,
   resolveProjectColorId,
   resolveRestartAction,
+  resolveTheme,
   retryFailedOps,
   revealFileInExplorer,
   setBentoLayoutState,
@@ -85,10 +88,12 @@ import {
   setPinned,
   setProjectColor,
   setStarredTaskIds,
+  setThemeMode,
   shouldHoverCancelClosing,
   shouldPauseAutoClose,
   shouldRunSync,
   syncNow,
+  THEME_STORAGE_KEY,
   toggleStarTaskIds,
   transitionMorphPhase,
   TYPING_GRACE_MS,
@@ -103,6 +108,7 @@ import {
   type NotchUrgency,
   type SnoozeChoice,
   type SyncSource,
+  type ThemeMode,
   type UpdateStatus,
 } from "./lib/tauriApi";
 import type { AppCache, CardLayout, TaskItem, UpdateTaskPatch } from "./types";
@@ -210,8 +216,24 @@ interface ActiveUndoToast {
 const NOTCH_URGENCY_COLOR: Record<NotchUrgency, string> = {
   overdue: "#f87171",
   today: "#facc15",
-  neutral: "#ecece8",
+  neutral: "#f5f1e8",
 };
+
+function readThemeHint(): ThemeMode {
+  try {
+    return normalizeThemeMode(window.localStorage.getItem(THEME_STORAGE_KEY));
+  } catch {
+    return "system";
+  }
+}
+
+function writeThemeHint(mode: ThemeMode): void {
+  try {
+    window.localStorage.setItem(THEME_STORAGE_KEY, mode);
+  } catch {
+    // Ignore storage failures in restricted WebView contexts.
+  }
+}
 
 export { transitionMorphPhase, type MorphEvent, type MorphPhase };
 
@@ -224,6 +246,7 @@ function App() {
   const [closeOverlaysSignal, setCloseOverlaysSignal] = useState<number>(0);
   const [isPinned, setIsPinned] = useState<boolean>(false);
   const [isFocusMode, setIsFocusMode] = useState<boolean>(false);
+  const [themeMode, setThemeModeState] = useState<ThemeMode>(readThemeHint);
   const [quickAddMode, setQuickAddMode] = useState<ComposeMode>("note");
   const [quickAddText, setQuickAddText] = useState<string>("");
   const [editingDraft, setEditingDraft] = useState<EditingDraft | null>(null);
@@ -500,10 +523,25 @@ function App() {
     [applyMorphEvent, clearCloseAnimTimer, finishLocalAnimatedClose]
   );
 
+  const applyThemeMode = useCallback((mode: ThemeMode) => {
+    setThemeModeState(mode);
+    writeThemeHint(mode);
+    if (cacheRef.current && cacheRef.current.themeMode !== mode) {
+      const updated = { ...cacheRef.current, themeMode: mode };
+      cacheRef.current = updated;
+      setCache(updated);
+    }
+  }, []);
+
   const applyCache = useCallback(
     (next: AppCache) => {
       cacheRef.current = next;
       setCache(next);
+      if (next.themeMode !== undefined) {
+        const nextTheme = normalizeThemeMode(next.themeMode);
+        setThemeModeState(nextTheme);
+        writeThemeHint(nextTheme);
+      }
       if (
         editingDraftRef.current &&
         !next.tasks.some((t) => t.id === editingDraftRef.current?.taskId)
@@ -2335,6 +2373,34 @@ function App() {
   }, []);
 
   useEffect(() => {
+    const mediaQuery =
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-color-scheme: dark)")
+        : null;
+
+    const applyResolvedTheme = (systemPrefersDark: boolean) => {
+      const resolved = resolveTheme(themeMode, systemPrefersDark);
+      document.documentElement.dataset.theme = resolved;
+      document.documentElement.style.colorScheme = resolved;
+    };
+
+    applyResolvedTheme(mediaQuery?.matches ?? true);
+    writeThemeHint(themeMode);
+
+    if (themeMode !== "system" || !mediaQuery) {
+      return;
+    }
+
+    const handleChange = (event: MediaQueryListEvent) => {
+      applyResolvedTheme(event.matches);
+    };
+    mediaQuery.addEventListener("change", handleChange);
+    return () => {
+      mediaQuery.removeEventListener("change", handleChange);
+    };
+  }, [themeMode]);
+
+  useEffect(() => {
     loadInitial();
   }, [loadInitial]);
 
@@ -2395,6 +2461,7 @@ function App() {
     let unlistenQcOpen: (() => void) | undefined;
     let unlistenQcClose: (() => void) | undefined;
     let unlistenFocusMode: (() => void) | undefined;
+    let unlistenThemeMode: (() => void) | undefined;
     let unlistenAutoPopup: (() => void) | undefined;
     let unlistenWakeToastClicked: (() => void) | undefined;
     let unlistenPowerPause: (() => void) | undefined;
@@ -2549,6 +2616,18 @@ function App() {
       }
     });
 
+    onThemeModeChanged((mode) => {
+      if (!disposed) {
+        applyThemeMode(mode);
+      }
+    }).then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlistenThemeMode = fn;
+      }
+    });
+
     onPowerAutoPopup((durationSeconds) => {
       if (!disposed && !isFocusModeRef.current) {
         startAutoPopup(durationSeconds);
@@ -2684,6 +2763,7 @@ function App() {
       unlistenQcOpen?.();
       unlistenQcClose?.();
       unlistenFocusMode?.();
+      unlistenThemeMode?.();
       unlistenAutoPopup?.();
       unlistenWakeToastClicked?.();
       unlistenPowerPause?.();
@@ -2700,6 +2780,7 @@ function App() {
     };
   }, [
     applyMorphEvent,
+    applyThemeMode,
     cancelAutoPopup,
     cancelClosingMorph,
     cancelMouseLeaveClose,
@@ -2917,6 +2998,27 @@ function App() {
         });
     },
     [showToast]
+  );
+
+  const handleSetThemeMode = useCallback(
+    (mode: ThemeMode) => {
+      const prevMode = themeMode;
+      applyThemeMode(mode);
+      setThemeMode(mode)
+        .then(() => {
+          const labels: Record<ThemeMode, string> = {
+            system: "Tema: Ikuti sistem",
+            light: "Tema: Terang",
+            dark: "Tema: Gelap",
+          };
+          showToast(labels[mode]);
+        })
+        .catch(() => {
+          applyThemeMode(prevMode);
+          showToast("Gagal mengubah tema");
+        });
+    },
+    [applyThemeMode, showToast, themeMode]
   );
 
   const handleOpenDataFolder = useCallback(() => {
@@ -3320,6 +3422,28 @@ function App() {
     }
     list.push(
       {
+        id: "theme-system",
+        label:
+          themeMode === "system"
+            ? "Tema: Ikuti sistem (aktif)"
+            : "Tema: Ikuti sistem",
+        keywords: "tema theme mode sistem system otomatis auto gelap terang",
+        onExecute: () => handleSetThemeMode("system"),
+      },
+      {
+        id: "theme-light",
+        label:
+          themeMode === "light" ? "Tema: Terang (aktif)" : "Tema: Terang",
+        keywords: "tema theme mode terang light cerah siang",
+        onExecute: () => handleSetThemeMode("light"),
+      },
+      {
+        id: "theme-dark",
+        label: themeMode === "dark" ? "Tema: Gelap (aktif)" : "Tema: Gelap",
+        keywords: "tema theme mode gelap dark malam",
+        onExecute: () => handleSetThemeMode("dark"),
+      },
+      {
         id: "sync",
         label: "Sync sekarang",
         keywords: "sync refresh sinkron google tasks",
@@ -3379,11 +3503,13 @@ function App() {
     handleRefresh,
     handleSelectCategory,
     handleSetFocusMode,
+    handleSetThemeMode,
     handleToggleArrangeMode,
     handleTogglePin,
     isArranging,
     isFocusMode,
     isPinned,
+    themeMode,
   ]);
 
   // Panel keyboard shortcuts: Ctrl+K, 1-9 category switch, N focus Quick-Add, Space toggle focused card.
@@ -3519,7 +3645,7 @@ function App() {
             void handleQuickCaptureSubmit();
           }}
           aria-label="Tangkap tugas cepat"
-          className="dark-bento-panel sidebar-morph-open flex h-full w-full flex-col justify-center gap-1.5 rounded-[20px] px-2.5 py-2 text-[#ecece8] select-none"
+          className="dark-bento-panel sidebar-morph-open flex h-full w-full flex-col justify-center gap-1.5 rounded-[20px] px-2.5 py-2 text-ink select-none"
         >
           <div className="flex items-center justify-between gap-1.5">
             <div className="flex min-w-0 items-center gap-1.5">
@@ -3531,12 +3657,12 @@ function App() {
                   title="Klik untuk ganti daftar tujuan"
                   aria-label={`Target daftar ${targetProject.title}. Klik untuk ganti`}
                   style={{ backgroundColor: targetHex }}
-                  className="inline-flex max-w-[140px] items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold text-[#1e1f22] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-60"
+                  className="inline-flex max-w-[140px] items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold text-on-card transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-60"
                 >
                   <span className="fade-text">+ {targetProject.title}</span>
                 </button>
               ) : (
-                <span className="text-[10px] text-[#9ea3ae]">
+                <span className="text-[10px] text-muted-2">
                   Belum ada daftar tugas
                 </span>
               )}
@@ -3547,7 +3673,7 @@ function App() {
                   disabled={qcSubmitting}
                   title="Klik untuk membatalkan token tanggal"
                   aria-label={`Batalkan tanggal ${qcActiveDateToken.label}`}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#d9e3ac] px-2 py-0.5 text-[10px] font-bold text-[#1e1f22] transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#d9e3ac] px-2 py-0.5 text-[10px] font-bold text-on-card transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-50"
                 >
                   <span>{qcActiveDateToken.label}</span>
                   <span aria-hidden="true">×</span>
@@ -3558,12 +3684,12 @@ function App() {
               <span
                 role="alert"
                 title={errorMessage}
-                className="max-w-[160px] fade-text text-[9.5px] font-medium text-[#fca5a5]"
+                className="max-w-[160px] fade-text text-[9.5px] font-medium text-st-danger"
               >
                 {errorMessage}
               </span>
             ) : (
-              <span className="shrink-0 text-[9.5px] text-[#9ea3ae]">
+              <span className="shrink-0 text-[9.5px] text-muted-2">
                 Enter · Esc
               </span>
             )}
@@ -3582,14 +3708,14 @@ function App() {
               onChange={(e) => setQcText(e.target.value)}
               placeholder="Tugas cepat (besok, +3, senin, tgl 15)..."
               disabled={qcSubmitting || targetProject === null}
-              className="h-8 flex-1 select-text rounded-lg bg-[#202226] px-2.5 text-xs text-[#ecece8] placeholder:text-[#9ea3ae] outline-none focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
+              className="h-8 flex-1 select-text rounded-lg bg-surface px-2.5 text-xs text-ink placeholder:text-muted-2 outline-none focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-50"
             />
             <button
               type="submit"
               disabled={!canSubmitQc}
               aria-label="Simpan tugas cepat"
               title="Simpan tugas (Enter)"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#ecece8] text-[#16171a] transition hover:bg-white active:scale-95 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:bg-[#2e3138] disabled:text-[#7c818d]"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink text-canvas transition hover:opacity-90 active:scale-95 focus-visible:outline-2 focus-visible:outline-ink disabled:bg-surface-strong disabled:text-faint"
             >
               <svg
                 className="h-3.5 w-3.5"
@@ -3652,14 +3778,14 @@ function App() {
           style={
             isNotchLaunching ? { opacity: 0, transition: "none" } : undefined
           }
-          className={`notch-button group relative flex h-[116px] w-[22px] flex-col items-center justify-between rounded-l-[14px] bg-[#16171a] py-3 text-[#ecece8] transition-colors hover:bg-[#1d1f23] active:bg-[#25282e] focus-visible:outline-2 focus-visible:outline-[#ecece8] focus-visible:outline-offset-[-2px] ${
+          className={`notch-button group relative flex h-[116px] w-[22px] flex-col items-center justify-between rounded-l-[14px] bg-[#0a0a0a] py-3 text-[#f5f1e8] transition-colors hover:bg-[#171717] active:bg-[#222222] focus-visible:outline-2 focus-visible:outline-[#f5f1e8] focus-visible:outline-offset-[-2px] ${
             isFocusMode ? "notch-focus-mode" : ""
           } ${isNotchDragging ? "notch-dragging" : ""} ${
             isNotchLaunching ? "opacity-0 transition-none" : ""
           }`}
         >
           <svg
-            className="pointer-events-none absolute -top-[13px] right-0 h-3.5 w-3.5 text-[#16171a] transition-colors group-hover:text-[#1d1f23] group-active:text-[#25282e]"
+            className="pointer-events-none absolute -top-[13px] right-0 h-3.5 w-3.5 text-[#0a0a0a] transition-colors group-hover:text-[#171717] group-active:text-[#222222]"
             viewBox="0 0 16 16"
             fill="currentColor"
             aria-hidden="true"
@@ -3667,7 +3793,7 @@ function App() {
             <path d="M16 0 C16 8.837 8.837 16 0 16 L16 16 Z" />
           </svg>
 
-          <span className="relative z-10 flex h-4 w-4 items-center justify-center text-[#ecece8]">
+          <span className="relative z-10 flex h-4 w-4 items-center justify-center text-[#f5f1e8]">
             <svg
               className="h-3.5 w-3.5"
               viewBox="0 0 16 16"
@@ -3681,7 +3807,7 @@ function App() {
 
           {isNotchDragging ? (
             <span
-              className="relative z-10 flex flex-col items-center gap-1 text-[#ecece8]/85"
+              className="relative z-10 flex flex-col items-center gap-1 text-[#f5f1e8]/85"
               aria-hidden="true"
             >
               <span className="h-0.5 w-3 rounded-full bg-current" />
@@ -3701,12 +3827,12 @@ function App() {
           )}
 
           <span
-            className="relative z-10 h-1 w-2.5 rounded-full bg-[#ecece8]/35"
+            className="relative z-10 h-1 w-2.5 rounded-full bg-[#f5f1e8]/35"
             aria-hidden="true"
           />
 
           <svg
-            className="pointer-events-none absolute -bottom-[13px] right-0 h-3.5 w-3.5 text-[#16171a] transition-colors group-hover:text-[#1d1f23] group-active:text-[#25282e]"
+            className="pointer-events-none absolute -bottom-[13px] right-0 h-3.5 w-3.5 text-[#0a0a0a] transition-colors group-hover:text-[#171717] group-active:text-[#222222]"
             viewBox="0 0 16 16"
             fill="currentColor"
             aria-hidden="true"
@@ -3788,7 +3914,7 @@ function App() {
           lastKeystrokeAtRef.current = Date.now();
           cancelClosingMorph();
         }}
-        className={`dark-bento-panel relative flex h-full w-full flex-col rounded-[24px] p-2.5 text-[#ecece8] select-none ${resolvePanelMorphClass(
+        className={`dark-bento-panel relative flex h-full w-full flex-col rounded-[24px] p-2.5 text-ink select-none ${resolvePanelMorphClass(
           morphPhase,
           shouldPlayOpenMorph
         )}`}
@@ -3827,12 +3953,12 @@ function App() {
 
         <div className="relative flex min-h-0 flex-1 flex-col">
           {!isLoading && !cache ? (
-            <div className="mt-1.5 flex flex-1 flex-col items-center justify-center gap-2 rounded-xl bg-[#202226] p-4 text-center text-xs text-[#b4b8c2]">
+            <div className="mt-1.5 flex flex-1 flex-col items-center justify-center gap-2 rounded-xl bg-surface p-4 text-center text-xs text-muted">
               <p>Data tugas tidak dapat dimuat dari penyimpanan lokal.</p>
               <button
                 type="button"
                 onClick={loadInitial}
-                className="rounded-full bg-[#f4d18c] px-3 py-1 text-xs font-bold text-[#1e1f22] transition hover:bg-[#ecc474] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+                className="rounded-full bg-[#f4d18c] px-3 py-1 text-xs font-bold text-on-card transition hover:bg-[#ecc474] focus-visible:outline-2 focus-visible:outline-ink"
               >
                 Coba lagi
               </button>
@@ -3898,7 +4024,7 @@ function App() {
               key={activeUndoToast.id}
               role="status"
               aria-live="polite"
-              className={`absolute right-0 bottom-1.5 left-0 z-30 overflow-hidden rounded-xl border border-white/12 bg-[#27292e] text-xs text-[#ecece8] ${
+              className={`absolute right-0 bottom-1.5 left-0 z-30 overflow-hidden rounded-xl border border-hairline bg-ink text-xs text-canvas ${
                 !isFocusMode ? "undo-toast-in" : ""
               }`}
             >
@@ -3909,12 +4035,12 @@ function App() {
                 <button
                   type="button"
                   onClick={handleUndoToastClick}
-                  className="shrink-0 rounded-full bg-[#f4d18c] px-2.5 py-0.5 text-[10.5px] font-bold text-[#1e1f22] transition hover:bg-[#ecc474] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+                  className="shrink-0 rounded-full bg-[#f4d18c] px-2.5 py-0.5 text-[10.5px] font-bold text-on-card transition hover:bg-[#ecc474] focus-visible:outline-2 focus-visible:outline-canvas"
                 >
                   Urungkan
                 </button>
               </div>
-              <div className="h-[2.5px] w-full bg-white/10" aria-hidden="true">
+              <div className="h-[2.5px] w-full bg-canvas/20" aria-hidden="true">
                 <div
                   className={`h-full w-full bg-[#f4d18c] ${
                     isFocusMode
@@ -3927,7 +4053,7 @@ function App() {
           )}
         </div>
 
-        <div className="mt-1.5 shrink-0 border-t border-white/[0.06] pt-1.5">
+        <div className="mt-1.5 shrink-0 border-t border-hairline-soft pt-1.5">
           <QuickAdd
             projects={cache?.projects ?? []}
             projectColors={cache?.projectColors ?? {}}
@@ -3951,7 +4077,7 @@ function App() {
           <div
             role="status"
             aria-live="polite"
-            className="pointer-events-none absolute bottom-14 left-1/2 z-40 max-w-[calc(100%-24px)] -translate-x-1/2 rounded-full bg-[#ecece8] px-3 py-1 text-[11px] font-semibold text-[#16171a]"
+            className="pointer-events-none absolute bottom-14 left-1/2 z-40 max-w-[calc(100%-24px)] -translate-x-1/2 rounded-full bg-ink px-3 py-1 text-[11px] font-semibold text-canvas"
           >
             <span className="block fade-text">{toastMessage}</span>
           </div>

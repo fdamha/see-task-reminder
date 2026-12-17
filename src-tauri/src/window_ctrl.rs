@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{
-    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     App, AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Position, Size,
     WebviewWindow, WindowEvent,
@@ -15,6 +15,7 @@ pub const EVENT_QUICK_CAPTURE_CLOSED: &str = "quick-capture-closed";
 pub const EVENT_TRAY_SYNC_NOW: &str = "tray-sync-now";
 pub const EVENT_TRAY_RELOGIN_GOOGLE: &str = "tray-relogin-google";
 pub const EVENT_FOCUS_MODE_CHANGED: &str = "focus-mode-changed";
+pub const EVENT_THEME_MODE_CHANGED: &str = "theme-mode-changed";
 pub const EVENT_UPDATE_STATUS: &str = "update-status";
 pub const EVENT_TRAY_INSTALL_UPDATE: &str = "tray-install-update";
 
@@ -45,6 +46,9 @@ const TRAY_RESET_NOTCH_ID: &str = "tray_reset_notch";
 const TRAY_OPEN_DATA_DIR_ID: &str = "tray_open_data_dir";
 const TRAY_SYNC_ID: &str = "tray_sync_now";
 const TRAY_RELOGIN_ID: &str = "tray_relogin_google";
+const TRAY_THEME_SYSTEM_ID: &str = "tray_theme_system";
+const TRAY_THEME_LIGHT_ID: &str = "tray_theme_light";
+const TRAY_THEME_DARK_ID: &str = "tray_theme_dark";
 const TRAY_AUTOSTART_ID: &str = "tray_autostart";
 const TRAY_UPDATE_ID: &str = "tray_check_update";
 const TRAY_VERSION_ID: &str = "tray_version";
@@ -159,6 +163,14 @@ pub struct WindowCtrlState {
     tray_update_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     #[cfg(not(test))]
     tray_autostart_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
+    #[cfg(not(test))]
+    tray_theme_items: Mutex<
+        Option<(
+            CheckMenuItem<tauri::Wry>,
+            CheckMenuItem<tauri::Wry>,
+            CheckMenuItem<tauri::Wry>,
+        )>,
+    >,
 }
 
 impl Default for WindowCtrlState {
@@ -185,6 +197,8 @@ impl Default for WindowCtrlState {
             tray_update_item: Mutex::new(None),
             #[cfg(not(test))]
             tray_autostart_item: Mutex::new(None),
+            #[cfg(not(test))]
+            tray_theme_items: Mutex::new(None),
         }
     }
 }
@@ -205,6 +219,30 @@ fn sync_tray_focus_checkmarks(mode: ManualFocusMode) {
     }
     #[cfg(test)]
     let _ = mode;
+}
+
+fn sync_tray_theme_checkmarks(app: &AppHandle, mode: &str) {
+    #[cfg(not(test))]
+    if let Some((item_system, item_light, item_dark)) = app
+        .state::<WindowCtrlState>()
+        .tray_theme_items
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+    {
+        let _ = item_system.set_checked(mode == "system");
+        let _ = item_light.set_checked(mode == "light");
+        let _ = item_dark.set_checked(mode == "dark");
+    }
+    #[cfg(test)]
+    let _ = (app, mode);
+}
+
+fn apply_theme_mode(app: &AppHandle, mode: &str) -> Result<(), String> {
+    let valid = crate::storage::save_theme_mode(mode)?;
+    sync_tray_theme_checkmarks(app, valid);
+    let _ = app.emit(EVENT_THEME_MODE_CHANGED, valid);
+    Ok(())
 }
 
 impl WindowCtrlState {
@@ -1510,6 +1548,15 @@ fn handle_tray_menu_event(app: &AppHandle, id: &str) {
         TRAY_RELOGIN_ID => {
             let _ = app.emit(EVENT_TRAY_RELOGIN_GOOGLE, ());
         }
+        TRAY_THEME_SYSTEM_ID => {
+            let _ = apply_theme_mode(app, "system");
+        }
+        TRAY_THEME_LIGHT_ID => {
+            let _ = apply_theme_mode(app, "light");
+        }
+        TRAY_THEME_DARK_ID => {
+            let _ = apply_theme_mode(app, "dark");
+        }
         TRAY_AUTOSTART_ID => {
             #[cfg(desktop)]
             {
@@ -1704,6 +1751,37 @@ fn setup_tray(app: &App) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let sep3 = PredefinedMenuItem::separator(app)?;
+    let initial_theme = crate::storage::load_theme_mode();
+    let theme_system = CheckMenuItem::with_id(
+        app,
+        TRAY_THEME_SYSTEM_ID,
+        "Ikuti sistem",
+        true,
+        initial_theme == "system",
+        None::<&str>,
+    )?;
+    let theme_light = CheckMenuItem::with_id(
+        app,
+        TRAY_THEME_LIGHT_ID,
+        "Terang",
+        true,
+        initial_theme == "light",
+        None::<&str>,
+    )?;
+    let theme_dark = CheckMenuItem::with_id(
+        app,
+        TRAY_THEME_DARK_ID,
+        "Gelap",
+        true,
+        initial_theme == "dark",
+        None::<&str>,
+    )?;
+    let theme_submenu = Submenu::with_items(
+        app,
+        "Tema",
+        true,
+        &[&theme_system, &theme_light, &theme_dark],
+    )?;
     #[cfg(desktop)]
     let initial_autostart = {
         use tauri_plugin_autostart::ManagerExt;
@@ -1744,6 +1822,14 @@ fn setup_tray(app: &App) -> tauri::Result<()> {
             .tray_autostart_item
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = Some(autostart_item.clone());
+        *state
+            .tray_theme_items
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some((
+            theme_system.clone(),
+            theme_light.clone(),
+            theme_dark.clone(),
+        ));
     }
 
     let menu = Menu::with_items(
@@ -1759,6 +1845,7 @@ fn setup_tray(app: &App) -> tauri::Result<()> {
             &sync,
             &relogin,
             &sep3,
+            &theme_submenu,
             &autostart_item,
             &update_item,
             &version_item,
@@ -1933,6 +2020,11 @@ pub fn set_focus_mode(app: AppHandle, mode: String) -> Result<bool, String> {
     sync_tray_focus_checkmarks(next_mode);
     let _ = app.emit(EVENT_FOCUS_MODE_CHANGED, active);
     Ok(active)
+}
+
+#[tauri::command]
+pub fn set_theme_mode(app: AppHandle, mode: String) -> Result<(), String> {
+    apply_theme_mode(&app, &mode)
 }
 
 #[tauri::command]

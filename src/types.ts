@@ -87,6 +87,7 @@ export interface AppCache {
   starredTaskIds?: string[];
   cardLayouts?: Record<string, Record<string, CardLayout>>;
   allTabOrder?: string[];
+  themeMode?: string;
 }
 
 export interface AuthStatus {

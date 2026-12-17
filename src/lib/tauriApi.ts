@@ -199,6 +199,42 @@ export function setFocusMode(mode: FocusModeSetting): Promise<boolean> {
   return invoke<boolean>("set_focus_mode", { mode });
 }
 
+export const THEME_MODES = ["system", "light", "dark"] as const;
+export type ThemeMode = (typeof THEME_MODES)[number];
+export type ResolvedTheme = "light" | "dark";
+export const THEME_STORAGE_KEY = "see-theme-mode";
+
+export function normalizeThemeMode(raw: unknown): ThemeMode {
+  if (typeof raw === "string") {
+    const normalized = raw.trim().toLowerCase();
+    if (
+      normalized === "system" ||
+      normalized === "light" ||
+      normalized === "dark"
+    ) {
+      return normalized;
+    }
+  }
+  return "system";
+}
+
+export function resolveTheme(
+  mode: ThemeMode,
+  systemPrefersDark: boolean
+): ResolvedTheme {
+  if (mode === "light") {
+    return "light";
+  }
+  if (mode === "dark") {
+    return "dark";
+  }
+  return systemPrefersDark ? "dark" : "light";
+}
+
+export function setThemeMode(mode: ThemeMode): Promise<void> {
+  return invoke<void>("set_theme_mode", { mode });
+}
+
 export function closeQuickCapture(): Promise<boolean> {
   return invoke<boolean>("close_quick_capture");
 }
@@ -305,6 +341,14 @@ export function onFocusModeChanged(
 ): Promise<UnlistenFn> {
   return listen<boolean>("focus-mode-changed", (event) => {
     handler(event.payload);
+  });
+}
+
+export function onThemeModeChanged(
+  handler: (mode: ThemeMode) => void
+): Promise<UnlistenFn> {
+  return listen<string>("theme-mode-changed", (event) => {
+    handler(normalizeThemeMode(event.payload));
   });
 }
 

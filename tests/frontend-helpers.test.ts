@@ -36,6 +36,7 @@ import {
   MAX_TITLE_LENGTH,
   mergeAllTabOrder,
   nextPlayOpenMorph,
+  normalizeThemeMode,
   parseCommandPaletteQuery,
   parseNoteInlineEdit,
   parseNoteQuickAdd,
@@ -52,10 +53,12 @@ import {
   resolveProjectColorId,
   resolveRestartAction,
   resolveSwipeAction,
+  resolveTheme,
   shiftCalendarMonth,
   shouldHoverCancelClosing,
   shouldPauseAutoClose,
   snapResize,
+  THEME_MODES,
   toggleStarTaskIds,
   transitionMorphPhase,
 } from "../src/lib/tauriApi.ts";
@@ -2116,5 +2119,32 @@ describe("getLayoutToLockOnNotesChange", () => {
     const dated = makeTask({ id: "z", notes: null, dueDate: "2026-12-01" });
     assert.equal(getLayoutToLockOnNotesChange(dated, "all", undefined, "baru"), null);
     assert.equal(getLayoutToLockOnNotesChange(todo, "completed", undefined, "baru"), null);
+  });
+});
+
+describe("normalizeThemeMode", () => {
+  it("keeps valid theme modes and falls back to system for missing or invalid values", () => {
+    assert.deepEqual([...THEME_MODES], ["system", "light", "dark"]);
+    assert.equal(normalizeThemeMode("system"), "system");
+    assert.equal(normalizeThemeMode("light"), "light");
+    assert.equal(normalizeThemeMode("dark"), "dark");
+    assert.equal(normalizeThemeMode("  DARK "), "dark");
+    assert.equal(normalizeThemeMode("Light"), "light");
+    assert.equal(normalizeThemeMode("invalid"), "system");
+    assert.equal(normalizeThemeMode(""), "system");
+    assert.equal(normalizeThemeMode(null), "system");
+    assert.equal(normalizeThemeMode(undefined), "system");
+    assert.equal(normalizeThemeMode(42), "system");
+  });
+});
+
+describe("resolveTheme", () => {
+  it("resolves light, dark, and system modes against systemPrefersDark", () => {
+    assert.equal(resolveTheme("light", true), "light");
+    assert.equal(resolveTheme("light", false), "light");
+    assert.equal(resolveTheme("dark", true), "dark");
+    assert.equal(resolveTheme("dark", false), "dark");
+    assert.equal(resolveTheme("system", true), "dark");
+    assert.equal(resolveTheme("system", false), "light");
   });
 });

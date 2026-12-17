@@ -49,6 +49,7 @@ pub fn run() {
             window_ctrl::get_pinned,
             window_ctrl::get_focus_mode,
             window_ctrl::set_focus_mode,
+            window_ctrl::set_theme_mode,
             window_ctrl::close_quick_capture,
             window_ctrl::move_notch_to_cursor,
             window_ctrl::set_panel_height,
