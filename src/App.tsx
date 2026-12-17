@@ -3746,7 +3746,7 @@ function App() {
             void handleQuickCaptureSubmit();
           }}
           aria-label="Tangkap tugas cepat"
-          className="dark-bento-panel sidebar-morph-open flex h-full w-full flex-col justify-center gap-1.5 rounded-[20px] px-2.5 py-2 text-ink select-none"
+          className="bento-panel sidebar-morph-open flex h-full w-full flex-col justify-center gap-1.5 rounded-[20px] px-2.5 py-2 text-ink select-none"
         >
           <div className="flex items-center justify-between gap-1.5">
             <div className="flex min-w-0 items-center gap-1.5">
@@ -4015,7 +4015,7 @@ function App() {
           lastKeystrokeAtRef.current = Date.now();
           cancelClosingMorph();
         }}
-        className={`dark-bento-panel relative flex h-full w-full flex-col rounded-[24px] p-2.5 text-ink select-none ${resolvePanelMorphClass(
+        className={`bento-panel relative flex h-full w-full flex-col rounded-[24px] p-2.5 text-ink select-none ${resolvePanelMorphClass(
           morphPhase,
           shouldPlayOpenMorph
         )}`}
@@ -4178,9 +4178,9 @@ function App() {
           <div
             role="status"
             aria-live="polite"
-            className="pointer-events-none absolute bottom-14 left-1/2 z-40 max-w-[calc(100%-24px)] -translate-x-1/2 rounded-full bg-ink px-3 py-1 text-[11px] font-semibold text-canvas"
+            className="pointer-events-none absolute bottom-14 left-1/2 z-40 max-w-[calc(100%-24px)] -translate-x-1/2 rounded-2xl bg-ink px-3 py-1 text-[11px] font-semibold text-canvas"
           >
-            <span className="block fade-text">{toastMessage}</span>
+            <span className="block whitespace-normal line-clamp-2 break-words">{toastMessage}</span>
           </div>
         )}
 

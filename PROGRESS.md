@@ -4,6 +4,7 @@ Update this file at the end of every execution session so the next agent (Antigr
 
 ## Current Status
 - **Active Phase:** Phase 13 — UI relayout, animation & theme (Phase 12 treated as done by user); current release `v0.4.2` (tag push pending approval)
+- **Antislop 4.1.1 review fixes (2026-12-17):** subtask yatim tidak lagi kehilangan notes saat edit judul, toast membungkus 2 baris, kontras banner error Terang (`--tint-danger-deep` #f8d9d4), aria-label tombol sinkron dinamis, banner auth/update punya sinyal status, hit-area klik diperbesar, CSS mati dihapus, `debug_tray_log` hanya build debug, nit Rust. Copy Indonesia sengaja dibiarkan. Laporan: `agent_analysis/2026-12-17_antislop-4-1-1/laporan.md`. Belum dikerjakan: cek sinkron `cacheRef` setelah ganti tema dari tray (butir 9), nit deviasi DESIGN.md.
 - **Next Action:** user manual QA of 13.M2/K1/4a (blur-close animation, connected tab, header), then 13.1+ (tokens/fonts, theme, component migration)
 
 ## Environment Check (Last Verified)

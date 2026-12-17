@@ -2102,11 +2102,15 @@ describe("createDeferredAction", () => {
   });
 });
 
-describe("getLayoutToLockOnTaskChange dueDate", () => {
+describe("getLayoutToLockOnTaskChange", () => {
+  const todo = makeTask({ id: "x", notes: null, dueDate: null });
+
   it("locks width when a date flips a note to a to-do and vice versa", () => {
     const note = makeTask({ id: "n", notes: "isi", dueDate: null });
     assert.deepEqual(
-      getLayoutToLockOnTaskChange(note, "all", undefined, { dueDate: "2026-12-20" }),
+      getLayoutToLockOnTaskChange(note, "all", undefined, {
+        dueDate: "2026-12-20",
+      }),
       { colSpan: 2, rowSpan: 1 }
     );
     const dated = makeTask({ id: "d", notes: "isi", dueDate: "2026-12-20" });
@@ -2115,14 +2119,12 @@ describe("getLayoutToLockOnTaskChange dueDate", () => {
       { colSpan: 1, rowSpan: 1 }
     );
     assert.equal(
-      getLayoutToLockOnTaskChange(note, "completed", undefined, { dueDate: "2026-12-20" }),
+      getLayoutToLockOnTaskChange(note, "completed", undefined, {
+        dueDate: "2026-12-20",
+      }),
       null
     );
   });
-});
-
-describe("getLayoutToLockOnTaskChange", () => {
-  const todo = makeTask({ id: "x", notes: null, dueDate: null });
 
   it("locks the pre-edit layout when notes flip the default width", () => {
     assert.deepEqual(
@@ -2136,12 +2138,33 @@ describe("getLayoutToLockOnTaskChange", () => {
     );
   });
 
+  it("still locks when a layout is saved only in another tab", () => {
+    const saved = {
+      other: { x: { colSpan: 2 as const, rowSpan: 1 as const } },
+    };
+    assert.deepEqual(
+      getLayoutToLockOnTaskChange(todo, "all", saved, { notes: "baru" }),
+      { colSpan: 1, rowSpan: 1 }
+    );
+  });
+
   it("returns null for saved layouts, unchanged width, and completed tab", () => {
     const saved = { all: { x: { colSpan: 2 as const, rowSpan: 1 as const } } };
-    assert.equal(getLayoutToLockOnTaskChange(todo, "all", saved, { notes: "baru" }), null);
+    assert.equal(
+      getLayoutToLockOnTaskChange(todo, "all", saved, { notes: "baru" }),
+      null
+    );
     const dated = makeTask({ id: "z", notes: null, dueDate: "2026-12-01" });
-    assert.equal(getLayoutToLockOnTaskChange(dated, "all", undefined, { notes: "baru" }), null);
-    assert.equal(getLayoutToLockOnTaskChange(todo, "completed", undefined, { notes: "baru" }), null);
+    assert.equal(
+      getLayoutToLockOnTaskChange(dated, "all", undefined, { notes: "baru" }),
+      null
+    );
+    assert.equal(
+      getLayoutToLockOnTaskChange(todo, "completed", undefined, {
+        notes: "baru",
+      }),
+      null
+    );
   });
 });
 
@@ -2246,11 +2269,43 @@ describe("buildInlineEditPatch", () => {
     assert.equal(long?.title?.length, MAX_TITLE_LENGTH);
     assert.equal(long?.notes?.length, MAX_NOTES_LENGTH);
   });
+  it("handles null and whitespace notes when adding or keeping text", () => {
+    const noNotes = makeTask({ title: "Judul", notes: null });
+    assert.deepEqual(buildInlineEditPatch(noNotes, "Judul\nBaru", true), {
+      notes: "Baru",
+    });
+    assert.equal(buildInlineEditPatch(noNotes, "Judul", true), null);
+
+    const blankNotes = makeTask({ title: "Judul", notes: "  \n " });
+    assert.equal(buildInlineEditPatch(blankNotes, "Judul\n  ", true), null);
+    assert.deepEqual(buildInlineEditPatch(task, "Judul\n  ", true), {
+      notes: "",
+    });
+  });
 });
 
 describe("getInlineEditInitialText", () => {
   it("joins title and notes, but subtasks use the title only", () => {
-    assert.equal(getInlineEditInitialText(makeTask({ title: "A", notes: " B " })), "A\nB");
-    assert.equal(getInlineEditInitialText(makeTask({ title: "A", notes: "B", parentId: "p" })), "A");
+    assert.equal(
+      getInlineEditInitialText(makeTask({ title: "A", notes: " B " })),
+      "A\nB"
+    );
+    assert.equal(
+      getInlineEditInitialText(
+        makeTask({ title: "A", notes: "B", parentId: "p" })
+      ),
+      "A"
+    );
+  });
+
+  it("returns title only when notes are null or whitespace", () => {
+    assert.equal(
+      getInlineEditInitialText(makeTask({ title: "A", notes: null })),
+      "A"
+    );
+    assert.equal(
+      getInlineEditInitialText(makeTask({ title: "A", notes: "  \n " })),
+      "A"
+    );
   });
 });

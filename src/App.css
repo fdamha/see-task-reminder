@@ -142,7 +142,7 @@
     --tint-info: #e3eefb;
     --tint-danger: #fbe3df;
     --tint-danger-strong: #f6cfc9;
-    --tint-danger-deep: #f2c4bd;
+    --tint-danger-deep: #f8d9d4;
     --tab-tint-alpha: 55%;
     --feed-base-alpha: 12%;
   }
@@ -178,7 +178,7 @@
   }
 }
 
-.dark-bento-panel {
+.bento-panel {
   background: var(--canvas);
 }
 
@@ -235,7 +235,7 @@
 
 .notch-dragging {
   cursor: ns-resize !important;
-  background: #25282e;
+  background: #222222;
 }
 
 @keyframes notch-dot-pulse {
@@ -590,35 +590,6 @@
   }
 }
 
-@keyframes fade-edge-20 {
-  0%,
-  99% {
-    mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
-  }
-  100% {
-    mask-image: none;
-  }
-}
-
-@keyframes fade-edge-both-20 {
-  0% {
-    mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
-  }
-  1%,
-  99% {
-    mask-image: linear-gradient(
-      to right,
-      transparent,
-      #000 20px,
-      #000 calc(100% - 20px),
-      transparent
-    );
-  }
-  100% {
-    mask-image: linear-gradient(to right, transparent, #000 20px);
-  }
-}
-
 @keyframes fade-edge-both-12 {
   0% {
     mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
@@ -638,16 +609,6 @@
   }
 }
 
-.fade-x {
-  animation: fade-edge-20 linear both;
-  animation-timeline: scroll(self inline);
-}
-
-.fade-x-both {
-  animation: fade-edge-both-20 linear both;
-  animation-timeline: scroll(self inline);
-}
-
 .fade-x-both-l12 {
   animation: fade-edge-both-12 linear both;
   animation-timeline: scroll(self inline);
@@ -662,7 +623,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *:not(.fade-text):not(.fade-x):not(.fade-x-both):not(.fade-x-both-l12),
+  *:not(.fade-text):not(.fade-x-both-l12),
   *::before,
   *::after {
     animation-duration: 0.01ms !important;

@@ -1395,7 +1395,7 @@ export function ProjectList({
     onEditingDraftChange({ taskId: task.id, text: initialText });
   };
 
-  const commitInlineEdit = async (task: TaskItem, unified: boolean) => {
+  const commitInlineEdit = async (task: TaskItem) => {
     if (isSavingEditRef.current) {
       return;
     }
@@ -1404,7 +1404,7 @@ export function ProjectList({
       return;
     }
 
-    const patch = buildInlineEditPatch(task, draft.text, unified);
+    const patch = buildInlineEditPatch(task, draft.text, !task.parentId);
 
     onEditingDraftChange(null);
     if (!patch) {
@@ -1858,7 +1858,7 @@ export function ProjectList({
                       ? `Batalkan selesai subtask ${sub.title}`
                       : `Tandai selesai subtask ${sub.title}`
                   }
-                  className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-on-card"
+                  className="relative flex h-4 w-4 shrink-0 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-on-card after:absolute after:-inset-1 after:content-['']"
                 >
                   <span
                     className="flex h-3 w-3 items-center justify-center rounded-full"
@@ -1901,10 +1901,10 @@ export function ProjectList({
                       onKeyDown={(e) => {
                         if (e.key === "Enter" && !e.nativeEvent.isComposing) {
                           e.preventDefault();
-                          void commitInlineEdit(sub, false);
+                          void commitInlineEdit(sub);
                         }
                       }}
-                      onBlur={() => void commitInlineEdit(sub, false)}
+                      onBlur={() => void commitInlineEdit(sub)}
                       className="w-full select-text rounded bg-on-card/12 px-1.5 py-0.5 text-[10.5px] text-on-card outline-none focus-visible:ring-1 focus-visible:ring-on-card"
                     />
                   </div>
@@ -2089,7 +2089,7 @@ export function ProjectList({
             ? "Lepas dari Fokus hari ini"
             : "Sematkan ke Fokus hari ini"
         }
-        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-on-card ${
+        className={`relative flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-on-card after:absolute after:-inset-x-0 after:-inset-y-1.5 after:content-[''] ${
           isStarred
             ? "pointer-events-auto bg-on-card text-[#f4d18c] opacity-100 hover:opacity-90"
             : "pointer-events-none bg-on-card/18 text-on-card opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 hover:bg-on-card hover:text-[#f4d18c]"
@@ -2141,7 +2141,7 @@ export function ProjectList({
           aria-haspopup="menu"
           aria-expanded={contextMenu?.taskId === task.id}
           title="Menu aksi"
-          className="pointer-events-none flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-on-card/18 text-on-card opacity-0 transition hover:bg-on-card hover:text-[#ecece8] group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-on-card"
+          className="pointer-events-none relative flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-on-card/18 text-on-card opacity-0 transition hover:bg-on-card hover:text-[#ecece8] group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-on-card after:absolute after:-inset-x-0 after:-inset-y-1.5 after:content-['']"
         >
           <svg
             className="h-3 w-3"
@@ -2965,7 +2965,7 @@ export function ProjectList({
                     onClick={() => handleToggleTopLevel(task)}
                     aria-label={`Tandai selesai ${task.title}`}
                     title="Tandai selesai"
-                    className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-ink/15 text-canvas transition hover:bg-[#d9e3ac] focus-visible:outline-2 focus-visible:outline-ink"
+                    className="relative flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border border-hairline bg-ink/15 text-canvas transition hover:bg-[#d9e3ac] focus-visible:outline-2 focus-visible:outline-ink after:absolute after:-inset-2 after:content-['']"
                   />
                   <span
                     className="h-2 w-2 shrink-0 rounded-full"
@@ -2986,7 +2986,7 @@ export function ProjectList({
                     aria-pressed={true}
                     aria-label={`Lepas bintang ${task.title}`}
                     title="Lepas dari Fokus hari ini"
-                    className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-st-warn transition hover:bg-ink/10 focus-visible:outline-2 focus-visible:outline-ink"
+                    className="relative flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-st-warn transition hover:bg-ink/10 focus-visible:outline-2 focus-visible:outline-ink after:absolute after:-inset-1 after:content-['']"
                   >
                     <svg
                       className="h-2.5 w-2.5"
@@ -3392,9 +3392,11 @@ export function ProjectList({
               isArranging && !isCompletedTab && !task.completed;
             const isResizingThisCard =
               canArrangeCard && resizingPreview?.taskId === task.id;
-            const baseLayout = isCompletedTab
-              ? { colSpan: (isNote ? 2 : 1) as 1 | 2, rowSpan: 1 as const }
-              : getEffectiveCardLayout(task, activeCategory, cardLayouts);
+            const baseLayout = getEffectiveCardLayout(
+              task,
+              activeCategory,
+              isCompletedTab ? undefined : cardLayouts
+            );
             const effectiveLayout =
               isResizingThisCard && resizingPreview
                 ? resizingPreview.layout
@@ -3738,10 +3740,10 @@ export function ProjectList({
                                   !e.nativeEvent.isComposing
                                 ) {
                                   e.preventDefault();
-                                  void commitInlineEdit(task, true);
+                                  void commitInlineEdit(task);
                                 }
                               }}
-                              onBlur={() => void commitInlineEdit(task, true)}
+                              onBlur={() => void commitInlineEdit(task)}
                               className="w-full resize-none select-text rounded-lg bg-on-card/12 px-2 py-1.5 text-[11.5px] leading-snug text-on-card outline-none focus-visible:ring-1 focus-visible:ring-on-card"
                             />
                           </div>
@@ -3844,12 +3846,10 @@ export function ProjectList({
                                       !e.nativeEvent.isComposing
                                     ) {
                                       e.preventDefault();
-                                      void commitInlineEdit(task, true);
+                                      void commitInlineEdit(task);
                                     }
                                   }}
-                                  onBlur={() =>
-                                    void commitInlineEdit(task, true)
-                                  }
+                                  onBlur={() => void commitInlineEdit(task)}
                                   className="w-full resize-none select-text rounded-lg bg-on-card/12 px-2 py-1.5 text-[11.5px] leading-snug text-on-card outline-none focus-visible:ring-1 focus-visible:ring-on-card"
                                 />
                               </div>

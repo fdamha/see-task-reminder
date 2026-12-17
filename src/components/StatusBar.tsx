@@ -121,7 +121,7 @@ export function StatusBar({
       ? "text-st-info"
       : syncState === "failed"
         ? "text-st-stuck"
-        : syncState === "offline" || syncState === "queue" || authExpired
+        : syncState === "offline" || syncState === "queue"
           ? "text-st-warn"
           : syncState === "synced"
             ? "text-st-ok"
@@ -139,6 +139,14 @@ export function StatusBar({
           : syncState === "queue"
             ? `${offlineQueueCount} perubahan dalam antrean · Klik untuk sinkronkan`
             : `${formatSyncTooltip(lastSyncedAt)} · Klik untuk sinkronkan`;
+
+  const syncStateLabel =
+    statusText ??
+    (syncState === "syncing"
+      ? "Menyinkronkan"
+      : syncState === "synced"
+        ? "Tersinkron"
+        : "Lokal");
 
   const todayLabel = formatTodayBadge();
 
@@ -158,7 +166,7 @@ export function StatusBar({
             type="button"
             onClick={onRefresh}
             disabled={isSyncing}
-            aria-label="Sinkronkan sekarang"
+            aria-label={`${syncStateLabel}. Sinkronkan sekarang`}
             title={syncTooltip}
             className={`relative flex min-w-0 items-center gap-1 rounded-lg px-1 py-0.5 text-[10.5px] font-semibold tracking-tight transition hover:bg-ink/10 active:bg-ink/15 focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-60 after:absolute after:-inset-1 after:content-[''] ${syncTone}`}
           >
@@ -354,7 +362,7 @@ export function StatusBar({
         <div
           role="status"
           aria-live="polite"
-          className="flex items-center justify-between gap-2 rounded-xl bg-surface-strong px-2.5 py-1.5 text-xs text-ink"
+          className="flex items-center justify-between gap-2 rounded-xl bg-st-ok/15 px-2.5 py-1.5 text-xs text-st-ok"
         >
           <span className="fade-text text-[10.5px] font-bold">
             {restartConfirmPending
@@ -379,7 +387,7 @@ export function StatusBar({
       {authExpired && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-2 rounded-xl bg-surface-strong px-2.5 py-1.5 text-xs text-ink"
+          className="flex items-center justify-between gap-2 rounded-xl bg-tint-danger px-2.5 py-1.5 text-xs text-st-stuck"
         >
           <span className="fade-text text-[10.5px] font-bold">
             Sesi Google habis

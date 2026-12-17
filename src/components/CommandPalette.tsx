@@ -245,6 +245,7 @@ export function CommandPalette({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-1.5">
                         <span
+                          title={task.title}
                           className={`fade-text text-[11.5px] font-semibold text-ink ${
                             task.completed ? "line-through opacity-75" : ""
                           }`}

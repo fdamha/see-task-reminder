@@ -64,31 +64,36 @@ const UPDATER_INITIAL_DELAY: Duration = Duration::from_secs(15);
 const UPDATER_CHECK_INTERVAL: Duration = Duration::from_secs(86_400);
 
 fn debug_tray_log(msg: &str) {
-    use std::io::Write;
-    static LOG_LOCK: Mutex<()> = Mutex::new(());
-    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-    let elapsed = START.get_or_init(Instant::now).elapsed().as_millis();
-    let Some(base) = std::env::var_os("APPDATA") else {
-        return;
-    };
-    let dir = std::path::PathBuf::from(base).join("SeeTaskReminder");
-    let _ = std::fs::create_dir_all(&dir);
-    let path = dir.join("tray-debug.log");
-    let _guard = LOG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    // shortcut: stop logging past 1 MB (no rotation); upgrade if the log is ever needed long-term.
-    if std::fs::metadata(&path).map_or(false, |m| m.len() > 1_000_000) {
-        return;
+    #[cfg(debug_assertions)]
+    {
+        use std::io::Write;
+        static LOG_LOCK: Mutex<()> = Mutex::new(());
+        static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        let elapsed = START.get_or_init(Instant::now).elapsed().as_millis();
+        let Some(base) = std::env::var_os("APPDATA") else {
+            return;
+        };
+        let dir = std::path::PathBuf::from(base).join("SeeTaskReminder");
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("tray-debug.log");
+        let _guard = LOG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        // shortcut: stop logging past 1 MB (no rotation); upgrade if the log is ever needed long-term.
+        if std::fs::metadata(&path).map_or(false, |m| m.len() > 1_000_000) {
+            return;
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(
+                f,
+                "[DEBUG-tray +{:>7}ms tid={:?}] {}",
+                elapsed,
+                std::thread::current().id(),
+                msg
+            );
+            let _ = f.flush();
+        }
     }
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(
-            f,
-            "[DEBUG-tray +{:>7}ms tid={:?}] {}",
-            elapsed,
-            std::thread::current().id(),
-            msg
-        );
-        let _ = f.flush();
-    }
+    #[cfg(not(debug_assertions))]
+    let _ = msg;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -743,17 +748,11 @@ fn ease_out_cubic(t: f64) -> f64 {
 }
 
 fn tween_height(start: f64, target: f64, t: f64) -> f64 {
-    if t <= 0.0 {
-        return start;
-    }
-    if t >= 1.0 || !t.is_finite() {
-        return target;
-    }
     start + (target - start) * ease_out_cubic(t)
 }
 
 fn should_animate_panel_height(animate: Option<bool>, start: f64, target: f64) -> bool {
-    animate == Some(true)
+    animate.unwrap_or(false)
         && start.is_finite()
         && target.is_finite()
         && (target - start).abs() >= PANEL_HEIGHT_SKIP_THRESHOLD_LOGICAL
@@ -795,7 +794,6 @@ fn apply_physical_rect(
     rect: PhysicalRect,
     move_before_resize: bool,
 ) -> Result<(), String> {
-    // Keep rect clamped inside the primary monitor work area so the window never spills onto a right-hand monitor.
     #[cfg(target_os = "windows")]
     if let Ok(hwnd) = window.hwnd() {
         if win32::set_window_rect_atomic(hwnd.0 as isize, rect) {
@@ -1670,14 +1668,17 @@ fn handle_tray_menu_event(app: &AppHandle, id: &str) {
         TRAY_RELOGIN_ID => {
             let _ = app.emit(EVENT_TRAY_RELOGIN_GOOGLE, ());
         }
-        TRAY_THEME_SYSTEM_ID => {
-            let _ = apply_theme_mode(app, "system");
-        }
-        TRAY_THEME_LIGHT_ID => {
-            let _ = apply_theme_mode(app, "light");
-        }
-        TRAY_THEME_DARK_ID => {
-            let _ = apply_theme_mode(app, "dark");
+        TRAY_THEME_SYSTEM_ID | TRAY_THEME_LIGHT_ID | TRAY_THEME_DARK_ID => {
+            let mode = match id {
+                TRAY_THEME_SYSTEM_ID => "system",
+                TRAY_THEME_LIGHT_ID => "light",
+                _ => "dark",
+            };
+            if let Err(e) = apply_theme_mode(app, mode) {
+                debug_tray_log(&format!("apply_theme_mode({mode}) failed: {e}"));
+                eprintln!("failed to apply theme mode {mode}: {e}");
+                sync_tray_theme_checkmarks(app, &crate::storage::load_theme_mode());
+            }
         }
         TRAY_AUTOSTART_ID => {
             #[cfg(desktop)]
@@ -2264,18 +2265,19 @@ fn set_panel_height_inner(
     if !logical_height.is_finite() || logical_height <= 0.0 {
         return Ok(());
     }
-    if state.defer_height_during_close(logical_height) {
-        return Ok(());
-    }
     let window = app
         .get_webview_window(MAIN_WINDOW_LABEL)
         .ok_or_else(|| "main window not found".to_string())?;
     let (work_area, scale) = primary_work_area(&window)?;
+    let clamped_height = clamp_expanded_height_logical(work_area, scale, Some(logical_height));
+    if state.defer_height_during_close(clamped_height) {
+        return Ok(());
+    }
     let prev_target = state.expanded_height_logical();
     let start_opt = state.current_height_logical().or(prev_target);
     let start_clamped = clamp_expanded_height_logical(work_area, scale, start_opt);
     let Some(next_height) =
-        resolve_panel_height_update(work_area, scale, Some(start_clamped), logical_height)
+        resolve_panel_height_update(work_area, scale, Some(start_clamped), clamped_height)
     else {
         if prev_target
             .is_some_and(|t| (t - start_clamped).abs() >= PANEL_HEIGHT_SKIP_THRESHOLD_LOGICAL)
