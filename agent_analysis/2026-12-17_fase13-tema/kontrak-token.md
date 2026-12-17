@@ -33,7 +33,7 @@ Tema diterapkan lewat atribut `data-theme="light"|"dark"` di `<html>` (hasil res
 | tint-danger-strong | #522d32 | #f6cfc9 | |
 | tint-danger-deep | #2a191b | #f2c4bd | |
 
-Token lain di :root (bukan warna): `--tab-tint-alpha` (Gelap 16%, Terang 13%), `--feed-base-alpha` (Gelap 14%, Terang 12%), serta token motion yang sudah ada. Feed base di CSS: `color-mix(in srgb, var(--active-tab-bg) var(--feed-base-alpha), var(--canvas))`.
+Token lain di :root (bukan warna): `--tab-tint-alpha` (Gelap 64%, Terang 55%; gradasi 88px solid di atas), `--feed-base-alpha` (Gelap 14%, Terang 12%), serta token motion yang sudah ada. Feed base di CSS: `color-mix(in srgb, var(--active-tab-bg) var(--feed-base-alpha), var(--canvas))`.
 
 ## Aturan migrasi
 - Hex yang TETAP hex (tema-independen): pastel isian dengan teks `on-card` di atasnya (#f4d18c, #d9e3ac, #f3b9aa, #b7d4f6, #a7e3d6, #ecc474, #f4bdd3, #fae0eb, #cfd4dc BILA dipakai sebagai latar tab Completed, warna kategori/`PROJECT_COLOR_HEX`), merah isian #991b1b/#b91c1c dengan teks putih, #38bdf8/#facc15 bila isian, notch.
