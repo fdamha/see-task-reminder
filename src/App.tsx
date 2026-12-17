@@ -3737,6 +3737,11 @@ function App() {
         }`}
       >
         <StatusBar
+          onOpenPalette={() => {
+            isCommandPaletteOpenRef.current = true;
+            setIsCommandPaletteOpen(true);
+            setCloseOverlaysSignal((n) => n + 1);
+          }}
           authExpired={cache?.authExpired ?? false}
           offlineQueueCount={cache?.offlineQueue.length ?? 0}
           failedOpsCount={cache?.failedOps?.length ?? 0}

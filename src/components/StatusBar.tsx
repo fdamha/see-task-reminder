@@ -16,6 +16,7 @@ interface StatusBarProps {
   updateStatus: UpdateStatus;
   restartConfirmPending: boolean;
   onRefresh: () => void;
+  onOpenPalette?: () => void;
   onTogglePin: () => void;
   onClose: () => void;
   onRelogin: () => void;
@@ -80,6 +81,7 @@ export function StatusBar({
   updateStatus,
   restartConfirmPending,
   onRefresh,
+  onOpenPalette,
   onTogglePin,
   onClose,
   onRelogin,
@@ -90,25 +92,53 @@ export function StatusBar({
   onDownloadUpdate,
   onInstallUpdate,
 }: StatusBarProps) {
-  const statusLabel = isSyncing
-    ? "Sinkron..."
-    : isOffline
-      ? offlineQueueCount > 0
-        ? `Offline (${offlineQueueCount})`
-        : "Offline"
-      : offlineQueueCount > 0
-        ? `Antrean (${offlineQueueCount})`
-        : lastSyncedAt
-          ? "Tersinkron"
-          : "Lokal";
+  const syncState: "syncing" | "failed" | "offline" | "queue" | "synced" | "local" =
+    isSyncing
+      ? "syncing"
+      : failedOpsCount > 0
+        ? "failed"
+        : isOffline
+          ? "offline"
+          : offlineQueueCount > 0
+            ? "queue"
+            : lastSyncedAt
+              ? "synced"
+              : "local";
 
-  const dotColor = isSyncing
-    ? "bg-[#b7d4f6]"
-    : failedOpsCount > 0
-      ? "bg-[#f3b9aa]"
-      : isOffline || offlineQueueCount > 0 || authExpired
-        ? "bg-[#f4d18c]"
-        : "bg-[#9ec97f]";
+  const statusText =
+    syncState === "failed"
+      ? `Gagal (${failedOpsCount})`
+      : syncState === "offline"
+        ? offlineQueueCount > 0
+          ? `Offline (${offlineQueueCount})`
+          : "Offline"
+        : syncState === "queue"
+          ? `Antrean (${offlineQueueCount})`
+          : null;
+
+  const syncTone =
+    syncState === "syncing"
+      ? "text-[#b7d4f6]"
+      : syncState === "failed"
+        ? "text-[#f3b9aa]"
+        : syncState === "offline" || syncState === "queue" || authExpired
+          ? "text-[#f4d18c]"
+          : syncState === "synced"
+            ? "text-[#9ec97f]"
+            : "text-[#b4b8c2]";
+
+  const syncTooltip =
+    syncState === "syncing"
+      ? "Sedang menyinkronkan..."
+      : syncState === "failed"
+        ? `${failedOpsCount} perubahan gagal · Klik untuk sinkronkan`
+        : syncState === "offline"
+          ? offlineQueueCount > 0
+            ? `Offline · ${offlineQueueCount} antrean · Klik untuk sinkronkan`
+            : "Offline · Klik untuk sinkronkan"
+          : syncState === "queue"
+            ? `${offlineQueueCount} perubahan dalam antrean · Klik untuk sinkronkan`
+            : `${formatSyncTooltip(lastSyncedAt)} · Klik untuk sinkronkan`;
 
   const todayLabel = formatTodayBadge();
 
@@ -119,57 +149,100 @@ export function StatusBar({
     >
       <h1 className="sr-only">Daftar Catatan dan Tugas</h1>
 
-      <div className="grid grid-cols-12 gap-1.5">
-        <div
-          className="col-span-8 flex min-w-0 items-center gap-1.5 rounded-xl bg-[#202226] px-2.5 py-1.5"
-          title={formatSyncTooltip(lastSyncedAt)}
-        >
-          {isSyncing ? (
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 16 16"
-              fill="none"
-              className={`h-2.5 w-2.5 shrink-0 text-[#b7d4f6] ${
-                isFocusMode ? "" : "sync-ring-spin"
-              }`}
-            >
-              <circle
-                cx="8"
-                cy="8"
-                r="5.5"
-                stroke="currentColor"
-                strokeOpacity="0.25"
-                strokeWidth="1.8"
-              />
-              <circle
-                cx="8"
-                cy="8"
-                r="5.5"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeDasharray="24 12"
-              />
-            </svg>
-          ) : (
-            <span
-              aria-hidden="true"
-              className={`h-2 w-2 shrink-0 rounded-full ${dotColor}`}
-            />
-          )}
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[10.5px] font-semibold tracking-tight">
-            <span className="shrink-0 font-bold text-[#ecece8]">
-              {todayLabel}
-            </span>
-            <span aria-hidden="true" className="text-[#7c818d]">
-              ·
-            </span>
-            <span className="fade-text text-[#b4b8c2]">{statusLabel}</span>
-          </div>
+      <div className="flex items-center gap-1.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-xl bg-[#202226] px-2.5 py-1.5">
+          <span className="shrink-0 text-[10.5px] font-bold tracking-tight text-[#ecece8]">
+            {todayLabel}
+          </span>
+          <button
+            type="button"
+            onClick={onRefresh}
+            disabled={isSyncing}
+            aria-label="Sinkronkan sekarang"
+            title={syncTooltip}
+            className={`relative flex min-w-0 items-center gap-1 rounded-lg px-1 py-0.5 text-[10.5px] font-semibold tracking-tight transition hover:bg-white/10 active:bg-white/15 focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-60 after:absolute after:-inset-1 after:content-[''] ${syncTone}`}
+          >
+            {syncState === "syncing" ? (
+              <svg
+                className={`h-3.5 w-3.5 shrink-0 ${isFocusMode ? "" : "sync-ring-spin"}`}
+                viewBox="0 0 16 16"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path d="M8 2a6 6 0 0 1 5.2 3H11v2h5V2h-2v1.8A8 8 0 0 0 0 8h2a6 6 0 0 1 6-6zm6 6a6 6 0 0 1-11.2 3H5V9H0v5h2v-1.8A8 8 0 0 0 16 8h-2z" />
+              </svg>
+            ) : syncState === "failed" ? (
+              <svg
+                className="h-3.5 w-3.5 shrink-0"
+                viewBox="0 0 16 16"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path
+                  fillRule="evenodd"
+                  clipRule="evenodd"
+                  d="M8.86 1.5a1 1 0 0 0-1.72 0L1.14 12.5a1 1 0 0 0 .86 1.5h12a1 1 0 0 0 .86-1.5L8.86 1.5zM8 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 8 5zm0 7.25a.875.875 0 1 0 0-1.75.875.875 0 0 0 0 1.75z"
+                />
+              </svg>
+            ) : syncState === "offline" ? (
+              <svg
+                className="h-3.5 w-3.5 shrink-0"
+                viewBox="0 0 16 16"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path
+                  fillRule="evenodd"
+                  clipRule="evenodd"
+                  d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zM4 7.25a.75.75 0 0 0 0 1.5h8a.75.75 0 0 0 0-1.5H4z"
+                />
+              </svg>
+            ) : syncState === "queue" ? (
+              <svg
+                className="h-3.5 w-3.5 shrink-0"
+                viewBox="0 0 16 16"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path
+                  fillRule="evenodd"
+                  clipRule="evenodd"
+                  d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm.75 3.5a.75.75 0 0 0-1.5 0v3.75c0 .2.08.39.22.53l2.25 2.25a.75.75 0 1 0 1.06-1.06L8.75 7.94V4.5z"
+                />
+              </svg>
+            ) : syncState === "synced" ? (
+              <svg
+                className="h-3.5 w-3.5 shrink-0"
+                viewBox="0 0 16 16"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path
+                  fillRule="evenodd"
+                  clipRule="evenodd"
+                  d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm3.78 5.28a.75.75 0 0 0-1.06-1.06L7 8.94 5.28 7.22a.75.75 0 0 0-1.06 1.06l2.25 2.25a.75.75 0 0 0 1.06 0l4.25-4.25z"
+                />
+              </svg>
+            ) : (
+              <svg
+                className="h-3.5 w-3.5 shrink-0"
+                viewBox="0 0 16 16"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path
+                  fillRule="evenodd"
+                  clipRule="evenodd"
+                  d="M3 2a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H3zm2 7.5a1 1 0 1 0 0 2h6a1 1 0 1 0 0-2H5z"
+                />
+              </svg>
+            )}
+            {statusText && <span className="fade-text">{statusText}</span>}
+          </button>
           <span
             title={`${completedTodayCount} selesai hari ini · ${completedWeekCount} minggu ini`}
             aria-label={`${completedTodayCount} selesai hari ini, ${completedWeekCount} selesai minggu ini`}
-            className="shrink-0 text-[10px] font-bold tracking-tight text-[#d9e3ac] tabular-nums"
+            className="ml-auto shrink-0 rounded-full bg-[#2e3138] px-1.5 py-0.5 text-[10px] font-bold tracking-tight text-[#d9e3ac] tabular-nums"
           >
             ✓ {completedTodayCount}
           </span>
@@ -179,7 +252,7 @@ export function StatusBar({
               onClick={onDownloadUpdate}
               aria-label={`Update${updateStatus.version ? ` v${updateStatus.version}` : ""} tersedia · Klik untuk unduh`}
               title={`Update${updateStatus.version ? ` v${updateStatus.version}` : ""} tersedia · Klik untuk unduh`}
-              className="flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-full transition hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+              className="relative flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-full transition hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-[#ecece8] after:absolute after:-inset-2 after:content-['']"
             >
               <span
                 aria-hidden="true"
@@ -189,24 +262,29 @@ export function StatusBar({
           )}
         </div>
 
-        <div className="col-span-4 flex items-center justify-evenly gap-1 rounded-xl bg-[#202226] p-1">
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={isSyncing}
-            aria-label="Sync Sekarang"
-            title={isSyncing ? "Sedang menyinkronkan..." : "Sync Sekarang"}
-            className="flex h-6 w-6 items-center justify-center rounded-full bg-[#2e3138] text-[#ecece8] transition hover:bg-[#3b3f48] active:bg-[#464b55] focus-visible:outline-2 focus-visible:outline-[#ecece8] disabled:opacity-50"
-          >
-            <svg
-              className={`h-3 w-3 ${isSyncing && !isFocusMode ? "sync-ring-spin" : ""}`}
-              viewBox="0 0 16 16"
-              fill="currentColor"
-              aria-hidden="true"
+        <div className="flex shrink-0 items-center gap-1 rounded-xl bg-[#202226] p-1">
+          {onOpenPalette && (
+            <button
+              type="button"
+              onClick={onOpenPalette}
+              aria-label="Cari tugas atau perintah"
+              title="Cari tugas atau perintah (Ctrl+K)"
+              className="relative flex h-7 w-7 items-center justify-center rounded-full bg-[#2e3138] text-[#ecece8] transition hover:bg-[#3b3f48] active:bg-[#464b55] focus-visible:outline-2 focus-visible:outline-[#ecece8] after:absolute after:-inset-0.5 after:content-['']"
             >
-              <path d="M8 2a6 6 0 0 1 5.2 3H11v2h5V2h-2v1.8A8 8 0 0 0 0 8h2a6 6 0 0 1 6-6zm6 6a6 6 0 0 1-11.2 3H5V9H0v5h2v-1.8A8 8 0 0 0 16 8h-2z" />
-            </svg>
-          </button>
+              <svg
+                className="h-3.5 w-3.5"
+                viewBox="0 0 16 16"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path
+                  fillRule="evenodd"
+                  clipRule="evenodd"
+                  d="M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0zm-.82 4.74a6 6 0 1 1 1.06-1.06l3.04 3.04a.75.75 0 1 1-1.06 1.06l-3.04-3.04z"
+                />
+              </svg>
+            </button>
+          )}
 
           <button
             type="button"
@@ -218,14 +296,14 @@ export function StatusBar({
                 ? "Dipin. Klik untuk melepas pin"
                 : "Pin panel agar tetap terbuka"
             }
-            className={`flex h-6 w-6 items-center justify-center rounded-full transition focus-visible:outline-2 focus-visible:outline-[#ecece8] ${
+            className={`relative flex h-7 w-7 items-center justify-center rounded-full transition focus-visible:outline-2 focus-visible:outline-[#ecece8] after:absolute after:-inset-0.5 after:content-[''] ${
               isPinned
                 ? "bg-[#f4d18c] text-[#1e1f22] hover:bg-[#ecc474]"
                 : "bg-[#2e3138] text-[#ecece8] hover:bg-[#3b3f48] active:bg-[#464b55]"
             }`}
           >
             <svg
-              className={`h-3 w-3 transition-transform duration-200 ${
+              className={`h-3.5 w-3.5 transition-transform duration-200 ${
                 isPinned ? "-rotate-20" : ""
               }`}
               viewBox="0 0 16 16"
@@ -241,10 +319,10 @@ export function StatusBar({
             onClick={onClose}
             aria-label="Tutup panel"
             title="Tutup panel (Alt+Shift+T)"
-            className="flex h-6 w-6 items-center justify-center rounded-full bg-[#2e3138] text-[#ecece8] transition hover:bg-[#f3b9aa] hover:text-[#1e1f22] active:bg-[#eba896] focus-visible:outline-2 focus-visible:outline-[#ecece8]"
+            className="relative flex h-7 w-7 items-center justify-center rounded-full bg-[#2e3138] text-[#ecece8] transition hover:bg-[#f3b9aa] hover:text-[#1e1f22] active:bg-[#eba896] focus-visible:outline-2 focus-visible:outline-[#ecece8] after:absolute after:-inset-0.5 after:content-['']"
           >
             <svg
-              className="h-3 w-3"
+              className="h-3.5 w-3.5"
               viewBox="0 0 16 16"
               fill="currentColor"
               aria-hidden="true"
@@ -280,7 +358,7 @@ export function StatusBar({
         >
           <span className="fade-text text-[10.5px] font-bold">
             {restartConfirmPending
-              ? "Ada draft belum tersimpan · Klik lagi untuk restart"
+              ? "Draft belum tersimpan · Klik lagi"
               : `Update${updateStatus.version ? ` v${updateStatus.version}` : ""} siap · Restart sekarang`}
           </span>
           <button
