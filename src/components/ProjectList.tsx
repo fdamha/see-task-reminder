@@ -521,6 +521,7 @@ export function ProjectList({
   if (!deferredExpandRef.current) {
     deferredExpandRef.current = createDeferredAction(DOUBLE_CLICK_DEFER_MS);
   }
+  const pendingExpandTaskIdRef = useRef<string | null>(null);
   const prevCardRectsRef = useRef<Map<string, { left: number; top: number }>>(
     new Map()
   );
@@ -1701,6 +1702,10 @@ export function ProjectList({
     if (selection && !selection.isCollapsed) {
       return;
     }
+    if (pendingExpandTaskIdRef.current !== taskId) {
+      deferredExpandRef.current?.flush();
+    }
+    pendingExpandTaskIdRef.current = taskId;
     deferredExpandRef.current?.schedule(() => {
       setExpandedSubtaskIds((prev) => {
         const next = new Set(prev);

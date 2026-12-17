@@ -2036,4 +2036,19 @@ describe("createDeferredAction", () => {
     t.mock.timers.tick(1);
     assert.deepEqual(invoked, ["second"]);
   });
+
+  it("flush runs the pending callback immediately and only once", (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const deferred = createDeferredAction(300);
+    let calls = 0;
+
+    deferred.schedule(() => {
+      calls += 1;
+    });
+    deferred.flush();
+    assert.equal(calls, 1);
+
+    t.mock.timers.tick(500);
+    assert.equal(calls, 1);
+  });
 });

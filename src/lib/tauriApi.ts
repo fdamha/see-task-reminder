@@ -21,23 +21,30 @@ export const DOUBLE_CLICK_DEFER_MS = 300;
 export function createDeferredAction(delayMs: number): {
   schedule(fn: () => void): void;
   cancel(): void;
+  flush(): void;
 } {
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let pending: (() => void) | null = null;
   const cancel = () => {
     if (timer !== null) {
       clearTimeout(timer);
       timer = null;
     }
+    pending = null;
+  };
+  const flush = () => {
+    const fn = pending;
+    cancel();
+    fn?.();
   };
   return {
     schedule(fn: () => void) {
       cancel();
-      timer = setTimeout(() => {
-        timer = null;
-        fn();
-      }, delayMs);
+      pending = fn;
+      timer = setTimeout(flush, delayMs);
     },
     cancel,
+    flush,
   };
 }
 
