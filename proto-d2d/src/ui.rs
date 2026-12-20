@@ -1,11 +1,13 @@
 //! Layout and Direct2D drawing mirroring the Tauri UI (1 CSS px = 1 DIP).
 use std::f32::consts::{FRAC_PI_2, TAU};
+use std::mem::ManuallyDrop;
 
 use windows::core::{w, Interface, Result};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D1_GRADIENT_STOP, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1DeviceContext, ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_ALIASED,
+    ID2D1Brush, ID2D1DeviceContext, ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_ALIASED,
+    D2D1_LAYER_PARAMETERS1,
     D2D1_BUFFER_PRECISION_8BPC_UNORM, D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED,
     D2D1_COLOR_SPACE_SRGB, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
     D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT,
@@ -608,6 +610,44 @@ fn fade(dc: &ID2D1DeviceContext, color: u32, from: f32, to: f32, top: f32, botto
     Ok(())
 }
 
+/// Fade the cards out at the edges that hide more content. Returns the mask to
+/// release after PopLayer; None means no layer was pushed.
+fn push_fade(dc: &ID2D1DeviceContext, r: [f32; 4], top: bool, bottom: bool) -> Result<Option<ManuallyDrop<Option<ID2D1Brush>>>> {
+    if !top && !bottom {
+        return Ok(None);
+    }
+    let edge = 24.0 / (r[3] - r[1]).max(48.0);
+    let alpha = |fade: bool| if fade { 0.0 } else { 1.0 };
+    let stops = [(0.0, alpha(top)), (edge, 1.0), (1.0 - edge, 1.0), (1.0, alpha(bottom))]
+        .map(|(position, a)| D2D1_GRADIENT_STOP { position, color: rgba(0, a) });
+    let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+        startPoint: Vector2 { X: r[0], Y: r[1] },
+        endPoint: Vector2 { X: r[0], Y: r[3] },
+    };
+    // SAFETY: dc is active; stops, props and params live for the calls.
+    unsafe {
+        let coll = dc.CreateGradientStopCollection(
+            &stops,
+            D2D1_COLOR_SPACE_SRGB,
+            D2D1_COLOR_SPACE_SRGB,
+            D2D1_BUFFER_PRECISION_8BPC_UNORM,
+            D2D1_EXTEND_MODE_CLAMP,
+            D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED,
+        )?;
+        let mask: ID2D1Brush = dc.CreateLinearGradientBrush(&props, None, &coll)?.cast()?;
+        let params = D2D1_LAYER_PARAMETERS1 {
+            contentBounds: rect_f(r[0], r[1], r[2], r[3]),
+            maskTransform: Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 },
+            opacity: 1.0,
+            opacityBrush: ManuallyDrop::new(Some(mask.clone())),
+            ..Default::default()
+        };
+        dc.PushLayer(&params, None);
+        drop(ManuallyDrop::into_inner(params.opacityBrush));
+        Ok(Some(ManuallyDrop::new(Some(mask))))
+    }
+}
+
 pub fn draw(
     dc: &ID2D1DeviceContext,
     dw: &IDWriteFactory,
@@ -895,10 +935,10 @@ pub fn draw(
                 dc.FillRoundedRectangle(&rr, &brush);
             }
             if tab.id != "all" && tx0 > x0 + 2.0 {
-                icons::draw(dc, &brush, Icon::FilletTop, tx0 - TAB_FILLET, nav_bot - TAB_FILLET, TAB_FILLET);
+                icons::draw(dc, &brush, Icon::FilletTop, tx0 - TAB_FILLET + 1.0, nav_bot - TAB_FILLET, TAB_FILLET);
             }
             if tx1 < x0 + scroll_area_w - 2.0 {
-                draw_fillet_right(dc, &brush, tx1, nav_bot - TAB_FILLET, TAB_FILLET);
+                draw_fillet_right(dc, &brush, tx1 - 1.0, nav_bot - TAB_FILLET, TAB_FILLET);
             }
             draw_text(
                 dc,
@@ -963,7 +1003,7 @@ pub fn draw(
                 brush.SetColor(&fill);
                 dc.FillRoundedRectangle(&rr, &brush);
             }
-            icons::draw(dc, &brush, Icon::FilletTop, cx0 - TAB_FILLET, nav_bot - TAB_FILLET, TAB_FILLET);
+            icons::draw(dc, &brush, Icon::FilletTop, cx0 - TAB_FILLET + 1.0, nav_bot - TAB_FILLET, TAB_FILLET);
             // SAFETY: brush valid.
             unsafe { brush.SetColor(&rgba(t.on_card, 1.0)) };
             icons::draw(dc, &brush, Icon::Check, cx0 + (TAB_COMPLETED_W - 14.0) * 0.5, nav_top + (TAB_BAR_H - 6.0 - 14.0) * 0.5, 14.0);
@@ -1003,6 +1043,7 @@ pub fn draw(
     }
 
     let mut content_max_scroll = 0.0_f32;
+    let mut faded = None;
     let feed_res = (|| -> Result<()> {
         if model.cards.is_empty() {
             let ey = feed_top + FEED_PAD_TOP;
@@ -1111,6 +1152,7 @@ pub fn draw(
         content_max_scroll = (total_h - view_h).max(0.0);
         let scroll = model.scroll.clamp(0.0, content_max_scroll);
 
+        faded = push_fade(dc, feed_rect, scroll > 0.5, scroll < content_max_scroll - 0.5)?;
         for (i, (r, c, cs, rs, mc)) in places.iter().enumerate() {
             let card = &model.cards[i];
             let cx0 = gx0 + (*c as f32) * (col_w + GAP);
@@ -1402,6 +1444,11 @@ pub fn draw(
         Ok(())
     })();
 
+    if let Some(mask) = faded {
+        // SAFETY: balances the PushLayer in push_fade, even on early Err.
+        unsafe { dc.PopLayer() };
+        drop(ManuallyDrop::into_inner(mask));
+    }
     // SAFETY: balances PushAxisAlignedClip above even on early Err.
     unsafe { dc.PopAxisAlignedClip() };
     feed_res?;
