@@ -36,6 +36,13 @@ try {
     Measure-Fase 'idle'; Measure-Cpu 'idle'
     Switch-Panel
     Measure-Fase 'terbuka'; Measure-Cpu 'terbuka'
+    # scroll turun-naik lewat WM_MOUSEWHEEL: CPU selama scroll, lalu memori sesudahnya
+    $app.Refresh(); $t0 = $app.TotalProcessorTime
+    foreach ($delta in -120, 120, -120) {
+        1..30 | ForEach-Object { [void][U]::PostMessage($hwnd, 0x20A, [IntPtr]($delta * 65536), [IntPtr]::Zero); Start-Sleep -Milliseconds 30 }
+    }
+    $app.Refresh(); '{0,-10} CPU {1:N0} ms untuk 90 langkah scroll' -f 'scroll', ($app.TotalProcessorTime - $t0).TotalMilliseconds
+    Measure-Fase 'discroll'
     Switch-Panel
     Measure-Fase 'ditutup'; Measure-Cpu 'ditutup'
     1..20 | ForEach-Object { Switch-Panel }

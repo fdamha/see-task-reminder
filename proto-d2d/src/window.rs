@@ -12,12 +12,14 @@ use windows::Win32::UI::HiDpi::{
     GetDpiForMonitor, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     MDT_EFFECTIVE_DPI,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassExW,
     ShowWindow, SystemParametersInfoW, IDC_ARROW, MA_NOACTIVATE, SPI_GETWORKAREA,
     SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_APP, WM_DESTROY, WM_ERASEBKGND,
-    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_NULL, WM_PAINT, WM_RBUTTONUP, WNDCLASSEXW,
-    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_PAINT, WM_RBUTTONUP,
+    WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_POPUP,
 };
 
 use crate::ui;
@@ -26,12 +28,19 @@ use crate::ui;
 pub const CLASS: &str = "SeeProtoD2D";
 
 const WM_TOGGLE: u32 = WM_APP + 1;
+const WM_MOUSELEAVE: u32 = 0x02A3;
 
 /// Physical pixels.
 pub struct Placement { pub x: i32, pub y: i32, pub w: i32, pub h: i32, pub scale: f32 }
 
 pub enum Event {
     Click { x: i32, y: i32 },
+    /// Pointer moved, client pixels.
+    Move { x: i32, y: i32 },
+    /// Pointer left the window.
+    Leave,
+    /// Wheel rotation in notches; positive = away from the user (scroll up).
+    Wheel { notches: f32 },
     /// WM_APP + 1, posted by the measurement script.
     Toggle,
     Paint,
@@ -184,6 +193,31 @@ unsafe extern "system" fn wndproc(
             let x = (lparam.0 & 0xFFFF) as i16 as i32;
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
             push_event(hwnd, Event::Click { x, y });
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE => {
+            let x = (lparam.0 & 0xFFFF) as i16 as i32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+            let mut tme = TRACKMOUSEEVENT {
+                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: hwnd,
+                dwHoverTime: 0,
+            };
+            // SAFETY: tme is initialized with its size and a valid hwnd on this thread.
+            unsafe {
+                let _ = TrackMouseEvent(&mut tme);
+            }
+            push_event(hwnd, Event::Move { x, y });
+            LRESULT(0)
+        }
+        WM_MOUSELEAVE => {
+            push_event(hwnd, Event::Leave);
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as f32;
+            push_event(hwnd, Event::Wheel { notches: delta / 120.0 });
             LRESULT(0)
         }
         WM_RBUTTONUP => {
