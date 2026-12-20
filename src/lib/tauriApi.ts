@@ -833,6 +833,22 @@ export function hasActiveDraftOrTyping(state: {
   return recentlyTyped || hasQuickAddDraft || hasEditingDraft;
 }
 
+export function getSharpCardId(
+  editingTaskId: string | null,
+  tasks: readonly Pick<TaskItem, "id" | "parentId">[],
+  visibleCardIds: readonly string[]
+): string | null {
+  if (!editingTaskId) {
+    return null;
+  }
+  const editedTask = tasks.find((t) => t.id === editingTaskId);
+  if (!editedTask) {
+    return null;
+  }
+  const sharpId = editedTask.parentId ? editedTask.parentId : editedTask.id;
+  return visibleCardIds.includes(sharpId) ? sharpId : null;
+}
+
 export type EscapeAction =
   | "ignore"
   | "close-overlay"

@@ -30,6 +30,7 @@ import {
   getFailedTaskIds,
   getNextCardLayoutPreset,
   getNotchUrgency,
+  getSharpCardId,
   getTaskCardColorHex,
   getTaskCurrentPreviousId,
   hasActiveDraftOrTyping,
@@ -2307,5 +2308,36 @@ describe("getInlineEditInitialText", () => {
       getInlineEditInitialText(makeTask({ title: "A", notes: "  \n " })),
       "A"
     );
+  });
+});
+
+describe("getSharpCardId", () => {
+  const tasks: TaskItem[] = [
+    makeTask({ id: "c1" }),
+    makeTask({ id: "c2" }),
+    makeTask({ id: "sub1", parentId: "c1" }),
+    makeTask({ id: "hidden" }),
+  ];
+  const visibleIds = ["c1", "c2"];
+
+  it("returns null when not editing", () => {
+    assert.equal(getSharpCardId(null, tasks, visibleIds), null);
+  });
+
+  it("returns the edited card id when editing a visible top-level card", () => {
+    assert.equal(getSharpCardId("c2", tasks, visibleIds), "c2");
+  });
+
+  it("returns the parent id when editing a subtask of a visible card", () => {
+    assert.equal(getSharpCardId("sub1", tasks, visibleIds), "c1");
+  });
+
+  it("returns null for an unknown task id", () => {
+    assert.equal(getSharpCardId("missing", tasks, visibleIds), null);
+  });
+
+  it("returns null when the sharp card is not visible", () => {
+    assert.equal(getSharpCardId("hidden", tasks, visibleIds), null);
+    assert.equal(getSharpCardId("sub1", tasks, ["c2"]), null);
   });
 });

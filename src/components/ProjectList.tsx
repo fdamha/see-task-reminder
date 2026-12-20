@@ -28,6 +28,7 @@ import {
   getLayoutToLockOnTaskChange,
   getLocalDateString,
   getNextCardLayoutPreset,
+  getSharpCardId,
   getTaskCardColorHex,
   hashTaskId,
   isNoteTask,
@@ -2927,6 +2928,12 @@ export function ProjectList({
     });
   }, [activeCategory, projects.length]);
 
+  const sharpCardId = getSharpCardId(
+    editingDraft?.taskId ?? null,
+    tasks,
+    visibleCards.map((t) => t.id)
+  );
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {!isArranging && starredTasks.length > 0 && (
@@ -2958,7 +2965,11 @@ export function ProjectList({
               return (
                 <li
                   key={task.id}
-                  className="flex items-center gap-1.5 rounded-lg bg-canvas px-2 py-1"
+                  className={`card-dimmable flex items-center gap-1.5 rounded-lg bg-canvas px-2 py-1 ${
+                    sharpCardId !== null && task.id !== sharpCardId
+                      ? "card-dim"
+                      : ""
+                  }`}
                 >
                   <button
                     type="button"
@@ -3541,7 +3552,11 @@ export function ProjectList({
                         ? `-${hashTaskId(task.id) % 240}ms`
                         : undefined,
                   }}
-                  className={`relative flex flex-1 flex-col rounded-xl ${
+                  className={`card-dimmable relative flex flex-1 flex-col rounded-xl ${
+                    sharpCardId !== null && task.id !== sharpCardId
+                      ? "card-dim"
+                      : ""
+                  } ${
                     isSwipeActive ? "overflow-hidden select-none" : ""
                   } ${
                     canArrangeCard

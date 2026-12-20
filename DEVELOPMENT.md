@@ -289,6 +289,17 @@ src/
 
 ---
 
+### Fase 14: v0.5.1 — Fokus Saat Edit (redup + blur) — *(Direncanakan)*
+*Keputusan diskusi 2026-12-20. Rujukan ide: depth of field (yang diedit tajam, sisanya mundur).*
+1. **Pemicu:** hanya selama inline edit aktif (judul kartu, judul subtask, keterangan). Selesai atau batal edit = kembali normal. Tidak aktif saat diam.
+2. **Efek:** kartu selain yang diedit `opacity` sekitar 45% dan `filter: blur(1.5px)`. Untuk edit subtask, kartu induknya yang tetap tajam.
+3. **Tidak ikut diredupkan:** banner error, toast/Undo, status sinkron di header.
+4. **Performa (target RAM ~25–40 MB, dipakai bersama CAD/3D):** transisi hanya pada `opacity` (120–160ms), `blur` dipasang/dilepas tanpa animasi; `prefers-reduced-motion` mematikan transisi. Tanpa dependensi baru.
+5. **Kriteria selesai:** tes + build hijau; ukur RAM build release (See + semua proses WebView2) pada tiga kondisi: diam, edit redup saja, edit redup + blur; catat angkanya di `PROGRESS.md`. Bila blur memberatkan GPU/RAM, user memutuskan apakah blur dibuang.
+6. **Di luar scope:** blur pada Command Palette, menu, popover, drag, dan Mode Atur.
+
+---
+
 ## 6. Aturan Main Full Vibecoding
 * **Pisahkan Chat Diskusi vs Chat Eksekusi:**
   * **Chat Diskusi:** khusus membahas ide, `/grill-me`, arsitektur, dan pemecahan masalah. Setiap keputusan final wajib dicatat ke `DEVELOPMENT.md` sebagai *source of truth*. Jangan menumpuk log *build/error* di chat ini.

@@ -347,6 +347,20 @@
   outline-offset: -2px;
 }
 
+.card-dimmable {
+  transition: opacity 140ms ease;
+}
+
+.card-dim {
+  opacity: 0.45;
+  filter: blur(1.5px);
+}
+
+/* Completed cards already have 0.75 on the parent: 0.75 * 0.6 = 0.45 */
+.opacity-75 > .card-dim {
+  opacity: 0.6;
+}
+
 @keyframes undoToastIn {
   from {
     opacity: 0;
