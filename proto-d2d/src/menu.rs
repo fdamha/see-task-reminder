@@ -1,17 +1,17 @@
 //! Native popup menu for task cards and clipboard copy.
 
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{GlobalFree, HANDLE, HWND, POINT};
+use windows::Win32::Foundation::{GlobalFree, HGLOBAL, HANDLE, HWND, POINT};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
 };
 use windows::Win32::System::Memory::{
-    GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
+    GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
 };
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetForegroundWindow,
-    SetForegroundWindow, TrackPopupMenu, MF_POPUP, MF_SEPARATOR, MF_STRING, TPM_RETURNCMD,
+    SetForegroundWindow, TrackPopupMenu, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, TPM_RETURNCMD,
     TPM_RIGHTBUTTON,
 };
 
@@ -23,6 +23,16 @@ const ID_ADD_SUBTASK: usize = 3;
 const ID_COPY: usize = 4;
 const ID_DELETE: usize = 5;
 const ID_SNOOZE_BASE: usize = 10;
+const ID_ARRANGE: usize = 6;
+const ID_SIZE_BASE: usize = 20;
+/// "Otomatis" first, then the old app's presets (col_span, row_span).
+const SIZES: [(Option<(u8, u8)>, PCWSTR); 5] = [
+    (None, w!("Otomatis")),
+    (Some((1, 1)), w!("1 x 1")),
+    (Some((2, 1)), w!("2 x 1")),
+    (Some((1, 2)), w!("1 x 2")),
+    (Some((2, 2)), w!("2 x 2")),
+];
 
 pub enum Pick {
     ToggleDone,
@@ -31,10 +41,12 @@ pub enum Pick {
     Snooze(snooze::Choice),
     Copy,
     Delete,
+    Size(Option<(u8, u8)>),
+    Arrange,
 }
 
 /// Show the card context menu at the cursor. Returns the pick and the window focused before.
-pub fn card(hwnd: HWND, done: bool, can_add_subtask: bool) -> (Option<Pick>, HWND) {
+pub fn card(hwnd: HWND, done: bool, can_add_subtask: bool, size: Option<(u8, u8)>) -> (Option<Pick>, HWND) {
     // SAFETY: menus live for this call only; pt is a valid out-pointer.
     unsafe {
         let Ok(menu) = CreatePopupMenu() else {
@@ -59,6 +71,18 @@ pub fn card(hwnd: HWND, done: bool, can_add_subtask: bool) -> (Option<Pick>, HWN
                     let _ = DestroyMenu(sub);
                 }
             }
+        }
+        if !done {
+            if let Ok(sub) = CreatePopupMenu() {
+                for (i, (value, label)) in SIZES.iter().enumerate() {
+                    let flags = if *value == size { MF_STRING | MF_CHECKED } else { MF_STRING };
+                    let _ = AppendMenuW(sub, flags, ID_SIZE_BASE + i, *label);
+                }
+                if AppendMenuW(menu, MF_POPUP, sub.0 as usize, w!("Ukuran Kotak")).is_err() {
+                    let _ = DestroyMenu(sub);
+                }
+            }
+            let _ = AppendMenuW(menu, MF_STRING, ID_ARRANGE, w!("Atur Tata Letak"));
         }
         let _ = AppendMenuW(menu, MF_STRING, ID_COPY, w!("Salin Teks"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
@@ -86,6 +110,8 @@ pub fn card(hwnd: HWND, done: bool, can_add_subtask: bool) -> (Option<Pick>, HWN
             ID_ADD_SUBTASK => Some(Pick::AddSubtask),
             ID_COPY => Some(Pick::Copy),
             ID_DELETE => Some(Pick::Delete),
+            ID_ARRANGE => Some(Pick::Arrange),
+            id if id >= ID_SIZE_BASE => SIZES.get(id - ID_SIZE_BASE).map(|(v, _)| Pick::Size(*v)),
             id => id
                 .checked_sub(ID_SNOOZE_BASE)
                 .and_then(|i| snooze::ITEMS.get(i))
@@ -95,6 +121,44 @@ pub fn card(hwnd: HWND, done: bool, can_add_subtask: bool) -> (Option<Pick>, HWN
             crate::system::restore_focus(hwnd, prev);
         }
         (pick, prev)
+    }
+}
+
+/// Clipboard text for the capture bar: one line, only when it is at most 500 characters.
+pub fn paste(hwnd: HWND) -> String {
+    let mut out = String::new();
+    // SAFETY: OpenClipboard pairs with CloseClipboard; the handle stays owned by the clipboard
+    // and is read within its reported size while locked.
+    unsafe {
+        if OpenClipboard(Some(hwnd)).is_err() {
+            return out;
+        }
+        if let Ok(h) = GetClipboardData(CF_UNICODETEXT.0 as u32) {
+            let mem = HGLOBAL(h.0);
+            let ptr = GlobalLock(mem).cast::<u16>();
+            if !ptr.is_null() {
+                let wide = std::slice::from_raw_parts(ptr, GlobalSize(mem) / 2);
+                let len = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
+                out = one_line(&String::from_utf16_lossy(&wide[..len.min(2048)]));
+                let _ = GlobalUnlock(mem);
+            }
+        }
+        let _ = CloseClipboard();
+    }
+    out
+}
+
+fn one_line(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() > 500 { String::new() } else { line }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn prefill_is_one_short_line() {
+        assert_eq!(super::one_line(" a\r\n  b "), "a b");
+        assert_eq!(super::one_line(&"x".repeat(501)), "");
     }
 }
 

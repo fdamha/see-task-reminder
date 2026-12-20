@@ -20,6 +20,13 @@ pub const NOTCH_BODY_H: f32 = 116.0;
 pub const NOTCH_FILLET: f32 = 14.0;
 pub const PANEL_PAD: f32 = 10.0;
 const PANEL_R: f32 = 24.0;
+/// Height of the quick-capture bar, centred on the notch.
+const CAPTURE_H: f32 = 88.0;
+
+pub fn capture_region(scale: f32, panel_h: f32) -> Vec<RECT> {
+    let y = (panel_h - CAPTURE_H) * 0.5;
+    vec![px_rect(BOUNCE, y, BOUNCE + PANEL_W, y + CAPTURE_H, scale)]
+}
 
 fn px_rect(left: f32, top: f32, right: f32, bottom: f32, scale: f32) -> RECT {
     RECT {
@@ -64,8 +71,8 @@ pub fn draw(
 ) -> Result<Vec<(Hit, [f32; 4])>> {
     let v = value.max(0.0);
     let t = if data.dark { &DARK } else { &LIGHT };
-    let collapsed = v <= 0.0;
-    let px = BOUNCE + (1.0 - v) * (WIN_W - BOUNCE);
+    let collapsed = !data.capture && v <= 0.0;
+    let px = if data.capture { BOUNCE } else { BOUNCE + (1.0 - v) * (WIN_W - BOUNCE) };
     // SAFETY: dc is active between BeginDraw and EndDraw.
     let brush = unsafe { dc.CreateSolidColorBrush(&rgba(t.canvas, 1.0), None)? };
     let mut f = Frame {
@@ -82,7 +89,7 @@ pub fn draw(
         hits: Vec::new(),
         owner: 0,
     };
-    if !collapsed {
+    if !collapsed && !data.capture {
         // SAFETY: dc and brush valid.
         unsafe {
             f.brush.SetColor(&rgba(t.canvas, 1.0));
@@ -90,7 +97,7 @@ pub fn draw(
         }
     }
     for (i, feature) in list.iter_mut().enumerate() {
-        if feature.collapsed() == collapsed {
+        if feature.capture() == data.capture && (data.capture || feature.collapsed() == collapsed) {
             f.owner = i;
             feature.draw(&mut f, data)?;
         }

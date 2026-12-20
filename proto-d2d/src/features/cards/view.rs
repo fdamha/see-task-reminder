@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use see_core::models::TaskItem;
+use see_core::models::{CardLayout, TaskItem};
 
 use crate::data::{color_idx, Shared, TaskChange, Urgency};
 
@@ -209,6 +209,56 @@ fn card_color(color_index: usize, task_id: &str) -> u32 {
 
 fn is_note_task(t: &TaskItem) -> bool {
     t.notes.as_deref().is_some_and(|n| !n.trim().is_empty()) && t.due_date.is_none()
+}
+
+const LAYOUT_PRESETS: [(u8, u8); 4] = [(1, 1), (2, 1), (1, 2), (2, 2)];
+
+/// Next size preset following `CARD_LAYOUT_PRESETS` in src/lib/tauriApi.ts.
+pub fn next_layout_preset(col_span: u8, row_span: u8) -> CardLayout {
+    let cur = (clamp_span(col_span), clamp_span(row_span));
+    let idx = LAYOUT_PRESETS.iter().position(|&p| p == cur).unwrap_or(0);
+    let (col_span, row_span) = LAYOUT_PRESETS[(idx + 1) % LAYOUT_PRESETS.len()];
+    CardLayout { col_span, row_span }
+}
+
+/// Move `dragged_id` to the position of `target_id`.
+pub fn reorder_ids(ids: &[String], dragged_id: &str, target_id: &str) -> Vec<String> {
+    let Some(from) = ids.iter().position(|id| id == dragged_id) else {
+        return ids.to_vec();
+    };
+    let Some(to) = ids.iter().position(|id| id == target_id) else {
+        return ids.to_vec();
+    };
+    if from == to {
+        return ids.to_vec();
+    }
+    let mut next = ids.to_vec();
+    let moved = next.remove(from);
+    next.insert(to, moved);
+    next
+}
+
+pub fn ease_out_cubic(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    let inv = 1.0 - t;
+    1.0 - inv * inv * inv
+}
+
+pub fn lerp_rect(from: [f32; 4], to: [f32; 4], t: f32) -> [f32; 4] {
+    let e = ease_out_cubic(t);
+    [
+        from[0] + (to[0] - from[0]) * e,
+        from[1] + (to[1] - from[1]) * e,
+        from[2] + (to[2] - from[2]) * e,
+        from[3] + (to[3] - from[3]) * e,
+    ]
+}
+
+pub fn rect_moved(a: [f32; 4], b: [f32; 4]) -> bool {
+    (a[0] - b[0]).abs() > 0.5
+        || (a[1] - b[1]).abs() > 0.5
+        || (a[2] - b[2]).abs() > 0.5
+        || (a[3] - b[3]).abs() > 0.5
 }
 
 fn clamp_span(v: u8) -> u8 {
@@ -465,5 +515,40 @@ mod tests {
 
         c.notes.clear();
         assert_eq!(card_copy_text(&c), "Judul\n- Sub A\n- Sub B");
+    }
+
+    #[test]
+    fn layout_preset_cycles_in_order() {
+        assert_eq!(next_layout_preset(1, 1), CardLayout { col_span: 2, row_span: 1 });
+        assert_eq!(next_layout_preset(2, 1), CardLayout { col_span: 1, row_span: 2 });
+        assert_eq!(next_layout_preset(1, 2), CardLayout { col_span: 2, row_span: 2 });
+        assert_eq!(next_layout_preset(2, 2), CardLayout { col_span: 1, row_span: 1 });
+        // Out-of-range spans clamp before cycling.
+        assert_eq!(next_layout_preset(0, 5), CardLayout { col_span: 2, row_span: 2 });
+    }
+
+    #[test]
+    fn reorder_ids_moves_and_ignores_invalid() {
+        let ids: Vec<String> = ["a", "b", "c", "d"].into_iter().map(String::from).collect();
+        assert_eq!(reorder_ids(&ids, "a", "c"), ["b", "c", "a", "d"]);
+        assert_eq!(reorder_ids(&ids, "d", "b"), ["a", "d", "b", "c"]);
+        assert_eq!(reorder_ids(&ids, "b", "b"), ids);
+        assert_eq!(reorder_ids(&ids, "x", "b"), ids);
+        assert_eq!(reorder_ids(&ids, "a", "y"), ids);
+    }
+
+    #[test]
+    fn ease_and_lerp_rect_bounds() {
+        let a = [0.0, 10.0, 100.0, 50.0];
+        let b = [100.0, 60.0, 200.0, 150.0];
+        assert_eq!(lerp_rect(a, b, -0.5), a);
+        assert_eq!(lerp_rect(a, b, 0.0), a);
+        assert_eq!(lerp_rect(a, b, 1.0), b);
+        assert_eq!(lerp_rect(a, b, 2.0), b);
+        let mid = lerp_rect(a, b, 0.5);
+        // ease_out_cubic(0.5) = 0.875
+        assert!((mid[0] - 87.5).abs() < 1e-4);
+        assert!(!rect_moved(a, [0.4, 10.0, 100.0, 50.0]));
+        assert!(rect_moved(a, [0.6, 10.0, 100.0, 50.0]));
     }
 }

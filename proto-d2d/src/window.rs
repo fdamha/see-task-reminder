@@ -15,7 +15,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetKeyState, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY, VK_CONTROL, VK_DELETE,
+    GetAsyncKeyState, GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY, VK_CONTROL, VK_DELETE,
     VK_DOWN, VK_ESCAPE, VK_LBUTTON, VK_LEFT, VK_MBUTTON, VK_RBUTTON, VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -23,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_MOUSEHWHEEL, WM_TIMER, CreateWindowExW, DefWindowProcW, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassExW,
     ShowWindow, SystemParametersInfoW, IDC_ARROW, MA_NOACTIVATE, SPI_GETWORKAREA,
     SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_APP, WM_DESTROY, WM_ERASEBKGND,
-    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_PAINT, WM_SETTINGCHANGE,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_PAINT, WM_SETTINGCHANGE,
     WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_POPUP, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER, WM_ACTIVATE, WM_DISPLAYCHANGE, WM_DPICHANGED,
     WM_HOTKEY, WM_KEYDOWN, WM_POWERBROADCAST, WM_WTSSESSION_CHANGE,
@@ -46,14 +46,19 @@ pub const WM_OPEN: u32 = WM_APP + 4;
 const WATCH_TIMER: usize = 1;
 const FOCUS_TIMER: usize = 2;
 const DELETE_TIMER: usize = 3;
-/// How long a delete can be undone.
-const UNDO_MS: u32 = 4000;
+/// How long a delete / a check can be undone.
+pub const UNDO_DELETE_MS: u32 = 4000;
+pub const UNDO_DONE_MS: u32 = 3000;
 
 /// Physical pixels.
 pub struct Placement { pub x: i32, pub y: i32, pub w: i32, pub h: i32, pub scale: f32, pub panel_h: f32 }
 
 pub enum Event {
     Click { x: i32, y: i32 },
+    /// Left button went down, client pixels.
+    Press { x: i32, y: i32 },
+    /// Alt+Shift+N.
+    Capture,
     /// Right button released, client pixels.
     RClick { x: i32, y: i32 },
     /// Pointer moved, client pixels.
@@ -253,11 +258,11 @@ pub fn start_focus_poll(hwnd: HWND) {
 }
 
 /// (Re)start the undo countdown, or cancel it.
-pub fn undo_timer(hwnd: HWND, on: bool) {
+pub fn undo_timer(hwnd: HWND, ms: Option<u32>) {
     // SAFETY: hwnd is our window; timer id 3 is only used here.
     unsafe {
-        if on {
-            SetTimer(Some(hwnd), DELETE_TIMER, UNDO_MS, None);
+        if let Some(ms) = ms {
+            SetTimer(Some(hwnd), DELETE_TIMER, ms, None);
         } else {
             let _ = KillTimer(Some(hwnd), DELETE_TIMER);
         }
@@ -312,7 +317,17 @@ unsafe extern "system" fn wndproc(
 ) -> LRESULT {
     match msg {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_LBUTTONDOWN => {
+            let x = (lparam.0 & 0xFFFF) as i16 as i32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+            // SAFETY: hwnd is this window; released on button up.
+            unsafe { SetCapture(hwnd) };
+            push_event(hwnd, Event::Press { x, y });
+            LRESULT(0)
+        }
         WM_LBUTTONUP => {
+            // SAFETY: no preconditions.
+            let _ = unsafe { ReleaseCapture() };
             let x = (lparam.0 & 0xFFFF) as i16 as i32;
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
             push_event(hwnd, Event::Click { x, y });
@@ -410,7 +425,7 @@ unsafe extern "system" fn wndproc(
             LRESULT(0)
         }
         WM_HOTKEY => {
-            push_event(hwnd, Event::Hotkey);
+            push_event(hwnd, if wparam.0 == system::CAPTURE_HOTKEY_ID as usize { Event::Capture } else { Event::Hotkey });
             LRESULT(0)
         }
         WM_OPEN => {

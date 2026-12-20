@@ -10,6 +10,7 @@ mod gfx;
 mod icons;
 mod menu;
 mod paint;
+mod parse;
 mod snooze;
 mod sync;
 mod system;
@@ -23,6 +24,7 @@ use std::time::Instant;
 
 use behavior::{Behavior, ManualFocus, OpenReason};
 use data::{Shared, TaskChange};
+use see_core::models::CardLayout;
 use features::{Action, EditRequest, EditTarget, Feature, Hit};
 use sync::Cmd;
 use windows::core::{w, Result};
@@ -73,18 +75,38 @@ fn split_card_text(raw: &str) -> Option<(String, String)> {
     Some((title, notes))
 }
 
-/// A delete that can still be undone.
-struct PendingDelete {
+/// The last action that can still be undone.
+struct Pending {
     project_id: String,
     task_id: String,
+    kind: Undoable,
 }
 
-/// The undo window is over (or another delete came): write it.
-fn commit_delete(pending: &mut Option<PendingDelete>, data: &mut Shared, hwnd: HWND, tx: &Sender<Cmd>) {
+#[derive(Clone, Copy, PartialEq)]
+enum Undoable {
+    /// Hidden here, not yet written.
+    Delete,
+    /// Already written; undo unchecks it.
+    Done,
+}
+
+/// The undo window is over (or another action came): write what was held back.
+fn commit_pending(pending: &mut Option<Pending>, data: &mut Shared, hwnd: HWND, tx: &Sender<Cmd>) {
     let Some(p) = pending.take() else { return };
-    window::undo_timer(hwnd, false);
+    window::undo_timer(hwnd, None);
     data.toast = None;
-    let _ = tx.send(Cmd::Delete { project_id: p.project_id, task_id: p.task_id });
+    if p.kind == Undoable::Delete {
+        let _ = tx.send(Cmd::Delete { project_id: p.project_id, task_id: p.task_id });
+    }
+}
+
+/// Keep the card width when new notes or a due date would flip it.
+fn lock_size(data: &mut Shared, task_id: &str, notes: Option<&str>, due: Option<Option<&str>>, tx: &Sender<Cmd>) {
+    if let Some(layout) = data.layout_to_lock(task_id, notes, due) {
+        let tab = data.active.clone();
+        data.set_layout(&tab, task_id, Some(layout.clone()));
+        let _ = tx.send(Cmd::SetLayout { tab, task_id: task_id.to_owned(), layout: Some(layout) });
+    }
 }
 
 fn data_changed(data: &Shared, list: &mut [Box<dyn Feature>]) {
@@ -95,7 +117,7 @@ fn data_changed(data: &Shared, list: &mut [Box<dyn Feature>]) {
 
 /// Hand the draft text to quick-add; on submit it asks for a new task.
 fn draft(text: &str, submit: bool, data: &Shared, list: &mut [Box<dyn Feature>], tx: &Sender<Cmd>) {
-    for f in list {
+    for f in list.iter_mut().filter(|f| !f.capture()) {
         if let Some(Action::Add(task)) = f.draft(text, submit, data) {
             let _ = tx.send(Cmd::Create(task));
         }
@@ -130,6 +152,13 @@ fn finish_edit(
     match e.target {
         // the draft is kept whatever closed the editor; only Enter sends it
         EditTarget::Draft => draft(&text, enter, data, list, tx),
+        EditTarget::Capture => {
+            for f in list.iter_mut().filter(|f| f.capture()) {
+                if let Some(Action::Add(task)) = f.draft(&text, commit && enter, data) {
+                    let _ = tx.send(Cmd::Create(task));
+                }
+            }
+        }
         EditTarget::Title { project_id, task_id } => {
             // pasted line breaks: a task title is one line
             let text = text.replace(['\r', '\n'], " ");
@@ -146,6 +175,7 @@ fn finish_edit(
                     let title_patch = (title != old_title).then_some(title);
                     let notes_patch = (notes != old_notes).then_some(notes);
                     if title_patch.is_some() || notes_patch.is_some() {
+                        lock_size(data, &task_id, notes_patch.as_deref(), None, tx);
                         data.set_card(&task_id, title_patch.as_deref(), notes_patch.as_deref());
                         data_changed(data, list);
                         let _ = tx.send(Cmd::Edit { project_id, task_id, title: title_patch, notes: notes_patch });
@@ -298,17 +328,26 @@ fn main() -> Result<()> {
     // open editor and the row it edits
     let mut editing: Option<Editing> = None;
     let mut closing: Option<editor::Editor> = None;
-    let mut pending: Option<PendingDelete> = None;
+    let mut pending: Option<Pending> = None;
+    // feature that owns the pressed-and-dragged pointer
+    let mut dragging: Option<usize> = None;
+    // window that had the keyboard before the capture bar
+    let mut capture_prev = HWND::default();
+    data.animate = system::animations_enabled();
+    // last text of the capture editor, to reopen it after a click on the bar
+    let mut capture_text = String::new();
     let raw = hwnd.0 as isize;
     let (tx, rx, worker) = sync::start(move || window::post_data(raw));
     let mut needs_login = false;
     let mut dirty = true;
+    let mut settle = false;
     window::set_region(hwnd, &ui::region_rects(false, place.scale, data.panel_h));
     window::show(hwnd);
     let mut panel = Panel { hwnd, anim: anim::Anim::new(), behavior: Behavior::new(), prev_focus: None, tx: tx.clone() };
     panel.anim.set_enabled(system::animations_enabled());
     // a taken hotkey is not fatal: notch and tray still work
     let _ = system::register_hotkey(hwnd);
+    let _ = system::register_capture_hotkey(hwnd);
     system::register_session(hwnd);
     system::watch_foreground();
     let tray = tray::Tray::new(hwnd);
@@ -317,6 +356,27 @@ fn main() -> Result<()> {
     let mut msg = MSG::default();
     loop {
         for event in window::take_events() {
+            let mut close_capture = false;
+            // other ways of opening the panel replace the capture bar
+            if data.capture
+                && matches!(
+                    event,
+                    window::Event::Toggle
+                        | window::Event::Hotkey
+                        | window::Event::Open
+                        | window::Event::Tray(_)
+                        | window::Event::Power(_)
+                        | window::Event::Display
+                )
+            {
+                finish_edit(&mut editing, &mut closing, &mut data, &mut list, false, false, hwnd, place.scale, &tx);
+                data.capture = false;
+                hover = None;
+                window::set_region(hwnd, &ui::region_rects(false, place.scale, data.panel_h));
+                dirty = true;
+            }
+            // the bar has no open animation: it is fully there
+            let shown = if data.capture { 1.0 } else { value };
             // anything that moves or re-targets the panel ends the edit first
             if matches!(
                 event,
@@ -325,12 +385,43 @@ fn main() -> Result<()> {
                     | window::Event::Toggle
                     | window::Event::Wheel { .. }
                     | window::Event::Key(_)
+                    | window::Event::Capture
             ) {
+                let typed = editing.as_ref().filter(|e| matches!(e.target, EditTarget::Capture)).map(|e| e.editor.text());
+                if let Some(t) = typed {
+                    capture_text = t;
+                }
                 dirty |= finish_edit(&mut editing, &mut closing, &mut data, &mut list, true, false, hwnd, place.scale, &tx);
             }
             // what a click or key asked for, carried out after the match
             let mut action: Option<Action> = None;
             match event {
+                window::Event::Press { x, y } => {
+                    if panel.is_open() {
+                        if let Some((hit, _)) = hit_at(&hits, (x, y), shown, place.scale) {
+                            let (px, py) = (x as f32 / place.scale, y as f32 / place.scale);
+                            if list[hit.owner].press(hit, px, py, &data) {
+                                dragging = Some(hit.owner);
+                                dirty = true;
+                            }
+                        }
+                    }
+                }
+                window::Event::Click { x, y } if data.capture => {
+                    if let Some((hit, r)) = hit_at(&hits, (x, y), shown, place.scale) {
+                        action = list[hit.owner].click(hit, r, &data);
+                    }
+                    if action.is_none() {
+                        action = list.iter_mut().filter(|f| f.capture()).find_map(|f| f.open_capture(&capture_text, &data));
+                    }
+                    dirty = true;
+                }
+                window::Event::Click { x, y } if dragging.is_some() => {
+                    if let Some(owner) = dragging.take() {
+                        action = list[owner].release(x as f32 / place.scale, y as f32 / place.scale, &data);
+                        dirty = true;
+                    }
+                }
                 window::Event::Click { x, y } if !panel.is_open() => {
                     if value <= 0.0 && ui::hit_notch(x, y, place.scale, data.panel_h) {
                         panel.open(OpenReason::Click, data.panel_h, place.scale);
@@ -339,6 +430,23 @@ fn main() -> Result<()> {
                 window::Event::Click { x, y } => {
                     if let Some((hit, r)) = hit_at(&hits, (x, y), value, place.scale) {
                         action = list[hit.owner].click(hit, r, &data);
+                    }
+                }
+                window::Event::Capture => {
+                    if data.capture {
+                        close_capture = true;
+                    } else {
+                        panel.close(false);
+                        panel.anim.snap_closed();
+                        window::watch(hwnd, false);
+                        data.capture = true;
+                        hover = None;
+                        window::set_region(hwnd, &ui::capture_region(place.scale, data.panel_h));
+                        let prefill = menu::paste(hwnd);
+                        capture_prev = system::take_focus(hwnd);
+                        action = list.iter_mut().filter(|f| f.capture()).find_map(|f| f.open_capture(&prefill, &data));
+                        close_capture = action.is_none();
+                        dirty = true;
                     }
                 }
                 window::Event::RClick { x, y } if panel.is_open() => {
@@ -356,12 +464,19 @@ fn main() -> Result<()> {
                 window::Event::Key(_) => {}
                 window::Event::Undo => action = Some(Action::Undo),
                 window::Event::DeleteDue => {
-                    commit_delete(&mut pending, &mut data, hwnd, &tx);
+                    commit_pending(&mut pending, &mut data, hwnd, &tx);
                     dirty = true;
                 }
                 window::Event::EditChanged => {
                     if let Some(e) = editing.as_ref().filter(|e| matches!(e.target, EditTarget::Draft)) {
                         draft(&e.editor.text(), false, &data, &mut list, &tx);
+                        dirty = true;
+                    }
+                    if let Some(e) = editing.as_ref().filter(|e| matches!(e.target, EditTarget::Capture)) {
+                        let text = e.editor.text();
+                        for f in list.iter_mut().filter(|f| f.capture()) {
+                            let _ = f.draft(&text, false, &data);
+                        }
                         dirty = true;
                     }
                 }
@@ -373,14 +488,19 @@ fn main() -> Result<()> {
                     panel.open(OpenReason::Keyboard, data.panel_h, place.scale);
                     dirty = true;
                 }
+                window::Event::Escape if data.capture => close_capture = true,
+                window::Event::Escape if panel.is_open() && list.iter_mut().any(|f| f.key(features::Key::Escape, &data).is_some()) => {
+                    dirty = true;
+                }
                 window::Event::Escape if panel.behavior.close_on_escape() => {
                     panel.close(true);
                     dirty = true;
                 }
                 window::Event::Escape => {}
                 // a click on the tray icon is left to the tray handler, or it would reopen at once
+                window::Event::Deactivate if data.capture => close_capture = editing.is_none(),
                 window::Event::Deactivate
-                    if panel.behavior.close_on_blur(editing.is_some()) && !system::taskbar_under_cursor() =>
+                    if panel.behavior.close_on_blur(editing.is_some() || list.iter().any(|f| f.holds_open())) && !system::taskbar_under_cursor() =>
                 {
                     panel.close(false);
                     dirty = true;
@@ -389,7 +509,8 @@ fn main() -> Result<()> {
                 window::Event::Tick if panel.is_open() => {
                     let (inside, down) = window::pointer_state(hwnd);
                     let down = down && !system::taskbar_under_cursor();
-                    if panel.behavior.tick(Instant::now(), inside, down, editing.is_some()) {
+                    let held = editing.is_some() || list.iter().any(|f| f.holds_open());
+                    if panel.behavior.tick(Instant::now(), inside, down, held) {
                         finish_edit(&mut editing, &mut closing, &mut data, &mut list, true, false, hwnd, place.scale, &tx);
                         panel.close(inside || !down);
                         dirty = true;
@@ -418,7 +539,8 @@ fn main() -> Result<()> {
                     }
                 }
                 window::Event::Display => {
-                    panel.anim.set_enabled(system::animations_enabled());
+                    data.animate = system::animations_enabled();
+                    panel.anim.set_enabled(data.animate);
                     finish_edit(&mut editing, &mut closing, &mut data, &mut list, true, false, hwnd, place.scale, &tx);
                     place = window::placement();
                     data.panel_h = place.panel_h;
@@ -461,7 +583,7 @@ fn main() -> Result<()> {
                         Some(tray::TrayCmd::Quit) => {
                             if pending.is_some() {
                                 // let the worker write the delete before the process ends
-                                commit_delete(&mut pending, &mut data, hwnd, &tx);
+                                commit_pending(&mut pending, &mut data, hwnd, &tx);
                                 drop(panel);
                                 drop(tx);
                                 let _ = worker.join();
@@ -475,12 +597,15 @@ fn main() -> Result<()> {
                     dirty |= list.iter_mut().find_map(|f| f.wheel(0.0, notches, true)).unwrap_or(false);
                 }
                 window::Event::Move { x, y } => {
-                    if !panel.is_open() && value <= 0.0 {
+                    if let Some(owner) = dragging {
+                        dirty |= list[owner].drag(x as f32 / place.scale, y as f32 / place.scale);
+                    }
+                    if !data.capture && !panel.is_open() && value <= 0.0 {
                         panel.behavior.hover_notch(Instant::now());
                         window::watch(hwnd, true);
                     }
                     pointer = Some((x, y));
-                    let now = hit_at(&hits, (x, y), value, place.scale).map(|h| h.0);
+                    let now = hit_at(&hits, (x, y), if data.capture { 1.0 } else { value }, place.scale).map(|h| h.0);
                     dirty |= now != hover;
                     hover = now;
                 }
@@ -497,7 +622,8 @@ fn main() -> Result<()> {
                     dirty |= list.iter_mut().find_map(|f| f.wheel(y, notches, false)).unwrap_or(false);
                 }
                 window::Event::Paint => {
-                    panel.anim.set_enabled(system::animations_enabled());
+                    data.animate = system::animations_enabled();
+                    panel.anim.set_enabled(data.animate);
                     data.dark = is_dark(&theme_mode);
                     dirty = true;
                 }
@@ -505,6 +631,8 @@ fn main() -> Result<()> {
                 window::Event::Data => {}
                 window::Event::EditDone { commit, enter } => {
                     dirty |= finish_edit(&mut editing, &mut closing, &mut data, &mut list, commit, enter, hwnd, place.scale, &tx);
+                    // Enter and Esc end the capture; a blur only when the pointer left the bar
+                    close_capture = data.capture && (enter || !commit || !window::pointer_state(hwnd).0);
                 }
             }
 
@@ -512,7 +640,7 @@ fn main() -> Result<()> {
             let mut restore_fg: Option<HWND> = None;
             let action = match action {
                 Some(Action::Menu(req)) => {
-                    let (pick, prev_fg) = menu::card(hwnd, req.done, req.add_subtask.is_some());
+                    let (pick, prev_fg) = menu::card(hwnd, req.done, req.add_subtask.is_some(), req.size);
                     match pick {
                         Some(menu::Pick::ToggleDone) => Some(Action::SetDone {
                             project_id: req.project_id,
@@ -539,6 +667,18 @@ fn main() -> Result<()> {
                             project_id: req.project_id,
                             task_id: req.task_id,
                         }),
+                        Some(menu::Pick::Size(size)) => Some(Action::SetLayout {
+                            tab: data.active.clone(),
+                            task_id: req.task_id,
+                            layout: size.map(|(col_span, row_span)| CardLayout { col_span, row_span }),
+                        }),
+                        Some(menu::Pick::Arrange) => {
+                            for f in &mut list {
+                                f.start_arrange();
+                            }
+                            dirty = true;
+                            None
+                        }
                         None => None,
                     }
                 }
@@ -570,7 +710,26 @@ fn main() -> Result<()> {
                 Some(Action::SetDone { project_id, task_id, done }) => {
                     apply(&mut data, &mut list, TaskChange { task_id: task_id.clone(), done: Some(done), title: None });
                     dirty = true;
-                    let _ = tx.send(Cmd::SetDone { project_id, task_id, done });
+                    let _ = tx.send(Cmd::SetDone { project_id: project_id.clone(), task_id: task_id.clone(), done });
+                    commit_pending(&mut pending, &mut data, hwnd, &tx);
+                    if done {
+                        let title = data.cache.tasks.iter().find(|t| t.id == task_id).map(|t| t.title.clone()).unwrap_or_default();
+                        data.toast = Some(format!("Selesai: {title}"));
+                        pending = Some(Pending { project_id, task_id, kind: Undoable::Done });
+                        window::undo_timer(hwnd, Some(window::UNDO_DONE_MS));
+                    }
+                }
+                Some(Action::SetLayout { tab, task_id, layout }) => {
+                    data.set_layout(&tab, &task_id, layout.clone());
+                    data_changed(&data, &mut list);
+                    let _ = tx.send(Cmd::SetLayout { tab, task_id, layout });
+                    dirty = true;
+                }
+                Some(Action::SetOrder(order)) => {
+                    data.set_order(&order);
+                    data_changed(&data, &mut list);
+                    let _ = tx.send(Cmd::SetOrder(order));
+                    dirty = true;
                 }
                 Some(Action::Edit(EditRequest { target, text, rect, color, display, size })) => {
                     let to_px = |v: f32| (v * place.scale).round() as i32;
@@ -581,13 +740,17 @@ fn main() -> Result<()> {
                         bottom: place.y + to_px(rect[3]),
                     };
                     let mode = match target {
-                        EditTarget::Draft => editor::Mode::Draft,
+                        // Draft mode reports every change, so the bar's pills follow the typing
+                        EditTarget::Draft | EditTarget::Capture => editor::Mode::Draft,
                         EditTarget::Card { .. } => editor::Mode::Multi,
                         EditTarget::Title { .. } | EditTarget::NewSubtask { .. } => editor::Mode::Single,
                     };
                     let is_subtask = matches!(target, EditTarget::NewSubtask { .. });
                     let initial = if is_subtask { "" } else { &text };
                     let mut editor = editor::Editor::open(hwnd, rect, place.scale, initial, (color, theme::DARK.on_card), display, size, mode)?;
+                    if data.capture {
+                        restore_fg = Some(capture_prev);
+                    }
                     if let Some(fg) = restore_fg {
                         editor.set_prev_fg(fg);
                     }
@@ -598,22 +761,30 @@ fn main() -> Result<()> {
                     let _ = tx.send(Cmd::Create(task));
                 }
                 Some(Action::Delete { project_id, task_id }) => {
-                    commit_delete(&mut pending, &mut data, hwnd, &tx);
+                    commit_pending(&mut pending, &mut data, hwnd, &tx);
                     let title = data.cache.tasks.iter().find(|t| t.id == task_id).map(|t| t.title.clone()).unwrap_or_default();
                     data.hide(&task_id);
                     data.toast = Some(format!("Dihapus: {title}"));
-                    pending = Some(PendingDelete { project_id, task_id });
-                    window::undo_timer(hwnd, true);
+                    pending = Some(Pending { project_id, task_id, kind: Undoable::Delete });
+                    window::undo_timer(hwnd, Some(window::UNDO_DELETE_MS));
                     data_changed(&data, &mut list);
                     hover = None;
                     dirty = true;
                 }
                 Some(Action::Undo) => {
                     if let Some(p) = pending.take() {
-                        window::undo_timer(hwnd, false);
+                        window::undo_timer(hwnd, None);
                         data.toast = None;
-                        data.unhide(&p.task_id);
-                        data_changed(&data, &mut list);
+                        match p.kind {
+                            Undoable::Delete => {
+                                data.unhide(&p.task_id);
+                                data_changed(&data, &mut list);
+                            }
+                            Undoable::Done => {
+                                apply(&mut data, &mut list, TaskChange { task_id: p.task_id.clone(), done: Some(false), title: None });
+                                let _ = tx.send(Cmd::SetDone { project_id: p.project_id, task_id: p.task_id, done: false });
+                            }
+                        }
                         hover = None;
                         dirty = true;
                     }
@@ -627,10 +798,21 @@ fn main() -> Result<()> {
 
             if let Some((project_id, task_id, choice)) = snooze_choice {
                 let due = snooze::due_date(choice, &today());
+                lock_size(&mut data, &task_id, None, Some(due.as_deref()), &tx);
                 data.set_due(&task_id, due.clone());
                 data_changed(&data, &mut list);
                 let _ = tx.send(Cmd::SetDue { project_id, task_id, due });
                 hover = None;
+                dirty = true;
+            }
+
+            if close_capture && data.capture {
+                finish_edit(&mut editing, &mut closing, &mut data, &mut list, false, false, hwnd, place.scale, &tx);
+                data.capture = false;
+                capture_text.clear();
+                hover = None;
+                window::set_region(hwnd, &ui::region_rects(false, place.scale, data.panel_h));
+                system::restore_focus(hwnd, capture_prev);
                 dirty = true;
             }
         }
@@ -668,7 +850,10 @@ fn main() -> Result<()> {
         dirty |= dim != data.dim || pinned != data.pinned;
         (data.dim, data.pinned) = (dim, pinned);
 
-        let animating = panel.anim.is_running();
+        // one more frame after a card animation ends, so it lands on the final spot
+        let cards_moving = panel.is_open() && list.iter().any(|f| f.animating());
+        let animating = panel.anim.is_running() || cards_moving || settle;
+        settle = cards_moving;
         if animating || dirty {
             gfx.wait_frame();
             let (v, finished) = panel.anim.tick(Instant::now());
@@ -700,7 +885,7 @@ fn main() -> Result<()> {
 
         // SAFETY: msg is a valid MSG owned by this thread.
         unsafe {
-            if panel.anim.is_running() || dirty {
+            if panel.anim.is_running() || dirty || settle {
                 while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                     if msg.message == WM_QUIT {
                         return Ok(());

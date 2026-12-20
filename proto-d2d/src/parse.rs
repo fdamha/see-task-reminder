@@ -6,6 +6,188 @@ const SHORT_MONTHS_ID: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des",
 ];
 
+/// Tokens the user dismissed (typed but to be kept as plain text).
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Dismiss {
+    pub project: bool,
+    pub date: bool,
+    pub star: bool,
+}
+
+/// What the first quick-add line says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tokens {
+    /// The line without the accepted tokens.
+    pub title: String,
+    /// Index into the `projects` titles given to `parse_line`.
+    pub project: Option<usize>,
+    pub date: Option<ParsedTodoDateToken>,
+    pub starred: bool,
+}
+
+#[derive(Clone, Copy)]
+enum SpanKind {
+    Project,
+    Date,
+    Star,
+}
+
+fn compact_lower(s: &str) -> (String, String) {
+    let lower = s.trim().to_lowercase();
+    let compact: String = lower.chars().filter(|c| !c.is_whitespace()).collect();
+    (lower, compact)
+}
+
+fn match_project_by_tag(raw_tag: &str, projects: &[&str]) -> Option<usize> {
+    let query = raw_tag.trim().to_lowercase();
+    if query.is_empty() || projects.is_empty() {
+        return None;
+    }
+
+    for (i, title) in projects.iter().enumerate() {
+        let (lower, compact) = compact_lower(title);
+        if lower == query || compact == query {
+            return Some(i);
+        }
+    }
+
+    let mut prefix_match = None;
+    let mut prefix_count = 0usize;
+    for (i, title) in projects.iter().enumerate() {
+        let (lower, compact) = compact_lower(title);
+        if lower.starts_with(&query) || compact.starts_with(&query) {
+            prefix_match = Some(i);
+            prefix_count += 1;
+        }
+    }
+    if prefix_count == 1 {
+        return prefix_match;
+    }
+
+    let mut word_match = None;
+    let mut word_count = 0usize;
+    for (i, title) in projects.iter().enumerate() {
+        let lower = title.trim().to_lowercase();
+        if lower.split_whitespace().any(|w| w.starts_with(&query)) {
+            word_match = Some(i);
+            word_count += 1;
+        }
+    }
+    if word_count == 1 {
+        return word_match;
+    }
+
+    None
+}
+
+/// Read trailing `!`, `#category` (trailing or inline) and (when `parse_date`) date tokens.
+pub fn parse_line(line: &str, projects: &[&str], today: &str, parse_date: bool, dismiss: Dismiss) -> Tokens {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return Tokens { title: String::new(), project: None, date: None, starred: false };
+    }
+
+    let mut working = trimmed;
+    let mut project: Option<usize> = None;
+    let mut date: Option<ParsedTodoDateToken> = None;
+    let mut starred = false;
+    let mut spans: Vec<(SpanKind, usize, usize)> = Vec::new();
+
+    for _ in 0..3 {
+        if !starred {
+            if let Some((before, "!", tok_start)) = split_last_token(working) {
+                starred = true;
+                spans.push((SpanKind::Star, tok_start, tok_start + 1));
+                working = before;
+                continue;
+            }
+        }
+
+        if project.is_none() {
+            if let Some((before, word, tok_start)) = split_last_token(working) {
+                if let Some(tag) = word.strip_prefix('#') {
+                    if !tag.is_empty() && !tag.contains('#') {
+                        if let Some(idx) = match_project_by_tag(tag, projects) {
+                            project = Some(idx);
+                            spans.push((SpanKind::Project, tok_start, tok_start + word.len()));
+                            working = before;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+
+        if parse_date && date.is_none() {
+            if let Some(parsed_date) = parse_todo_date_token(working, today) {
+                let end = working.len();
+                let start = end.saturating_sub(parsed_date.raw_token.len());
+                let next_len = working[..start].trim_end().len();
+                date = Some(parsed_date);
+                spans.push((SpanKind::Date, start, end));
+                working = &trimmed[..next_len];
+                continue;
+            }
+        }
+
+        break;
+    }
+
+    // Inline #tag fallback when no trailing project tag matched.
+    if project.is_none() && !projects.is_empty() {
+        let mut idx = 0usize;
+        while let Some(ch) = working[idx..].chars().next() {
+            if ch.is_whitespace() {
+                idx += ch.len_utf8();
+                continue;
+            }
+            let tok_start = idx;
+            while let Some(c) = working[idx..].chars().next() {
+                if c.is_whitespace() {
+                    break;
+                }
+                idx += c.len_utf8();
+            }
+            let tok_end = idx;
+            let raw_token = &working[tok_start..tok_end];
+            if let Some(tag) = raw_token.strip_prefix('#') {
+                if !tag.is_empty() && !tag.contains('#') {
+                    if let Some(proj_idx) = match_project_by_tag(tag, projects) {
+                        let has_rest = !working[..tok_start].trim().is_empty()
+                            || !working[tok_end..].trim().is_empty();
+                        if has_rest {
+                            project = Some(proj_idx);
+                            spans.push((SpanKind::Project, tok_start, tok_end));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    spans.retain(|&(kind, _, _)| match kind {
+        SpanKind::Project => !dismiss.project,
+        SpanKind::Date => !dismiss.date,
+        SpanKind::Star => !dismiss.star,
+    });
+    spans.sort_unstable_by(|a, b| b.1.cmp(&a.1));
+
+    let mut clean = trimmed.to_owned();
+    for (_, start, end) in spans {
+        clean.replace_range(start..end, "");
+    }
+    let collapsed = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    let title = if collapsed.is_empty() { trimmed.to_owned() } else { collapsed };
+
+    Tokens {
+        title,
+        project: if dismiss.project { None } else { project },
+        date: if dismiss.date { None } else { date },
+        starred: if dismiss.star { false } else { starred },
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParsedNote {
     pub title: String,
@@ -290,5 +472,75 @@ mod tests {
         let t = parse_todo_quick_add("Rilis v1\n\n- Build\n* Test\n-\nDeploy\n");
         assert_eq!(t.title, "Rilis v1");
         assert_eq!(t.subtasks, vec!["Build", "Test", "Deploy"]);
+    }
+
+    #[test]
+    fn parse_line_trailing_tokens_any_order() {
+        let projects = ["Kerja", "Daftar Belanja", "Keluarga"];
+        let t = parse_line("Kirim invoice #kerja besok !", &projects, TODAY, true, Dismiss::default());
+        assert_eq!(t.title, "Kirim invoice");
+        assert_eq!(t.project, Some(0));
+        assert_eq!(t.date.as_ref().unwrap().due_date, "2026-12-21");
+        assert!(t.starred);
+
+        let t2 = parse_line("Beli telur ! #belanja lusa", &projects, TODAY, true, Dismiss::default());
+        assert_eq!(t2.title, "Beli telur");
+        assert_eq!(t2.project, Some(1));
+        assert_eq!(t2.date.as_ref().unwrap().due_date, "2026-12-22");
+        assert!(t2.starred);
+    }
+
+    #[test]
+    fn parse_line_inline_and_prefix_and_ambiguous_tags() {
+        let projects = ["Kerja", "Keluarga", "Daftar Belanja"];
+        let inline = parse_line("Rapat #kerja jam 10", &projects, TODAY, true, Dismiss::default());
+        assert_eq!(inline.title, "Rapat jam 10");
+        assert_eq!(inline.project, Some(0));
+
+        let leading = parse_line("#daftarbelanja Beli roti", &projects, TODAY, false, Dismiss::default());
+        assert_eq!(leading.title, "Beli roti");
+        assert_eq!(leading.project, Some(2));
+
+        let ambig = parse_line("Catatan #k", &projects, TODAY, false, Dismiss::default());
+        assert_eq!(ambig.title, "Catatan #k");
+        assert_eq!(ambig.project, None);
+
+        let unique_prefix = parse_line("Catatan #kel", &projects, TODAY, false, Dismiss::default());
+        assert_eq!(unique_prefix.title, "Catatan");
+        assert_eq!(unique_prefix.project, Some(1));
+    }
+
+    #[test]
+    fn parse_line_requires_remaining_title_and_respects_parse_date() {
+        let projects = ["Kerja"];
+        let only_tag = parse_line("#kerja", &projects, TODAY, true, Dismiss::default());
+        assert_eq!(only_tag.title, "#kerja");
+        assert_eq!(only_tag.project, None);
+
+        let only_star = parse_line("!", &projects, TODAY, true, Dismiss::default());
+        assert_eq!(only_star.title, "!");
+        assert!(!only_star.starred);
+
+        let note_mode = parse_line("Ide #kerja besok !", &projects, TODAY, false, Dismiss::default());
+        assert_eq!(note_mode.title, "Ide besok");
+        assert_eq!(note_mode.project, Some(0));
+        assert!(note_mode.date.is_none());
+        assert!(note_mode.starred);
+    }
+
+    #[test]
+    fn parse_line_dismiss_keeps_tokens_in_title() {
+        let projects = ["Kerja"];
+        let d = parse_line(
+            "Kirim laporan #kerja besok !",
+            &projects,
+            TODAY,
+            true,
+            Dismiss { project: true, date: false, star: true },
+        );
+        assert_eq!(d.title, "Kirim laporan #kerja !");
+        assert_eq!(d.project, None);
+        assert_eq!(d.date.as_ref().unwrap().due_date, "2026-12-21");
+        assert!(!d.starred);
     }
 }

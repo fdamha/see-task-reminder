@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use see_core::google_api::{self, UpdateTaskPatch};
 use see_core::google_auth;
-use see_core::models::AppCache;
+use see_core::models::{CardLayout, AppCache};
 use see_core::storage;
 use windows::core::{w, PCWSTR};
 use crate::features::NewTask;
@@ -53,6 +53,9 @@ pub enum Cmd {
         task_id: String,
     },
     Create(NewTask),
+    /// Local UI state only (never sent to Google).
+    SetLayout { tab: String, task_id: String, layout: Option<CardLayout> },
+    SetOrder(Vec<String>),
 }
 
 pub struct Update {
@@ -295,6 +298,23 @@ fn worker_loop(
                         if !handle_write_result(Ok(wr), &mut last_cache, &mut needs_login, &send) {
                             return;
                         }
+                        if let Some(pid) = parent_id.clone().filter(|_| task.starred) {
+                            // newest star wins; the store keeps three
+                            if let Ok(c) = storage::load_cache() {
+                                let mut ids = c.starred_task_ids;
+                                ids.retain(|id| *id != pid);
+                                ids.push(pid);
+                                let drop = ids.len().saturating_sub(3);
+                                ids.drain(..drop);
+                                if let Ok(c) = storage::set_starred_task_ids(ids) {
+                                    let status = format_status(needs_login, false, false, false, queue_len(Some(&c)), failed_len(Some(&c)));
+                                    last_cache = Some(c);
+                                    if !send(last_cache.clone(), status, needs_login) {
+                                        return;
+                                    }
+                                }
+                            }
+                        }
                         if let Some(pid) = parent_id {
                             for sub in task.subtasks {
                                 let sub_res = rt.block_on(google_api::create_task(
@@ -328,6 +348,20 @@ fn worker_loop(
                         if !send_update(last_cache.clone(), status, needs_login, Some(task.raw)) {
                             return;
                         }
+                    }
+                }
+            }
+            Ok(Cmd::SetLayout { tab, task_id, layout }) => {
+                if guard_old_app(&mut last_cache, &mut needs_login, &send) {
+                    if let Ok(c) = storage::set_card_layout(tab, task_id, layout) {
+                        last_cache = Some(c);
+                    }
+                }
+            }
+            Ok(Cmd::SetOrder(order)) => {
+                if guard_old_app(&mut last_cache, &mut needs_login, &send) {
+                    if let Ok(c) = storage::set_bento_layout_state(None, None, Some(order)) {
+                        last_cache = Some(c);
                     }
                 }
             }

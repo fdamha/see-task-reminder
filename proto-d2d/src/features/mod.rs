@@ -11,7 +11,9 @@ use windows::Win32::Graphics::DirectWrite::{
 use crate::data::{Shared, TaskChange};
 use crate::paint;
 use crate::theme::Theme;
+use see_core::models::CardLayout;
 
+mod capture;
 mod cards;
 mod focus;
 mod header;
@@ -31,6 +33,8 @@ pub fn all() -> Vec<Box<dyn Feature>> {
         Box::new(cards::Cards::default()),
         Box::new(toast::Toast::default()),
         Box::new(notch::Notch::default()),
+        // drawn only while `Shared::capture`
+        Box::new(capture::Capture::default()),
     ]
 }
 
@@ -53,6 +57,8 @@ pub enum EditTarget {
     NewSubtask { project_id: String, parent_id: String },
     /// The quick-add draft (multi-line: Shift+Enter).
     Draft,
+    /// The quick-capture bar (one line).
+    Capture,
 }
 
 /// Open the inline editor. `rect` is in window DIPs.
@@ -84,6 +90,10 @@ pub enum Action {
     Snooze { project_id: String, task_id: String },
     /// Show the context menu of a card.
     Menu(MenuRequest),
+    /// Save the size of one card on one tab; `None` = back to automatic.
+    SetLayout { tab: String, task_id: String, layout: Option<CardLayout> },
+    /// Save the card order of the "Semua" tab (top-level task ids).
+    SetOrder(Vec<String>),
 }
 
 /// A right-clicked card: what its menu needs to act.
@@ -96,6 +106,8 @@ pub struct MenuRequest {
     pub edit: EditRequest,
     /// `None` when the card takes no subtask (already done).
     pub add_subtask: Option<EditRequest>,
+    /// Saved size (col_span, row_span) on this tab; `None` = automatic.
+    pub size: Option<(u8, u8)>,
 }
 
 /// A task typed into quick-add.
@@ -109,6 +121,8 @@ pub struct NewTask {
     pub subtasks: Vec<String>,
     /// The text as typed, to give it back if the write is refused.
     pub raw: String,
+    /// Star it ("Fokus hari ini") once created.
+    pub starred: bool,
 }
 
 /// Keys the panel forwards while it has keyboard focus.
@@ -121,6 +135,8 @@ pub enum Key {
     Space,
     Enter,
     Delete,
+    /// Offered to features before Esc closes the panel.
+    Escape,
 }
 
 #[derive(Clone, Copy)]
@@ -197,6 +213,45 @@ pub trait Feature {
 
     /// A task was checked or renamed here (any feature may have caused it).
     fn task_changed(&mut self, _change: &TaskChange) {}
+
+    /// Drawn only while the quick-capture bar is up (`Shared::capture`).
+    fn capture(&self) -> bool {
+        false
+    }
+
+    /// The capture bar just opened; `Some(Action::Edit)` with `EditTarget::Capture`.
+    fn open_capture(&mut self, _prefill: &str, _data: &Shared) -> Option<Action> {
+        None
+    }
+
+    /// True while frames are still needed (an animation is running). Must end.
+    fn animating(&self) -> bool {
+        false
+    }
+
+    /// Enter "Atur Tata Letak" mode.
+    fn start_arrange(&mut self) {}
+
+    /// True while the panel must not auto-close (arrange mode).
+    fn holds_open(&self) -> bool {
+        false
+    }
+
+    /// Left button went down on a `hit` of this feature. `true` = it wants `drag`/`release`
+    /// (and then gets no `click` for this press). Positions are window DIPs.
+    fn press(&mut self, _hit: Hit, _x: f32, _y: f32, _data: &Shared) -> bool {
+        false
+    }
+
+    /// Pointer moved while pressed; `true` = redraw.
+    fn drag(&mut self, _x: f32, _y: f32) -> bool {
+        false
+    }
+
+    /// Button released after `press` returned true.
+    fn release(&mut self, _x: f32, _y: f32, _data: &Shared) -> Option<Action> {
+        None
+    }
 
     fn draw(&mut self, f: &mut Frame, data: &Shared) -> Result<()>;
 

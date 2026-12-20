@@ -66,6 +66,13 @@ impl Anim {
         self.running = true;
     }
 
+    /// Closed at once, no transition.
+    pub fn snap_closed(&mut self) {
+        self.open = false;
+        self.running = false;
+        self.value = 0.0;
+    }
+
     pub fn target_open(&self) -> bool {
         self.open
     }
