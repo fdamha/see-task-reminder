@@ -329,7 +329,18 @@ src/
 
 **Selesai bila:** fitur setara dengan app Tauri, commit idle < 60 MB pada build release, dan pengguna v0.5.0 bisa pindah tanpa kehilangan data.
 
-**Belum diputuskan:** dukungan screen reader (UI Automation), IME (belum diuji), cara update dari v0.5.0, nasib Fase 14.3.
+**Animasi & akses (diputuskan 2026-12-20):**
+* Pengguna See adalah pemilik proyek saja. Dukungan screen reader **tidak dibuat**.
+* Kesetaraan dengan app Tauri (15.4, 15.5) didahulukan; fitur tambahan sesudahnya. Pengecualian, masuk 15.4: ikuti setelan "Efek animasi" Windows, dan tutup lebih cepat daripada buka.
+* Animasi hanya pelengkap: bila bentrok dengan RAM/GPU saat CAD, animasi yang dikorbankan. Commit idle < 60 MB, tanpa blur.
+* Buka panel memakai pegas dengan pantulan sekitar 1,5%, tutup tanpa pantulan. Ditulis sendiri di `anim.rs`, tanpa dependensi.
+* Tombol hanya diterima saat panel fokus, selain hotkey `Alt+Shift+T`. Tanpa hook keyboard global.
+* Panel mengambil fokus hanya bila dibuka lewat `Alt+Shift+T` atau saat mengedit teks (bukan lewat hover); `Esc` mengembalikan fokus ke jendela sebelumnya.
+* Tombol: panah pindah kartu, `Spasi` centang, `Enter` edit, `Esc` tutup, `Ctrl+Z` urungkan hapus. Tanpa baris petunjuk di layar.
+* Buka ±0,25 dtk, tutup ±0,18 dtk, tanpa setelan Normal/Fast. Tutup otomatis tetap 1,5 dtk.
+* "Efek animasi" Windows mati: panel muncul dan hilang langsung, tanpa fade.
+
+**Belum diputuskan:** IME (belum diuji), cara update dari v0.5.0, nasib Fase 14.3.
 
 ---
 
