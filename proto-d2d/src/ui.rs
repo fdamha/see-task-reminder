@@ -10,7 +10,8 @@ use crate::fonts::Fonts;
 use crate::paint::{rgba, rrect};
 use crate::theme::{DARK, LIGHT};
 
-pub const WIN_W: f32 = 378.0; // panel 368 + 10 gap
+pub const BOUNCE: f32 = 6.0;
+pub const WIN_W: f32 = BOUNCE + PANEL_W + 10.0; // bounce 6 + panel 368 + 10 gap = 384
 pub const PANEL_W: f32 = 368.0;
 pub const PANEL_H: f32 = 700.0;
 pub const NOTCH_W: f32 = 22.0;
@@ -38,7 +39,7 @@ pub fn region_rects(open: bool, scale: f32, panel_h: f32) -> Vec<RECT> {
         let ny = notch_top(panel_h);
         return vec![px_rect(WIN_W - NOTCH_W, ny, WIN_W, ny + NOTCH_H, scale)];
     }
-    vec![px_rect(0.0, 0.0, PANEL_W, panel_h, scale)]
+    vec![px_rect(0.0, 0.0, BOUNCE + PANEL_W, panel_h, scale)]
 }
 
 pub fn hit_notch(x: i32, y: i32, scale: f32, panel_h: f32) -> bool {
@@ -61,10 +62,10 @@ pub fn draw(
     hover: Option<Hit>,
     list: &mut [Box<dyn Feature>],
 ) -> Result<Vec<(Hit, [f32; 4])>> {
-    let v = value.clamp(0.0, 1.0);
+    let v = value.max(0.0);
     let t = if data.dark { &DARK } else { &LIGHT };
     let collapsed = v <= 0.0;
-    let px = (1.0 - v) * WIN_W;
+    let px = BOUNCE + (1.0 - v) * (WIN_W - BOUNCE);
     // SAFETY: dc is active between BeginDraw and EndDraw.
     let brush = unsafe { dc.CreateSolidColorBrush(&rgba(t.canvas, 1.0), None)? };
     let mut f = Frame {

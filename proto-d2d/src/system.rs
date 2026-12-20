@@ -18,7 +18,8 @@ use windows::Win32::UI::Shell::SHQueryUserNotificationState;
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, FindWindowW, GetAncestor, GetClassNameW, GetCursorPos,
     GetForegroundWindow, GetWindowThreadProcessId, IsWindow, PostMessageW, SetForegroundWindow,
-    WindowFromPoint, GA_ROOT,
+    SystemParametersInfoW, WindowFromPoint, GA_ROOT, SPI_GETCLIENTAREAANIMATION,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
 };
 
 pub const HOTKEY_ID: i32 = 1;
@@ -161,6 +162,20 @@ pub fn is_display_change(msg: u32, wparam: usize) -> bool {
             | (WM_DPICHANGED_ID, _)
             | (WM_SETTINGCHANGE_ID, SPI_SETWORKAREA_ID)
     )
+}
+
+pub fn animations_enabled() -> bool {
+    let mut enabled: i32 = 1;
+    // SAFETY: enabled is a valid writable 4-byte Win32 BOOL buffer for SPI_GETCLIENTAREAANIMATION.
+    let res = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&mut enabled as *mut i32).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    res.is_err() || enabled != 0
 }
 
 pub fn fullscreen_busy() -> bool {
