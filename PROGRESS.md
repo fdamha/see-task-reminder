@@ -3,9 +3,9 @@
 Update this file at the end of every execution session so the next agent (Antigravity, Claude Code, Codex) resumes without re-discovering state.
 
 ## Current Status
-- **Active Phase:** Phase 14 — focus while editing (`v0.5.1`): 14.1 done, 14.2 waiting for user measurement; current release `v0.5.0`
+- **Active Phase:** Phase 14 — focus while editing (`v0.5.1`): 14.1 and 14.2 done; current release `v0.5.0`
 - **Antislop 4.1.1 review fixes (2026-12-17):** subtask yatim tidak lagi kehilangan notes saat edit judul, toast membungkus 2 baris, kontras banner error Terang (`--tint-danger-deep` #f8d9d4), aria-label tombol sinkron dinamis, banner auth/update punya sinyal status, hit-area klik diperbesar, CSS mati dihapus, `debug_tray_log` hanya build debug, nit Rust. Copy Indonesia sengaja dibiarkan. Laporan: `agent_analysis/2026-12-17_antislop-4-1-1/laporan.md`. Belum dikerjakan: cek sinkron `cacheRef` setelah ganti tema dari tray (butir 9), nit deviasi DESIGN.md.
-- **Next Action:** user visual QA + RAM measurement (14.2, steps below), then decide whether blur stays, then 14.3
+- **Next Action:** user visual QA and decision on keeping blur, then 14.3
 
 ## Environment Check (Last Verified)
 - `git`: installed (`2.56.0`) — repo initialized with `.gitignore` and initial commit (`2bb4709`)
@@ -114,11 +114,11 @@ Update this file at the end of every execution session so the next agent (Antigr
 
 ### Phase 14 — v0.5.1: focus while editing (dim + blur)
 - [x] 14.1 Dim (~45% opacity) + 1.5px blur on other cards while inline editing (card title, subtask title, notes); banners, toast and sync status stay sharp; spec in `DEVELOPMENT.md`
-- [ ] 14.2 Measure release-build RAM (idle / dim only / dim + blur) and record here
-  - Not measured yet (no edit session was run in the real app; do not fill in estimates). Release exes built 2026-12-20: `src-tauri/target/measure/see-task-reminder-blur.exe` and `see-task-reminder-dim.exe` (same code, blur line removed).
-  - Steps: quit the installed See from the tray; run the blur exe, open the panel, wait 30 s, run `powershell -ExecutionPolicy Bypass -File scripts\ukur-ram.ps1` (idle); double-click a card and, while editing, run it again (dim + blur); quit, run the dim exe, repeat while editing (dim only). Record Private working set and total working set:
-  - User ran the script 4 times (2026-12-20), conditions not labelled yet. Total / private WS in MB: 407.0/115.3, 492.5/178.4, 484.4/166.1, 487.4/170.2 (7 processes each).
-  - idle: ____ / dim only: ____ / dim + blur: ____ (MB)
+- [x] 14.2 Measure release-build RAM (idle / dim only / dim + blur) and record here
+  - Measured by user 2026-12-20 with `scripts/ukur-ram.ps1` on `src-tauri/target/measure/` exes (7 processes; labels inferred from the order of the given steps). Private / total working set, MB:
+  - blur exe: idle 148.3 / 437.2, editing (dim + blur) 144.4 / 447.7
+  - dim exe: idle 144.1 / 427.3, editing (dim only) 170.5 / 470.4
+  - Reading: no RAM cost attributable to blur; one sample per condition, run-to-run noise about 25 MB (an earlier unlabelled round gave 115-178 private). GPU load not measured; not confirmed that the editor still had focus while sampling. Idle is far above the 25-40 MB target (measured with the feature inactive).
 - [ ] 14.3 Bump `0.5.1`, push and tag (needs user approval)
 
 ## Handoff Log
