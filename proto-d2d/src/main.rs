@@ -184,6 +184,7 @@ fn main() -> Result<()> {
     window::set_region(hwnd, &ui::region_rects(false, place.scale, data.panel_h));
     window::show(hwnd);
     let mut panel = Panel { hwnd, anim: anim::Anim::new(), behavior: Behavior::new(), prev_focus: None, tx: tx.clone() };
+    panel.anim.set_enabled(system::animations_enabled());
     // a taken hotkey is not fatal: notch and tray still work
     let _ = system::register_hotkey(hwnd);
     system::register_session(hwnd);
@@ -299,6 +300,7 @@ fn main() -> Result<()> {
                     }
                 }
                 window::Event::Display => {
+                    panel.anim.set_enabled(system::animations_enabled());
                     finish_edit(&mut editing, &mut closing, &mut data, &mut list, true, &tx);
                     place = window::placement();
                     data.panel_h = place.panel_h;
@@ -368,6 +370,7 @@ fn main() -> Result<()> {
                     dirty |= list.iter_mut().find_map(|f| f.wheel(y, notches, false)).unwrap_or(false);
                 }
                 window::Event::Paint => {
+                    panel.anim.set_enabled(system::animations_enabled());
                     data.dark = is_dark(&theme_mode);
                     dirty = true;
                 }
