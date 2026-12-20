@@ -47,6 +47,10 @@ pub struct Hit {
 pub enum EditTarget {
     /// Title of one task.
     Title { project_id: String, task_id: String },
+    /// Title and notes of a top-level task (multi-line: first line is the title).
+    Card { project_id: String, task_id: String },
+    /// A new subtask line; Enter adds it and keeps the editor open.
+    NewSubtask { project_id: String, parent_id: String },
     /// The quick-add draft (multi-line: Shift+Enter).
     Draft,
 }
@@ -78,6 +82,20 @@ pub enum Action {
     Undo,
     /// Show the snooze menu for a top-level task.
     Snooze { project_id: String, task_id: String },
+    /// Show the context menu of a card.
+    Menu(MenuRequest),
+}
+
+/// A right-clicked card: what its menu needs to act.
+pub struct MenuRequest {
+    pub project_id: String,
+    pub task_id: String,
+    pub done: bool,
+    /// Text for "Salin Teks".
+    pub copy: String,
+    pub edit: EditRequest,
+    /// `None` when the card takes no subtask (already done).
+    pub add_subtask: Option<EditRequest>,
 }
 
 /// A task typed into quick-add.
@@ -184,6 +202,11 @@ pub trait Feature {
 
     /// `hit` is one this feature registered; `rect` is its area.
     fn click(&mut self, _hit: Hit, _rect: [f32; 4], _data: &Shared) -> Option<Action> {
+        None
+    }
+
+    /// Right click on a `hit` of this feature.
+    fn context(&mut self, _hit: Hit, _data: &Shared) -> Option<Action> {
         None
     }
 

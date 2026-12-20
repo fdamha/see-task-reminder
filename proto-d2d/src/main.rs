@@ -8,6 +8,7 @@ mod features;
 mod fonts;
 mod gfx;
 mod icons;
+mod menu;
 mod paint;
 mod snooze;
 mod sync;
@@ -41,10 +42,35 @@ fn hit_at(hits: &[(Hit, [f32; 4])], (x, y): (i32, i32), value: f32, scale: f32) 
     hits.iter().rev().find(|(_, r)| x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]).copied()
 }
 
+struct SubtaskEditor {
+    rect: RECT,
+    color: u32,
+    display: bool,
+    size: f32,
+}
+
 struct Editing {
     editor: editor::Editor,
     target: EditTarget,
     old: String,
+    next_subtask: Option<SubtaskEditor>,
+}
+
+const MAX_TITLE_CHARS: usize = 1024;
+const MAX_NOTES_CHARS: usize = 8192;
+/// Vertical step (DIPs) when reopening NewSubtask after Enter.
+const SUBTASK_ROW_STEP: f32 = 20.0;
+
+/// Split card editor text into trimmed (title, notes). Returns `None` if the title is empty.
+fn split_card_text(raw: &str) -> Option<(String, String)> {
+    let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
+    let (first, rest) = normalized.split_once('\n').unwrap_or((&normalized, ""));
+    let title: String = first.trim().chars().take(MAX_TITLE_CHARS).collect();
+    if title.is_empty() {
+        return None;
+    }
+    let notes: String = rest.trim().chars().take(MAX_NOTES_CHARS).collect();
+    Some((title, notes))
 }
 
 /// A delete that can still be undone.
@@ -86,9 +112,20 @@ fn apply(data: &mut Shared, list: &mut [Box<dyn Feature>], change: TaskChange) {
 
 /// Close the editor, if open. Returns true when a redraw is needed. The editor window moves to
 /// `closing` and is destroyed after that redraw, so the old title never shows through.
-fn finish_edit(editing: &mut Option<Editing>, closing: &mut Option<editor::Editor>, data: &mut Shared, list: &mut [Box<dyn Feature>], commit: bool, enter: bool, tx: &Sender<Cmd>) -> bool {
+fn finish_edit(
+    editing: &mut Option<Editing>,
+    closing: &mut Option<editor::Editor>,
+    data: &mut Shared,
+    list: &mut [Box<dyn Feature>],
+    commit: bool,
+    enter: bool,
+    hwnd: HWND,
+    scale: f32,
+    tx: &Sender<Cmd>,
+) -> bool {
     let Some(e) = editing.take() else { return false };
     let text = e.editor.text();
+    let prev_fg = e.editor.prev_fg();
     *closing = Some(e.editor);
     match e.target {
         // the draft is kept whatever closed the editor; only Enter sends it
@@ -99,7 +136,55 @@ fn finish_edit(editing: &mut Option<Editing>, closing: &mut Option<editor::Edito
             let title = text.trim();
             if commit && !title.is_empty() && title != e.old {
                 apply(data, list, TaskChange { task_id: task_id.clone(), done: None, title: Some(title.to_owned()) });
-                let _ = tx.send(Cmd::Rename { project_id, task_id, title: title.to_owned() });
+                let _ = tx.send(Cmd::Edit { project_id, task_id, title: Some(title.to_owned()), notes: None });
+            }
+        }
+        EditTarget::Card { project_id, task_id } => {
+            if commit {
+                if let Some((title, notes)) = split_card_text(&text) {
+                    let (old_title, old_notes) = split_card_text(&e.old).unwrap_or_default();
+                    let title_patch = (title != old_title).then_some(title);
+                    let notes_patch = (notes != old_notes).then_some(notes);
+                    if title_patch.is_some() || notes_patch.is_some() {
+                        data.set_card(&task_id, title_patch.as_deref(), notes_patch.as_deref());
+                        data_changed(data, list);
+                        let _ = tx.send(Cmd::Edit { project_id, task_id, title: title_patch, notes: notes_patch });
+                    }
+                }
+            }
+        }
+        EditTarget::NewSubtask { project_id, parent_id } => {
+            let text = text.replace(['\r', '\n'], " ");
+            let title = text.trim();
+            if commit && enter && !title.is_empty() {
+                let _ = tx.send(Cmd::AddSubtask {
+                    project_id: project_id.clone(),
+                    parent_id: parent_id.clone(),
+                    title: title.to_owned(),
+                });
+                if let Some(mut next) = e.next_subtask {
+                    let step = (SUBTASK_ROW_STEP * scale).round() as i32;
+                    next.rect.top += step;
+                    next.rect.bottom += step;
+                    if let Ok(mut editor) = editor::Editor::open(
+                        hwnd,
+                        next.rect,
+                        scale,
+                        "",
+                        (next.color, theme::DARK.on_card),
+                        next.display,
+                        next.size,
+                        editor::Mode::Single,
+                    ) {
+                        editor.set_prev_fg(prev_fg);
+                        *editing = Some(Editing {
+                            editor,
+                            target: EditTarget::NewSubtask { project_id, parent_id },
+                            old: String::new(),
+                            next_subtask: Some(next),
+                        });
+                    }
+                }
             }
         }
     }
@@ -233,8 +318,15 @@ fn main() -> Result<()> {
     loop {
         for event in window::take_events() {
             // anything that moves or re-targets the panel ends the edit first
-            if matches!(event, window::Event::Click { .. } | window::Event::Toggle | window::Event::Wheel { .. } | window::Event::Key(_)) {
-                dirty |= finish_edit(&mut editing, &mut closing, &mut data, &mut list, true, false, &tx);
+            if matches!(
+                event,
+                window::Event::Click { .. }
+                    | window::Event::RClick { .. }
+                    | window::Event::Toggle
+                    | window::Event::Wheel { .. }
+                    | window::Event::Key(_)
+            ) {
+                dirty |= finish_edit(&mut editing, &mut closing, &mut data, &mut list, true, false, hwnd, place.scale, &tx);
             }
             // what a click or key asked for, carried out after the match
             let mut action: Option<Action> = None;
@@ -249,6 +341,12 @@ fn main() -> Result<()> {
                         action = list[hit.owner].click(hit, r, &data);
                     }
                 }
+                window::Event::RClick { x, y } if panel.is_open() => {
+                    if let Some((hit, _)) = hit_at(&hits, (x, y), value, place.scale) {
+                        action = list[hit.owner].context(hit, &data);
+                    }
+                }
+                window::Event::RClick { .. } => {}
                 window::Event::Key(key) if panel.is_open() && value >= 1.0 => {
                     if let Some(a) = list.iter_mut().find_map(|f| f.key(key, &data)) {
                         action = a;
@@ -292,7 +390,7 @@ fn main() -> Result<()> {
                     let (inside, down) = window::pointer_state(hwnd);
                     let down = down && !system::taskbar_under_cursor();
                     if panel.behavior.tick(Instant::now(), inside, down, editing.is_some()) {
-                        finish_edit(&mut editing, &mut closing, &mut data, &mut list, true, false, &tx);
+                        finish_edit(&mut editing, &mut closing, &mut data, &mut list, true, false, hwnd, place.scale, &tx);
                         panel.close(inside || !down);
                         dirty = true;
                     }
@@ -321,7 +419,7 @@ fn main() -> Result<()> {
                 }
                 window::Event::Display => {
                     panel.anim.set_enabled(system::animations_enabled());
-                    finish_edit(&mut editing, &mut closing, &mut data, &mut list, true, false, &tx);
+                    finish_edit(&mut editing, &mut closing, &mut data, &mut list, true, false, hwnd, place.scale, &tx);
                     place = window::placement();
                     data.panel_h = place.panel_h;
                     window::place(hwnd, &place);
@@ -406,12 +504,49 @@ fn main() -> Result<()> {
                 // handled below
                 window::Event::Data => {}
                 window::Event::EditDone { commit, enter } => {
-                    dirty |= finish_edit(&mut editing, &mut closing, &mut data, &mut list, commit, enter, &tx);
+                    dirty |= finish_edit(&mut editing, &mut closing, &mut data, &mut list, commit, enter, hwnd, place.scale, &tx);
                 }
             }
 
+            let mut snooze_choice: Option<(String, String, snooze::Choice)> = None;
+            let mut restore_fg: Option<HWND> = None;
+            let action = match action {
+                Some(Action::Menu(req)) => {
+                    let (pick, prev_fg) = menu::card(hwnd, req.done, req.add_subtask.is_some());
+                    match pick {
+                        Some(menu::Pick::ToggleDone) => Some(Action::SetDone {
+                            project_id: req.project_id,
+                            task_id: req.task_id,
+                            done: !req.done,
+                        }),
+                        Some(menu::Pick::Edit) => {
+                            restore_fg = Some(prev_fg);
+                            Some(Action::Edit(req.edit))
+                        }
+                        Some(menu::Pick::AddSubtask) => {
+                            restore_fg = req.add_subtask.as_ref().map(|_| prev_fg);
+                            req.add_subtask.map(Action::Edit)
+                        }
+                        Some(menu::Pick::Snooze(choice)) => {
+                            snooze_choice = Some((req.project_id, req.task_id, choice));
+                            None
+                        }
+                        Some(menu::Pick::Copy) => {
+                            menu::copy(hwnd, &req.copy);
+                            None
+                        }
+                        Some(menu::Pick::Delete) => Some(Action::Delete {
+                            project_id: req.project_id,
+                            task_id: req.task_id,
+                        }),
+                        None => None,
+                    }
+                }
+                other => other,
+            };
+
             match action {
-                None => {}
+                None | Some(Action::Menu(_)) => {}
                 Some(Action::Sync) => {
                     let _ = tx.send(if needs_login { Cmd::Login } else { Cmd::Sync });
                 }
@@ -445,9 +580,19 @@ fn main() -> Result<()> {
                         right: place.x + to_px(rect[2]),
                         bottom: place.y + to_px(rect[3]),
                     };
-                    let multi = matches!(target, EditTarget::Draft);
-                    let editor = editor::Editor::open(hwnd, rect, place.scale, &text, (color, theme::DARK.on_card), display, size, multi)?;
-                    editing = Some(Editing { editor, target, old: text });
+                    let mode = match target {
+                        EditTarget::Draft => editor::Mode::Draft,
+                        EditTarget::Card { .. } => editor::Mode::Multi,
+                        EditTarget::Title { .. } | EditTarget::NewSubtask { .. } => editor::Mode::Single,
+                    };
+                    let is_subtask = matches!(target, EditTarget::NewSubtask { .. });
+                    let initial = if is_subtask { "" } else { &text };
+                    let mut editor = editor::Editor::open(hwnd, rect, place.scale, initial, (color, theme::DARK.on_card), display, size, mode)?;
+                    if let Some(fg) = restore_fg {
+                        editor.set_prev_fg(fg);
+                    }
+                    let next_subtask = is_subtask.then_some(SubtaskEditor { rect, color, display, size });
+                    editing = Some(Editing { editor, target, old: text, next_subtask });
                 }
                 Some(Action::Add(task)) => {
                     let _ = tx.send(Cmd::Create(task));
@@ -475,19 +620,23 @@ fn main() -> Result<()> {
                 }
                 Some(Action::Snooze { project_id, task_id }) => {
                     if let Some(choice) = snooze::menu(hwnd) {
-                        let due = snooze::due_date(choice, &today());
-                        data.set_due(&task_id, due.clone());
-                        data_changed(&data, &mut list);
-                        let _ = tx.send(Cmd::SetDue { project_id, task_id, due });
-                        hover = None;
-                        dirty = true;
+                        snooze_choice = Some((project_id, task_id, choice));
                     }
                 }
             }
+
+            if let Some((project_id, task_id, choice)) = snooze_choice {
+                let due = snooze::due_date(choice, &today());
+                data.set_due(&task_id, due.clone());
+                data_changed(&data, &mut list);
+                let _ = tx.send(Cmd::SetDue { project_id, task_id, due });
+                hover = None;
+                dirty = true;
+            }
         }
 
-        // Data updates wait while the editor is open.
-        if editing.is_none() {
+        // Data updates wait while editing, except during NewSubtask so added subtasks appear live.
+        if editing.as_ref().is_none_or(|e| matches!(e.target, EditTarget::NewSubtask { .. })) {
             for update in rx.try_iter() {
                 if let Some(cache) = update.cache {
                     theme_mode = cache.theme_mode.clone();
@@ -567,5 +716,27 @@ fn main() -> Result<()> {
                 DispatchMessageW(&msg);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{split_card_text, MAX_NOTES_CHARS, MAX_TITLE_CHARS};
+
+    #[test]
+    fn split_card_title_and_notes() {
+        assert_eq!(split_card_text("  Judul  "), Some(("Judul".into(), String::new())));
+        assert_eq!(
+            split_card_text("Judul\r\n Baris 1 \rBaris 2  "),
+            Some(("Judul".into(), "Baris 1 \nBaris 2".into()))
+        );
+        assert_eq!(split_card_text("   \nCatatan"), None);
+        assert_eq!(split_card_text(""), None);
+
+        let long_title = "a".repeat(MAX_TITLE_CHARS + 50);
+        let long_notes = "b".repeat(MAX_NOTES_CHARS + 50);
+        let (title, notes) = split_card_text(&format!("{long_title}\n{long_notes}")).unwrap();
+        assert_eq!(title.chars().count(), MAX_TITLE_CHARS);
+        assert_eq!(notes.chars().count(), MAX_NOTES_CHARS);
     }
 }

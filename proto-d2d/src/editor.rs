@@ -37,6 +37,15 @@ const fn rgb(hex: u32) -> COLORREF {
     COLORREF((b << 16) | (g << 8) | r)
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Mode {
+    Single,
+    /// Multi-line (Shift+Enter), grows downward.
+    Multi,
+    /// Quick-add draft: multi-line, reports EditChanged, grows upward.
+    Draft,
+}
+
 struct State {
     owner: HWND,
     done: Cell<bool>,
@@ -45,8 +54,7 @@ struct State {
     /// Height of the covered title and of one text line.
     min_h: i32,
     line_h: i32,
-    /// Quick-add draft: multi-line, reports changes, grows upward from `bottom`.
-    draft: bool,
+    mode: Mode,
     left: i32,
     bottom: i32,
 }
@@ -57,7 +65,7 @@ fn fit(edit: HWND, state: &State) {
     unsafe {
         let lines = SendMessageW(edit, EM_GETLINECOUNT, None, None).0.max(1) as i32;
         let h = (lines * state.line_h).max(state.min_h);
-        let _ = if state.draft {
+        let _ = if state.mode == Mode::Draft {
             SetWindowPos(state.popup, None, state.left, state.bottom - h, state.width, h, SWP_NOZORDER | SWP_NOACTIVATE)
         } else {
             SetWindowPos(state.popup, None, 0, 0, state.width, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
@@ -78,8 +86,8 @@ impl Editor {
     /// `rect` is in screen pixels. Takes keyboard focus, text preselected.
     /// Enter / losing activation -> Event::EditDone { commit: true }, Esc -> false,
     /// queued with crate::window::push_event(owner, ..). `enter` tells Enter apart from blur.
-    /// With `draft`, Shift+Enter is a new line and typing queues Event::EditChanged.
-    pub fn open(owner: HWND, rect: RECT, scale: f32, text: &str, (bg, fg): (u32, u32), display: bool, size: f32, draft: bool) -> Result<Editor> {
+    /// With `Mode::Multi` / `Mode::Draft`, Shift+Enter is a new line; `Mode::Draft` also grows upward and queues Event::EditChanged.
+    pub fn open(owner: HWND, rect: RECT, scale: f32, text: &str, (bg, fg): (u32, u32), display: bool, size: f32, mode: Mode) -> Result<Editor> {
         static INIT: Once = Once::new();
         INIT.call_once(|| {
             // SAFETY: loads system RichEdit library once for the process lifetime.
@@ -168,7 +176,7 @@ impl Editor {
         // SAFETY: edit is a valid RICHEDIT50W control on this thread; pointers stay alive for each SendMessageW.
         unsafe {
             SendMessageW(edit, EM_SETTEXTMODE, Some(WPARAM(TM_PLAINTEXT.0 as usize)), Some(LPARAM(0)));
-            SendMessageW(edit, EM_EXLIMITTEXT, Some(WPARAM(0)), Some(LPARAM(if draft { MAX_DRAFT_CHARS } else { MAX_CHARS })));
+            SendMessageW(edit, EM_EXLIMITTEXT, Some(WPARAM(0)), Some(LPARAM(if mode != Mode::Single { MAX_DRAFT_CHARS } else { MAX_CHARS })));
             SendMessageW(edit, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
             SendMessageW(edit, EM_SETBKGNDCOLOR, Some(WPARAM(0)), Some(LPARAM(rgb(bg).0 as isize)));
             SendMessageW(
@@ -179,7 +187,10 @@ impl Editor {
             );
             SendMessageW(edit, WM_SETTEXT, Some(WPARAM(0)), Some(LPARAM(initial.as_ptr() as isize)));
             SendMessageW(edit, EM_SETMARGINS, Some(WPARAM(3)), Some(LPARAM(0)));
-            SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+            // title + notes: caret at the end, so typing cannot wipe both
+            let start = if mode == Mode::Multi { i32::MAX as usize } else { 0 };
+            let end = if mode == Mode::Multi { i32::MAX as isize } else { -1 };
+            SendMessageW(edit, EM_SETSEL, Some(WPARAM(start)), Some(LPARAM(end)));
         }
         let mut state = Box::new(State {
             owner,
@@ -188,7 +199,7 @@ impl Editor {
             width: w,
             min_h: h,
             line_h: line_h.max(1),
-            draft,
+            mode,
             left: rect.left,
             bottom: rect.bottom,
         });
@@ -216,6 +227,14 @@ impl Editor {
         }
 
         Ok(Editor { popup, edit, font, prev_fg, state })
+    }
+
+    pub fn prev_fg(&self) -> HWND {
+        self.prev_fg
+    }
+
+    pub fn set_prev_fg(&mut self, hwnd: HWND) {
+        self.prev_fg = hwnd;
     }
 
     pub fn text(&self) -> String {
@@ -311,10 +330,10 @@ fn finish(ref_data: usize, commit: bool, enter: bool) {
     }
 }
 
-/// Enter pressed now means a new line (Shift+Enter in the draft).
+/// Enter pressed now means a new line (Shift+Enter in multi-line modes).
 fn newline(ref_data: usize) -> bool {
     // SAFETY: as in finish(); GetKeyState has no preconditions.
-    unsafe { (*(ref_data as *const State)).draft && GetKeyState(VK_SHIFT.0 as i32) < 0 }
+    unsafe { (*(ref_data as *const State)).mode != Mode::Single && GetKeyState(VK_SHIFT.0 as i32) < 0 }
 }
 
 unsafe extern "system" fn subclass_proc(
@@ -351,7 +370,7 @@ unsafe extern "system" fn subclass_proc(
                 let r = DefSubclassProc(hwnd, msg, wparam, lparam);
                 let state = &*(ref_data as *const State);
                 fit(hwnd, state);
-                if state.draft && !state.done.get() {
+                if state.mode == Mode::Draft && !state.done.get() {
                     push_event(state.owner, Event::EditChanged);
                 }
                 r

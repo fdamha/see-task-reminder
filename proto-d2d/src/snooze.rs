@@ -16,7 +16,7 @@ pub enum Choice {
     NoDate,
 }
 
-const ITEMS: [(Choice, PCWSTR); 4] = [
+pub const ITEMS: [(Choice, PCWSTR); 4] = [
     (Choice::Today, w!("Hari ini")),
     (Choice::Tomorrow, w!("Besok")),
     (Choice::NextMonday, w!("Senin depan")),

@@ -102,6 +102,19 @@ impl Shared {
         self.compute_stats();
     }
 
+    pub fn set_card(&mut self, task_id: &str, title: Option<&str>, notes: Option<&str>) {
+        for c in [&mut self.source, &mut self.cache] {
+            if let Some(t) = c.tasks.iter_mut().find(|t| t.id == task_id) {
+                if let Some(title) = title {
+                    t.title = title.to_owned();
+                }
+                if let Some(notes) = notes {
+                    t.notes = (!notes.is_empty()).then(|| notes.to_owned());
+                }
+            }
+        }
+    }
+
     fn refresh(&mut self) {
         self.cache = self.source.clone();
         let hidden = &self.hidden;

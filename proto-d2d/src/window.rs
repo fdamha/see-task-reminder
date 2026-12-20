@@ -54,6 +54,8 @@ pub struct Placement { pub x: i32, pub y: i32, pub w: i32, pub h: i32, pub scale
 
 pub enum Event {
     Click { x: i32, y: i32 },
+    /// Right button released, client pixels.
+    RClick { x: i32, y: i32 },
     /// Pointer moved, client pixels.
     Move { x: i32, y: i32 },
     /// Pointer left the window.
@@ -314,6 +316,12 @@ unsafe extern "system" fn wndproc(
             let x = (lparam.0 & 0xFFFF) as i16 as i32;
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
             push_event(hwnd, Event::Click { x, y });
+            LRESULT(0)
+        }
+        windows::Win32::UI::WindowsAndMessaging::WM_RBUTTONUP => {
+            let x = (lparam.0 & 0xFFFF) as i16 as i32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+            push_event(hwnd, Event::RClick { x, y });
             LRESULT(0)
         }
         WM_MOUSEMOVE => {

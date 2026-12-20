@@ -32,9 +32,15 @@ pub enum Cmd {
         task_id: String,
         done: bool,
     },
-    Rename {
+    Edit {
         project_id: String,
         task_id: String,
+        title: Option<String>,
+        notes: Option<String>,
+    },
+    AddSubtask {
+        project_id: String,
+        parent_id: String,
         title: String,
     },
     SetDue {
@@ -166,20 +172,40 @@ fn worker_loop(
                     return;
                 }
             }
-            Ok(Cmd::Rename {
+            Ok(Cmd::Edit {
                 project_id,
                 task_id,
                 title,
+                notes,
             }) => {
                 if !guard_old_app(&mut last_cache, &mut needs_login, &send) {
                     continue;
                 }
                 let patch = UpdateTaskPatch {
-                    title: Some(title),
-                    notes: None,
+                    title,
+                    notes,
                     due: None,
                 };
                 let res = rt.block_on(google_api::update_task(project_id, task_id, patch));
+                if !handle_write_result(res, &mut last_cache, &mut needs_login, &send) {
+                    return;
+                }
+            }
+            Ok(Cmd::AddSubtask {
+                project_id,
+                parent_id,
+                title,
+            }) => {
+                if !guard_old_app(&mut last_cache, &mut needs_login, &send) {
+                    continue;
+                }
+                let res = rt.block_on(google_api::create_task(
+                    project_id,
+                    title,
+                    None,
+                    None,
+                    Some(parent_id),
+                ));
                 if !handle_write_result(res, &mut last_cache, &mut needs_login, &send) {
                     return;
                 }

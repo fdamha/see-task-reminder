@@ -41,6 +41,27 @@ pub struct Card {
     pub days_left: Option<u32>,
 }
 
+pub fn card_copy_text(card: &Card) -> String {
+    let mut out = card.title.clone();
+    if !card.notes.is_empty() {
+        out.push('\n');
+        out.push_str(&card.notes);
+    }
+    for sub in &card.subs {
+        out.push_str("\n- ");
+        out.push_str(&sub.title);
+    }
+    out
+}
+
+pub fn card_edit_text(card: &Card) -> String {
+    if card.notes.is_empty() {
+        card.title.clone()
+    } else {
+        format!("{}\n{}", card.title, card.notes)
+    }
+}
+
 pub fn apply_task_change(cards: &mut [Card], change: &TaskChange) {
     for c in cards {
         if c.id == change.task_id {
@@ -410,5 +431,39 @@ mod tests {
         assert!(d.select_tab("p1"));
         cards.tab_changed(&d);
         assert!(!cards.cards.iter().any(|c| c.id == "t1"));
+    }
+
+    #[test]
+    fn copy_and_edit_text() {
+        let mut c = Card {
+            id: "t1".into(),
+            project_id: "p1".into(),
+            label: "Kerja".into(),
+            color: 0xf4d18c,
+            title: "Judul".into(),
+            notes: String::new(),
+            done: false,
+            is_note: false,
+            due: None,
+            subs: Vec::new(),
+            starred: false,
+            col_span: 1,
+            row_span: 1,
+            days_left: None,
+        };
+        assert_eq!(card_edit_text(&c), "Judul");
+        assert_eq!(card_copy_text(&c), "Judul");
+
+        c.notes = "Catatan".into();
+        assert_eq!(card_edit_text(&c), "Judul\nCatatan");
+        assert_eq!(card_copy_text(&c), "Judul\nCatatan");
+
+        c.subs.push(Sub { id: "s1".into(), title: "Sub A".into(), done: false });
+        c.subs.push(Sub { id: "s2".into(), title: "Sub B".into(), done: true });
+        assert_eq!(card_edit_text(&c), "Judul\nCatatan");
+        assert_eq!(card_copy_text(&c), "Judul\nCatatan\n- Sub A\n- Sub B");
+
+        c.notes.clear();
+        assert_eq!(card_copy_text(&c), "Judul\n- Sub A\n- Sub B");
     }
 }
