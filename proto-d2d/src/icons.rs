@@ -11,6 +11,7 @@ use windows_numerics::{Matrix3x2, Vector2};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
     Note,
+    Pin,
     Plus,
     Refresh,
     Warning,
@@ -29,6 +30,7 @@ pub enum Icon {
 fn path_data(icon: Icon) -> &'static str {
     match icon {
         Icon::Note => "M3 1h7l3 3v11H3V1zm6.5 1.5V5H12L9.5 2.5zM5 7v1.5h6V7H5zm0 3v1.5h4V10H5z",
+        Icon::Pin => "M5 1h6v1.5L10 3v4l2.5 2.5V11H9v4l-1 1-1-1v-4H3.5V9.5L6 7V3L5 2.5z",
         Icon::Plus => "M7 2h2v5h5v2H9v5H7V9H2V7h5V2z",
         Icon::Refresh => "M8 2a6 6 0 0 1 5.2 3H11v2h5V2h-2v1.8A8 8 0 0 0 0 8h2a6 6 0 0 1 6-6zm6 6a6 6 0 0 1-11.2 3H5V9H0v5h2v-1.8A8 8 0 0 0 16 8h-2z",
         Icon::Warning => "M8.86 1.5a1 1 0 0 0-1.72 0L1.14 12.5a1 1 0 0 0 .86 1.5h12a1 1 0 0 0 .86-1.5L8.86 1.5zM8 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 8 5zm0 7.25a.875.875 0 1 0 0-1.75.875.875 0 0 0 0 1.75z",

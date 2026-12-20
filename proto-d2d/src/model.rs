@@ -70,6 +70,7 @@ pub struct Tab {
 pub enum Hit {
     Sync,
     Close,
+    Pin,
     Tab(usize),
     Card(usize),
     Check(usize),
@@ -91,6 +92,10 @@ pub struct Model {
     pub hover: Option<Hit>,
     pub status: String,
     pub dark: bool,
+    /// Window state the drawing needs: pin button, dimmed notch, panel height (DIPs).
+    pub pinned: bool,
+    pub dim: bool,
+    pub panel_h: f32,
     pub done_today: usize,
     pub open_count: usize,
     pub urgency: Urgency,
@@ -117,6 +122,9 @@ impl Model {
             hover: None,
             status: String::new(),
             dark: true,
+            pinned: false,
+            dim: false,
+            panel_h: crate::ui::PANEL_H,
             done_today: 0,
             open_count: 0,
             urgency: Urgency::None,
