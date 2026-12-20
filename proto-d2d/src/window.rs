@@ -17,7 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassExW,
     ShowWindow, SystemParametersInfoW, IDC_ARROW, MA_NOACTIVATE, SPI_GETWORKAREA,
     SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_APP, WM_DESTROY, WM_ERASEBKGND,
-    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_PAINT, WM_RBUTTONUP,
+    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_PAINT, WM_RBUTTONUP, WM_SETTINGCHANGE,
     WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_POPUP,
 };
@@ -68,7 +68,7 @@ pub fn push_event(hwnd: HWND, event: Event) {
 
 /// Make the process per-monitor-v2 DPI aware, then place the window flush to the
 /// right edge of the primary work area, vertically centered.
-/// Size = (ui::NOTCH_W + ui::PANEL_W) x ui::PANEL_H scaled, height clamped to the work area.
+/// Size = ui::WIN_W x ui::PANEL_H scaled, height clamped to the work area.
 pub fn placement() -> Placement {
     // SAFETY: sets process-wide DPI awareness before any window is created.
     unsafe {
@@ -94,7 +94,7 @@ pub fn placement() -> Placement {
         );
     }
 
-    let w = ((ui::NOTCH_W + ui::PANEL_W) * scale).round() as i32;
+    let w = (ui::WIN_W * scale).round() as i32;
     let work_h = (work.bottom - work.top).max(1);
     let h = ((ui::PANEL_H * scale).round() as i32).min(work_h);
     let x = work.right - w;
@@ -255,6 +255,11 @@ unsafe extern "system" fn wndproc(
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
+        // Windows light/dark switch: repaint and re-read the theme.
+        WM_SETTINGCHANGE => {
+            push_event(hwnd, Event::Paint);
+            LRESULT(0)
+        }
         WM_DESTROY => {
             // SAFETY: signals the thread's message loop to exit.
             unsafe { PostQuitMessage(0) };

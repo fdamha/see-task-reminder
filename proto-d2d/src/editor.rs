@@ -18,7 +18,7 @@ use windows::Win32::UI::Controls::EM_SETSEL;
 use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VIRTUAL_KEY, VK_ESCAPE, VK_RETURN};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, RegisterClassExW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, MoveWindow, RegisterClassExW,
     SendMessageW, SetForegroundWindow, ShowWindow, ES_AUTOHSCROLL, SW_SHOW, WM_CHAR, WM_GETTEXT,
     WM_GETTEXTLENGTH, WM_KEYDOWN, WM_KILLFOCUS, WM_SETFONT, WM_SETTEXT, WNDCLASSEXW, WS_CHILD,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
@@ -34,9 +34,6 @@ const fn rgb(hex: u32) -> COLORREF {
     let (r, g, b) = ((hex >> 16) & 0xFF, (hex >> 8) & 0xFF, hex & 0xFF);
     COLORREF((b << 16) | (g << 8) | r)
 }
-
-const BG: COLORREF = rgb(0x1B1D24);
-const FG: COLORREF = rgb(0xF4F4F5);
 
 struct State {
     owner: HWND,
@@ -55,7 +52,7 @@ impl Editor {
     /// `rect` is in screen pixels. Takes keyboard focus, text preselected.
     /// Enter / losing activation -> Event::EditDone { commit: true }, Esc -> false,
     /// queued with crate::window::push_event(owner, ..).
-    pub fn open(owner: HWND, rect: RECT, scale: f32, text: &str) -> Result<Editor> {
+    pub fn open(owner: HWND, rect: RECT, scale: f32, text: &str, (bg, fg): (u32, u32)) -> Result<Editor> {
         static INIT: Once = Once::new();
         INIT.call_once(|| {
             // SAFETY: loads system RichEdit library once for the process lifetime.
@@ -100,8 +97,10 @@ impl Editor {
         // SAFETY: lf is fully initialized on the stack; font is destroyed on error or in Drop.
         let font = unsafe { CreateFontIndirectW(&lf) };
         let line_h = measure_line_height(popup, font, h);
-        let top = ((h - line_h) / 2).max(0);
         let edit_h = line_h.min(h).max(1);
+        // Shrink the popup to one text line so only the card-colored edit shows.
+        // SAFETY: popup is a valid window created above on this thread.
+        let _ = unsafe { MoveWindow(popup, rect.left, rect.top + ((h - edit_h) / 2).max(0), w, edit_h, false) };
 
         let edit_style = WS_CHILD | WS_VISIBLE | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(ES_AUTOHSCROLL as u32);
         // SAFETY: Msftedit.dll was loaded; popup is a valid parent window on this thread.
@@ -112,7 +111,7 @@ impl Editor {
                 PCWSTR::null(),
                 edit_style,
                 0,
-                top,
+                0,
                 w,
                 edit_h,
                 Some(popup),
@@ -137,7 +136,7 @@ impl Editor {
         let cf = CHARFORMATW {
             cbSize: std::mem::size_of::<CHARFORMATW>() as u32,
             dwMask: CFM_COLOR,
-            crTextColor: FG,
+            crTextColor: rgb(fg),
             ..Default::default()
         };
         let initial = HSTRING::from(text);
@@ -146,7 +145,7 @@ impl Editor {
             SendMessageW(edit, EM_SETTEXTMODE, Some(WPARAM(TM_PLAINTEXT.0 as usize)), Some(LPARAM(0)));
             SendMessageW(edit, EM_EXLIMITTEXT, Some(WPARAM(0)), Some(LPARAM(MAX_CHARS)));
             SendMessageW(edit, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
-            SendMessageW(edit, EM_SETBKGNDCOLOR, Some(WPARAM(0)), Some(LPARAM(BG.0 as isize)));
+            SendMessageW(edit, EM_SETBKGNDCOLOR, Some(WPARAM(0)), Some(LPARAM(rgb(bg).0 as isize)));
             SendMessageW(
                 edit,
                 EM_SETCHARFORMAT,
@@ -224,7 +223,7 @@ fn ensure_popup_class(hinstance: HINSTANCE) -> Result<()> {
     let mut err = None;
     REGISTERED.call_once(|| {
         // SAFETY: creates a process-lifetime dark background brush for the popup class.
-        let brush = unsafe { CreateSolidBrush(BG) };
+        let brush = unsafe { CreateSolidBrush(rgb(0)) };
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(popup_proc),

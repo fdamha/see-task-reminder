@@ -595,6 +595,7 @@ dependencies = [
 name = "proto-d2d"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "see-core",
  "tokio",
  "windows",
