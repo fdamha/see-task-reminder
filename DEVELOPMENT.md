@@ -1,6 +1,8 @@
 # Spesifikasi & Peta Jalan Proyek: Windows Edge-Docked Task Sidebar
 
 > **Status Terkini:** Fase 1–11 selesai, versi saat ini `v0.5.0`. Fase 12 (subtask & keterangan) dan Fase 13 (relayout, tema, animasi) selesai — lihat [`PROGRESS.md`](PROGRESS.md) untuk daftar centang detail & catatan langkah manual opsional.
+>
+> **Keputusan 2026-12-20:** UI pindah dari Tauri/WebView2 ke native Direct2D (lihat Fase 15). Bagian 1–4 masih menggambarkan app Tauri dan tetap menjadi acuan perilaku yang harus ditiru.
 
 ## 1. Ringkasan Konsep & Arsitektur
 * **Tujuan Utama:** Aplikasi pendamping di Windows yang tersembunyi di tepi layar (*edge-docked sidebar*) untuk mengatasi kebiasaan lupa tugas harian tanpa memakan ruang layar kerja.
@@ -300,11 +302,35 @@ src/
 
 ---
 
+### Fase 15: Pindah ke Native Direct2D — *(Diputuskan 2026-12-20)*
+*Alasan: commit memori idle app Tauri 152 MB (hampir semua WebView2). Prototipe `proto-d2d/` (20 kartu, centang, scroll, edit judul) terukur commit 10–13 MB dan CPU 0 saat diam; angka itu lantai, bukan perkiraan app lengkap.*
+
+**Keputusan:**
+1. Rust + crate `windows`, Direct2D + DirectWrite + DirectComposition. Tanpa web view dan tanpa toolkit UI.
+2. Input teks memakai RichEdit di popup kecil yang bisa fokus, bukan editor buatan sendiri.
+3. Tampilan meniru versi WebView sedekat mungkin; identik per piksel tidak dijanjikan.
+4. App Tauri tetap yang dirilis (hanya perbaikan bug) sampai versi native setara.
+5. Logika Google, penyimpanan, dan antrean offline di `src-tauri/src/` dipakai ulang dengan melepas ketergantungan `tauri::`. Lokasi data tetap `%APPDATA%\SeeTaskReminder\`.
+
+**Urutan (usulan, boleh diubah di sesi diskusi):**
+* **15.1** Struktur crate dan inti yang dipakai ulang (models, storage, auth, API).
+* **15.2** Data Google asli + antrean offline pada UI sederhana.
+* **15.3** Tampilan meniru app: notch + fillet, bento, ikon, warna kartu, tema gelap/terang.
+* **15.4** Perilaku jendela: hover-peek, pin, auto-close, hotkey, tray, single instance, fokus CAD, sleep/unlock, Mode Fokus, DPI dan multi-monitor.
+* **15.5** Interaksi: Quick-Add, Quick Capture, subtask, keterangan, snooze, hapus/Undo, menu konteks, atur tata letak, animasi.
+* **15.6** Installer dan jalur update dari v0.5.0 (auto-updater Tauri).
+
+**Selesai bila:** fitur setara dengan app Tauri, commit idle < 60 MB pada build release, dan pengguna v0.5.0 bisa pindah tanpa kehilangan data.
+
+**Belum diputuskan:** dukungan screen reader (UI Automation), IME (belum diuji), cara update dari v0.5.0, nasib Fase 14.3.
+
+---
+
 ## 6. Aturan Main Full Vibecoding
 * **Pisahkan Chat Diskusi vs Chat Eksekusi:**
   * **Chat Diskusi:** khusus membahas ide, `/grill-me`, arsitektur, dan pemecahan masalah. Setiap keputusan final wajib dicatat ke `DEVELOPMENT.md` sebagai *source of truth*. Jangan menumpuk log *build/error* di chat ini.
   * **Chat Eksekusi (1 Chat = 1 Sub-Fitur / 1 Bug):** selalu mulai chat baru yang bersih per tugas. Awali dengan instruksi singkat:
-    > *"Baca `DEVELOPMENT.md`. Gunakan Tauri v2. Kerjakan HANYA [nama sub-fitur/bug] pada modul [nama file]. Jangan ubah modul lain kecuali diperlukan."*
+    > *"Baca `DEVELOPMENT.md`. Ikuti aturan `AGENTS.md`. Kerjakan HANYA [nama sub-fitur/bug] pada modul [nama file]. Jangan ubah modul lain kecuali diperlukan."*
 * **Wajib Git Commit per Sub-Fitur:** Lakukan `git commit` segera setelah satu sub-fitur berjalan agar bisa langsung *rollback* jika AI merusak kode di langkah berikutnya.
 * **Satu Fitur per Prompt:** Jangan menggabungkan urusan UI, Win32 window, dan Google API dalam satu instruksi sekaligus.
-* **Kunci Versi:** Selalu tegaskan penggunaan **Tauri v2** di awal setiap chat eksekusi.
+* **Kunci Versi:** untuk perbaikan di app Tauri, tegaskan **Tauri v2** di awal chat eksekusi.
