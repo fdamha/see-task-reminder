@@ -5,7 +5,7 @@ Update this file at the end of every execution session so the next agent (Antigr
 ## Current Status
 - **Active Phase:** Phase 14 — focus while editing (`v0.5.1`): 14.1 and 14.2 done; current release `v0.5.0`
 - **Antislop 4.1.1 review fixes (2026-12-17):** subtask yatim tidak lagi kehilangan notes saat edit judul, toast membungkus 2 baris, kontras banner error Terang (`--tint-danger-deep` #f8d9d4), aria-label tombol sinkron dinamis, banner auth/update punya sinyal status, hit-area klik diperbesar, CSS mati dihapus, `debug_tray_log` hanya build debug, nit Rust. Copy Indonesia sengaja dibiarkan. Laporan: `agent_analysis/2026-12-17_antislop-4-1-1/laporan.md`. Belum dikerjakan: cek sinkron `cacheRef` setelah ganti tema dari tray (butir 9), nit deviasi DESIGN.md.
-- **Next Action:** user visual QA and decision on keeping blur, then 14.3
+- **Next Action:** user visual QA, then 14.3 (bump/push/tag from the guide chat, needs approval)
 
 ## Environment Check (Last Verified)
 - `git`: installed (`2.56.0`) — repo initialized with `.gitignore` and initial commit (`2bb4709`)
@@ -214,3 +214,4 @@ Update this file at the end of every execution session so the next agent (Antigr
 - **2026-12-17:** Release v0.5.0 (Phase 12 subtask & keterangan + Phase 13 relayout/tema/animasi). Version bumped 0.4.2 -> 0.5.0 in package.json, package-lock.json, Cargo.toml, Cargo.lock, tauri.conf.json. Review fixes P1-P8 and antislop 4.1.1 findings already merged. Verified `cargo test`, `npm test` (91), `npm run build`; user did manual QA. Tag `v0.5.0` triggers the release workflow.
 - **2026-12-20:** Discussion chat: Phase 14 (`v0.5.1`, dim + blur while editing) specified in `DEVELOPMENT.md`; no code changed, not committed.
 - **2026-12-20:** 14.1 implemented (agy `gemini-4-hydrogen-medium`; reviewed by Claude: ponytail-review by hand, skill unavailable, and code-review): `getSharpCardId` in `tauriApi.ts`, dim/blur on the inner card wrapper and Fokus strip rows, CSS in `App.css`. `npm test` 96, `npm run build`, `cargo test`, release build passed. Not verified: visual look in the app, RAM. Open follow-ups (not fixed): `commitInlineEdit` drops a second card's commit while the first save is still pending (older bug; the other cards then stay dimmed until that editor is blurred again or Esc); highlight ring on the outer card is not dimmed (cosmetic).
+- **2026-12-20:** user decided to keep the blur after the 14.2 measurement.
