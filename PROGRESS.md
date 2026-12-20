@@ -119,6 +119,7 @@ Update this file at the end of every execution session so the next agent (Antigr
   - blur exe: idle 148.3 / 437.2, editing (dim + blur) 144.4 / 447.7
   - dim exe: idle 144.1 / 427.3, editing (dim only) 170.5 / 470.4
   - Reading: no RAM cost attributable to blur; one sample per condition, run-to-run noise about 25 MB (an earlier unlabelled round gave 115-178 private). GPU load not measured; not confirmed that the editor still had focus while sampling. Idle is far above the 25-40 MB target (measured with the feature inactive).
+  - Idle baseline, installed app before Phase 14 (user, Task Manager, 2026-12-20): 114.0 MB total = app 6.6; WebView2 GPU 36.1, renderer 35.4, manager 24.5, network 6.6, storage 2.7, crashpad 2.0 (listed parts sum to 113.9). Dim and dim + blur were measured afterwards with the script (above).
 - [ ] 14.3 Bump `0.5.1`, push and tag (needs user approval)
 
 ## Handoff Log
