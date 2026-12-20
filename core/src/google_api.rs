@@ -22,11 +22,18 @@ const COMPLETED_AUTO_DELETE_DAYS: i64 = 7;
 const MAX_PROJECT_TITLE_CHARS: usize = 100;
 
 static HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-static SYNC_LOCK: OnceLock<tauri::async_runtime::Mutex<()>> = OnceLock::new();
+static SYNC_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 static OFFLINE_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
-fn sync_lock() -> &'static tauri::async_runtime::Mutex<()> {
-    SYNC_LOCK.get_or_init(|| tauri::async_runtime::Mutex::new(()))
+fn sync_lock() -> &'static tokio::sync::Mutex<()> {
+    SYNC_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+async fn acquire_sync_file_lock(dir: &Path) -> Result<std::fs::File, String> {
+    let dir = dir.to_path_buf();
+    tokio::task::spawn_blocking(move || storage::acquire_file_lock(&dir, "sync.lock"))
+        .await
+        .map_err(|e| format!("Sync lock task failed: {e}"))?
 }
 
 fn next_offline_id(prefix: &str) -> String {
@@ -1243,7 +1250,7 @@ where
     }
 }
 
-async fn sync_google_data_locked(dir: &Path) -> Result<AppCache, String> {
+async fn sync_google_data_locked(dir: &Path, prune_completed: bool) -> Result<AppCache, String> {
     flush_offline_queue_with(dir, |op| async move {
         with_auth_retry(move |token| {
             let op = op.clone();
@@ -1329,20 +1336,22 @@ async fn sync_google_data_locked(dir: &Path) -> Result<AppCache, String> {
             .map_err(|e| e.to_string())?;
 
     let now = Utc::now();
-    prune_expired_completed_tasks_with(
-        &mut tasks,
-        now,
-        COMPLETED_AUTO_DELETE_DAYS,
-        |project_id, task_id| async move {
-            with_auth_retry(move |token| {
-                let project_id = project_id.clone();
-                let task_id = task_id.clone();
-                async move { delete_task_remote(&token, &project_id, &task_id).await }
-            })
-            .await
-        },
-    )
-    .await;
+    if prune_completed {
+        prune_expired_completed_tasks_with(
+            &mut tasks,
+            now,
+            COMPLETED_AUTO_DELETE_DAYS,
+            |project_id, task_id| async move {
+                with_auth_retry(move |token| {
+                    let project_id = project_id.clone();
+                    let task_id = task_id.clone();
+                    async move { delete_task_remote(&token, &project_id, &task_id).await }
+                })
+                .await
+            },
+        )
+        .await;
+    }
 
     let synced_at = now.to_rfc3339_opts(SecondsFormat::Secs, true);
     storage::update_cache_in_dir(dir, |cache| {
@@ -1357,11 +1366,11 @@ async fn sync_google_data_locked(dir: &Path) -> Result<AppCache, String> {
     })
 }
 
-#[tauri::command]
-pub async fn sync_google_data() -> Result<AppCache, String> {
+pub async fn sync_google_data(prune_completed: bool) -> Result<AppCache, String> {
     let _sync_guard = sync_lock().lock().await;
     let dir = storage::app_data_dir()?;
-    sync_google_data_locked(&dir).await
+    let _file_lock = acquire_sync_file_lock(&dir).await?;
+    sync_google_data_locked(&dir, prune_completed).await
 }
 
 async fn create_task_in_dir_with<F, Fut>(
@@ -1520,7 +1529,6 @@ where
     }
 }
 
-#[tauri::command]
 pub async fn create_task(
     project_id: String,
     title: String,
@@ -1530,6 +1538,7 @@ pub async fn create_task(
 ) -> Result<WriteResult, String> {
     let _sync_guard = sync_lock().lock().await;
     let dir = storage::app_data_dir()?;
+    let _file_lock = acquire_sync_file_lock(&dir).await?;
     create_task_in_dir_with(
         &dir,
         project_id,
@@ -1743,7 +1752,6 @@ where
     }
 }
 
-#[tauri::command]
 pub async fn update_task(
     project_id: String,
     task_id: String,
@@ -1751,6 +1759,7 @@ pub async fn update_task(
 ) -> Result<WriteResult, String> {
     let _sync_guard = sync_lock().lock().await;
     let dir = storage::app_data_dir()?;
+    let _file_lock = acquire_sync_file_lock(&dir).await?;
     update_task_in_dir_with(
         &dir,
         project_id,
@@ -2058,7 +2067,6 @@ where
     }
 }
 
-#[tauri::command]
 pub async fn move_task(
     project_id: String,
     task_id: String,
@@ -2067,6 +2075,7 @@ pub async fn move_task(
 ) -> Result<WriteResult, String> {
     let _sync_guard = sync_lock().lock().await;
     let dir = storage::app_data_dir()?;
+    let _file_lock = acquire_sync_file_lock(&dir).await?;
     move_task_in_dir_with(
         &dir,
         project_id,
@@ -2089,10 +2098,10 @@ pub async fn move_task(
     .await
 }
 
-#[tauri::command]
 pub async fn complete_task(project_id: String, task_id: String) -> Result<WriteResult, String> {
     let _sync_guard = sync_lock().lock().await;
     let dir = storage::app_data_dir()?;
+    let _file_lock = acquire_sync_file_lock(&dir).await?;
     complete_task_in_dir_with(&dir, project_id, task_id, |pid, tid| async move {
         with_auth_retry(move |token| {
             let pid = pid.clone();
@@ -2104,10 +2113,10 @@ pub async fn complete_task(project_id: String, task_id: String) -> Result<WriteR
     .await
 }
 
-#[tauri::command]
 pub async fn uncomplete_task(project_id: String, task_id: String) -> Result<WriteResult, String> {
     let _sync_guard = sync_lock().lock().await;
     let dir = storage::app_data_dir()?;
+    let _file_lock = acquire_sync_file_lock(&dir).await?;
     uncomplete_task_in_dir_with(&dir, project_id, task_id, |pid, tid| async move {
         with_auth_retry(move |token| {
             let pid = pid.clone();
@@ -2119,10 +2128,10 @@ pub async fn uncomplete_task(project_id: String, task_id: String) -> Result<Writ
     .await
 }
 
-#[tauri::command]
 pub async fn delete_task(project_id: String, task_id: String) -> Result<WriteResult, String> {
     let _sync_guard = sync_lock().lock().await;
     let dir = storage::app_data_dir()?;
+    let _file_lock = acquire_sync_file_lock(&dir).await?;
     delete_task_in_dir_with(&dir, project_id, task_id, |pid, tid| async move {
         with_auth_retry(move |token| {
             let pid = pid.clone();
@@ -2158,10 +2167,10 @@ where
     storage::add_project_to_cache_in_dir(dir, project)
 }
 
-#[tauri::command]
 pub async fn create_project(title: String) -> Result<AppCache, String> {
     let _sync_guard = sync_lock().lock().await;
     let dir = storage::app_data_dir()?;
+    let _file_lock = acquire_sync_file_lock(&dir).await?;
     create_project_in_dir_with(&dir, &title, |trimmed_title| async move {
         with_auth_retry(move |token| {
             let trimmed_title = trimmed_title.clone();
@@ -2192,10 +2201,10 @@ where
     }
 }
 
-#[tauri::command]
 pub async fn delete_project(project_id: String) -> Result<AppCache, String> {
     let _sync_guard = sync_lock().lock().await;
     let dir = storage::app_data_dir()?;
+    let _file_lock = acquire_sync_file_lock(&dir).await?;
     delete_project_in_dir_with(&dir, project_id, |pid| async move {
         with_auth_retry(move |token| {
             let pid = pid.clone();
@@ -2219,18 +2228,18 @@ where
     storage::load_cache_from_dir(dir)
 }
 
-#[tauri::command]
 pub async fn retry_failed_ops() -> Result<AppCache, String> {
     let _sync_guard = sync_lock().lock().await;
     let dir = storage::app_data_dir()?;
+    let _file_lock = acquire_sync_file_lock(&dir).await?;
     storage::requeue_failed_ops_in_dir(&dir)?;
-    sync_google_data_locked(&dir).await
+    sync_google_data_locked(&dir, true).await
 }
 
-#[tauri::command]
 pub async fn discard_failed_ops() -> Result<AppCache, String> {
     let _sync_guard = sync_lock().lock().await;
     let dir = storage::app_data_dir()?;
+    let _file_lock = acquire_sync_file_lock(&dir).await?;
     storage::discard_failed_ops_in_dir(&dir)
 }
 
@@ -2410,6 +2419,14 @@ mod tests {
         assert!(server_err.to_string().starts_with("API_ERROR: "));
     }
 
+    fn block_on<F: std::future::Future>(fut: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("build tokio runtime")
+            .block_on(fut)
+    }
+
     fn make_temp_dir(label: &str) -> std::path::PathBuf {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -2444,7 +2461,7 @@ mod tests {
         storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
 
         let mut executed = Vec::new();
-        let result = tauri::async_runtime::block_on(flush_offline_queue_with(&dir, |op| {
+        let result = block_on(flush_offline_queue_with(&dir, |op| {
             executed.push(op);
             async { Ok(None) }
         }));
@@ -2499,7 +2516,7 @@ mod tests {
         storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
 
         let mut call_count = 0usize;
-        let result = tauri::async_runtime::block_on(flush_offline_queue_with(&dir, |_op| {
+        let result = block_on(flush_offline_queue_with(&dir, |_op| {
             call_count += 1;
             let current = call_count;
             async move {
@@ -2566,7 +2583,7 @@ mod tests {
         );
         storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
 
-        let result = tauri::async_runtime::block_on(flush_offline_queue_with(&dir, |_op| async {
+        let result = block_on(flush_offline_queue_with(&dir, |_op| async {
             Err(ApiError::NotFound("Not Found".to_string()))
         }));
 
@@ -2596,7 +2613,7 @@ mod tests {
         );
         storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
 
-        let result = tauri::async_runtime::block_on(flush_offline_queue_with(&dir, |_op| async {
+        let result = block_on(flush_offline_queue_with(&dir, |_op| async {
             Err(ApiError::AuthExpired("token expired".to_string()))
         }));
 
@@ -2633,7 +2650,7 @@ mod tests {
         storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
 
         let mut remote_called = false;
-        let result = tauri::async_runtime::block_on(complete_task_in_dir_with(
+        let result = block_on(complete_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "offline-77".to_string(),
@@ -2677,7 +2694,7 @@ mod tests {
         storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
 
         let mut remote_called = false;
-        let result = tauri::async_runtime::block_on(delete_task_in_dir_with(
+        let result = block_on(delete_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "offline-88".to_string(),
@@ -2711,7 +2728,7 @@ mod tests {
         });
         storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
 
-        let result = tauri::async_runtime::block_on(delete_task_in_dir_with(
+        let result = block_on(delete_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "remote-55".to_string(),
@@ -2755,7 +2772,7 @@ mod tests {
         });
         storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
 
-        let child = tauri::async_runtime::block_on(complete_task_in_dir_with(
+        let child = block_on(complete_task_in_dir_with(
             &dir,
             "list-new".to_string(),
             "child".to_string(),
@@ -2765,7 +2782,7 @@ mod tests {
         assert!(child.queued_offline);
         assert_eq!(child.cache.offline_queue.len(), 2);
 
-        let deleted = tauri::async_runtime::block_on(delete_task_in_dir_with(
+        let deleted = block_on(delete_task_in_dir_with(
             &dir,
             "list-new".to_string(),
             "moved".to_string(),
@@ -2798,7 +2815,7 @@ mod tests {
         });
         storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
 
-        let result = tauri::async_runtime::block_on(delete_task_in_dir_with(
+        let result = block_on(delete_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "sub-404".to_string(),
@@ -2831,7 +2848,7 @@ mod tests {
         storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
 
         let mut executed = Vec::new();
-        let result = tauri::async_runtime::block_on(flush_offline_queue_with(&dir, |op| {
+        let result = block_on(flush_offline_queue_with(&dir, |op| {
             let is_missing = matches!(
                 &op,
                 OfflineOp::DeleteTask { task_id, .. } if task_id == "already-gone-404"
@@ -2931,7 +2948,7 @@ mod tests {
         ];
 
         let mut deleted_ids = Vec::new();
-        tauri::async_runtime::block_on(prune_expired_completed_tasks_with(
+        block_on(prune_expired_completed_tasks_with(
             &mut tasks,
             now,
             7,
@@ -2980,7 +2997,7 @@ mod tests {
         });
         storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
 
-        let res_complete = tauri::async_runtime::block_on(complete_task_in_dir_with(
+        let res_complete = block_on(complete_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "sub-1".to_string(),
@@ -2996,7 +3013,7 @@ mod tests {
         assert!(sub.completed);
         assert!(sub.completed_at.is_some());
 
-        let res_uncomplete = tauri::async_runtime::block_on(uncomplete_task_in_dir_with(
+        let res_uncomplete = block_on(uncomplete_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "sub-1".to_string(),
@@ -3012,7 +3029,7 @@ mod tests {
         assert!(!sub.completed);
         assert_eq!(sub.completed_at, None);
 
-        let res_delete = tauri::async_runtime::block_on(delete_task_in_dir_with(
+        let res_delete = block_on(delete_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "sub-1".to_string(),
@@ -3030,7 +3047,7 @@ mod tests {
         let dir = make_temp_dir("create_notes_parent");
 
         let mut captured_args = None;
-        let online_res = tauri::async_runtime::block_on(create_task_in_dir_with(
+        let online_res = block_on(create_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "  Isolasi Zona B  ".to_string(),
@@ -3076,7 +3093,7 @@ mod tests {
             Some("parent-99")
         );
 
-        let offline_res = tauri::async_runtime::block_on(create_task_in_dir_with(
+        let offline_res = block_on(create_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "Subtask offline".to_string(),
@@ -3156,7 +3173,7 @@ mod tests {
         storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
 
         let mut received_parent_ids = Vec::new();
-        let result = tauri::async_runtime::block_on(flush_offline_queue_with(&dir, |op| {
+        let result = block_on(flush_offline_queue_with(&dir, |op| {
             let captured = match op {
                 OfflineOp::CreateTask {
                     temp_id,
@@ -3248,7 +3265,7 @@ mod tests {
         );
         storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
 
-        let res = tauri::async_runtime::block_on(delete_task_in_dir_with(
+        let res = block_on(delete_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "remote-parent-1".to_string(),
@@ -3283,7 +3300,7 @@ mod tests {
         storage::save_cache_to_dir(&dir, &flush_cache).expect("save flush seed");
 
         let mut calls = 0usize;
-        let flush_res = tauri::async_runtime::block_on(flush_offline_queue_with(&dir, |_op| {
+        let flush_res = block_on(flush_offline_queue_with(&dir, |_op| {
             calls += 1;
             async { Err(ApiError::NotFound("Not Found".to_string())) }
         }));
@@ -3344,7 +3361,7 @@ mod tests {
         ];
 
         let mut attempted = Vec::new();
-        tauri::async_runtime::block_on(prune_expired_completed_tasks_with(
+        block_on(prune_expired_completed_tasks_with(
             &mut tasks,
             now,
             7,
@@ -3363,7 +3380,7 @@ mod tests {
 
         // When online, expired items are pruned while the old subtask of recent-parent stays.
         let mut deleted = Vec::new();
-        tauri::async_runtime::block_on(prune_expired_completed_tasks_with(
+        block_on(prune_expired_completed_tasks_with(
             &mut tasks,
             now,
             7,
@@ -3403,7 +3420,7 @@ mod tests {
         storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
 
         let mut remote_called = false;
-        let res = tauri::async_runtime::block_on(create_task_in_dir_with(
+        let res = block_on(create_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "Subtask cepat".to_string(),
@@ -3509,7 +3526,7 @@ mod tests {
         storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
 
         let mut executed: Vec<OfflineOp> = Vec::new();
-        tauri::async_runtime::block_on(flush_offline_queue_with(&dir, |op| {
+        block_on(flush_offline_queue_with(&dir, |op| {
             executed.push(op.clone());
             async move {
                 match op {
@@ -3568,7 +3585,7 @@ mod tests {
         };
         storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
 
-        let err = tauri::async_runtime::block_on(update_task_in_dir_with(
+        let err = block_on(update_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "remote-404".to_string(),
@@ -3625,7 +3642,7 @@ mod tests {
         storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
 
         let mut remote_called = false;
-        let res_temp = tauri::async_runtime::block_on(update_task_in_dir_with(
+        let res_temp = block_on(update_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "offline-1".to_string(),
@@ -3647,7 +3664,7 @@ mod tests {
         assert_eq!(t_off.title, "Draft offline edit");
         assert_eq!(t_off.due_date.as_deref(), Some("2026-12-01"));
 
-        let res_net = tauri::async_runtime::block_on(update_task_in_dir_with(
+        let res_net = block_on(update_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "remote-1".to_string(),
@@ -3733,7 +3750,7 @@ mod tests {
         storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
 
         let mut executed_count = 0;
-        let result = tauri::async_runtime::block_on(flush_offline_queue_with(&dir, |op| {
+        let result = block_on(flush_offline_queue_with(&dir, |op| {
             executed_count += 1;
             async move {
                 match op {
@@ -3781,7 +3798,7 @@ mod tests {
         };
         storage::save_cache_to_dir(&dir, &seed).expect("save seed");
 
-        let created = tauri::async_runtime::block_on(create_task_in_dir_with(
+        let created = block_on(create_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "Quick capture ditolak".to_string(),
@@ -3801,7 +3818,7 @@ mod tests {
         };
         assert!(created.cache.tasks.iter().any(|t| t.id == failed_temp_id));
 
-        let updated = tauri::async_runtime::block_on(update_task_in_dir_with(
+        let updated = block_on(update_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "remote-1".to_string(),
@@ -3852,7 +3869,7 @@ mod tests {
         };
         storage::save_cache_to_dir(&dir, &seed).expect("save seed");
 
-        let after = tauri::async_runtime::block_on(retry_failed_ops_in_dir_with(&dir, |op| async move {
+        let after = block_on(retry_failed_ops_in_dir_with(&dir, |op| async move {
             match op {
                 OfflineOp::CreateTask {
                     project_id, title, ..
@@ -3910,7 +3927,7 @@ mod tests {
         storage::save_cache_to_dir(&dir, &seed).expect("save seed");
 
         // 1. Edit patches FailedOp::CreateTask in place without calling remote.
-        let edited = tauri::async_runtime::block_on(update_task_in_dir_with(
+        let edited = block_on(update_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "offline-fail-1".to_string(),
@@ -3948,7 +3965,7 @@ mod tests {
         assert_eq!(local_task.due_date.as_deref(), Some("2026-12-01"));
 
         // 2. Adding a subtask under the failed parent queues locally without calling remote.
-        let sub_res = tauri::async_runtime::block_on(create_task_in_dir_with(
+        let sub_res = block_on(create_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "Subtask lokal".to_string(),
@@ -3969,7 +3986,7 @@ mod tests {
         ));
 
         // 3. Completing cancels the failed CreateTask, drops queued child creates, and removes local tasks.
-        let completed = tauri::async_runtime::block_on(complete_task_in_dir_with(
+        let completed = block_on(complete_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "offline-fail-1".to_string(),
@@ -3984,7 +4001,7 @@ mod tests {
 
         // 4. Deleting a failed CreateTask also cancels it locally without calling remote.
         storage::save_cache_to_dir(&dir, &seed).expect("re-seed");
-        let deleted = tauri::async_runtime::block_on(delete_task_in_dir_with(
+        let deleted = block_on(delete_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "offline-fail-1".to_string(),
@@ -4050,7 +4067,7 @@ mod tests {
 
         // 1. Success removes project, its tasks, color, and updates last_used_project_id.
         storage::save_cache_to_dir(&dir, &seed).expect("save seed");
-        let ok_cache = tauri::async_runtime::block_on(delete_project_in_dir_with(
+        let ok_cache = block_on(delete_project_in_dir_with(
             &dir,
             "list-1".to_string(),
             |_| async { Ok(()) },
@@ -4065,7 +4082,7 @@ mod tests {
 
         // 2. 404 NotFound cleans up local cache cleanly.
         storage::save_cache_to_dir(&dir, &seed).expect("re-seed for 404");
-        let not_found_cache = tauri::async_runtime::block_on(delete_project_in_dir_with(
+        let not_found_cache = block_on(delete_project_in_dir_with(
             &dir,
             "list-1".to_string(),
             |_| async { Err(ApiError::NotFound("gone".to_string())) },
@@ -4076,7 +4093,7 @@ mod tests {
 
         // 3. Rejected returns clear Indonesian error and leaves cache untouched.
         storage::save_cache_to_dir(&dir, &seed).expect("re-seed for rejected");
-        let rejected_err = tauri::async_runtime::block_on(delete_project_in_dir_with(
+        let rejected_err = block_on(delete_project_in_dir_with(
             &dir,
             "list-1".to_string(),
             |_| async { Err(ApiError::Rejected("Cannot delete default list".to_string())) },
@@ -4090,7 +4107,7 @@ mod tests {
         assert_eq!(untouched_after_reject, seed);
 
         // 4. Network error returns NETWORK_ERROR and leaves cache untouched (online-only).
-        let net_err = tauri::async_runtime::block_on(delete_project_in_dir_with(
+        let net_err = block_on(delete_project_in_dir_with(
             &dir,
             "list-1".to_string(),
             |_| async { Err(ApiError::Network("offline".to_string())) },
@@ -4123,7 +4140,7 @@ mod tests {
         storage::save_cache_to_dir(&dir, &seed).expect("save seed");
 
         // 1. Empty / whitespace rejected without calling remote.
-        let empty_err = tauri::async_runtime::block_on(create_project_in_dir_with(
+        let empty_err = block_on(create_project_in_dir_with(
             &dir,
             "   \t\n ",
             |_| async { panic!("remote must not be called for empty title") },
@@ -4133,7 +4150,7 @@ mod tests {
 
         // 2. >100 chars (including multibyte emoji) rejected without calling remote.
         let too_long_emoji = "🔥".repeat(MAX_PROJECT_TITLE_CHARS + 1);
-        let long_err = tauri::async_runtime::block_on(create_project_in_dir_with(
+        let long_err = block_on(create_project_in_dir_with(
             &dir,
             &too_long_emoji,
             |_| async { panic!("remote must not be called when exceeding 100 chars") },
@@ -4142,7 +4159,7 @@ mod tests {
         assert!(long_err.contains("100"));
 
         // 3. Network error leaves cache unchanged and creates no OfflineOp.
-        let net_err = tauri::async_runtime::block_on(create_project_in_dir_with(
+        let net_err = block_on(create_project_in_dir_with(
             &dir,
             "Proyek Baru",
             |_| async { Err(ApiError::Network("offline".to_string())) },
@@ -4156,7 +4173,7 @@ mod tests {
         // 4. Success trims input, accepts 100 multibyte chars, appends at end, and clears auth_expired.
         let exact_100_emoji = "🔥".repeat(MAX_PROJECT_TITLE_CHARS);
         let padded_title = format!("  {exact_100_emoji}  ");
-        let ok_cache = tauri::async_runtime::block_on(create_project_in_dir_with(
+        let ok_cache = block_on(create_project_in_dir_with(
             &dir,
             &padded_title,
             |sent_title| async move {
@@ -4254,7 +4271,7 @@ mod tests {
 
         // 1. Online cross-list move moves task + subtask to list-2 after r3.
         let mut captured = None;
-        let online_res = tauri::async_runtime::block_on(move_task_in_dir_with(
+        let online_res = block_on(move_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "r1".to_string(),
@@ -4282,7 +4299,7 @@ mod tests {
         assert_eq!(r1_sub_moved.project_id, "list-2");
 
         // 2. Moving pending offline-1 stays local without remote call.
-        let offline_move = tauri::async_runtime::block_on(move_task_in_dir_with(
+        let offline_move = block_on(move_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "offline-1".to_string(),
@@ -4305,7 +4322,7 @@ mod tests {
         );
 
         // 3. Moving failed offline-fail patches FailedOp::CreateTask.project_id locally without remote call.
-        let failed_move = tauri::async_runtime::block_on(move_task_in_dir_with(
+        let failed_move = block_on(move_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "offline-fail".to_string(),
@@ -4322,7 +4339,7 @@ mod tests {
         ));
 
         // 4. Remote task placed after pending offline-1 also queues locally instead of sending temp ID to Google.
-        let prev_offline_res = tauri::async_runtime::block_on(move_task_in_dir_with(
+        let prev_offline_res = block_on(move_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "r2".to_string(),
@@ -4335,7 +4352,7 @@ mod tests {
         assert_eq!(prev_offline_res.cache.offline_queue.len(), 3);
 
         // 5. Network error queues MoveTask and applies locally.
-        let net_res = tauri::async_runtime::block_on(move_task_in_dir_with(
+        let net_res = block_on(move_task_in_dir_with(
             &dir,
             "list-2".to_string(),
             "r3".to_string(),
@@ -4351,7 +4368,7 @@ mod tests {
         );
 
         // 6. Rejected move moves to failed_ops and keeps local move.
-        let rej_res = tauri::async_runtime::block_on(move_task_in_dir_with(
+        let rej_res = block_on(move_task_in_dir_with(
             &dir,
             "list-2".to_string(),
             "r1".to_string(),
@@ -4368,7 +4385,7 @@ mod tests {
         )));
 
         // 7. 404 removes task locally and returns NOT_FOUND.
-        let not_found_err = tauri::async_runtime::block_on(move_task_in_dir_with(
+        let not_found_err = block_on(move_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "r1".to_string(),
@@ -4432,7 +4449,7 @@ mod tests {
         storage::save_cache_to_dir(&dir_ok, &seed_ok).expect("save seed_ok");
 
         let mut executed_ok: Vec<OfflineOp> = Vec::new();
-        tauri::async_runtime::block_on(flush_offline_queue_with(&dir_ok, |op| {
+        block_on(flush_offline_queue_with(&dir_ok, |op| {
             executed_ok.push(op.clone());
             async move {
                 match op {
@@ -4540,7 +4557,7 @@ mod tests {
         storage::save_cache_to_dir(&dir_err, &seed_err).expect("save seed_err");
 
         let mut executed_err: Vec<OfflineOp> = Vec::new();
-        tauri::async_runtime::block_on(flush_offline_queue_with(&dir_err, |op| {
+        block_on(flush_offline_queue_with(&dir_err, |op| {
             executed_err.push(op.clone());
             async move {
                 match op {
@@ -4618,7 +4635,7 @@ mod tests {
         };
         storage::save_cache_to_dir(&dir, &seed).expect("save seed");
 
-        let res = tauri::async_runtime::block_on(move_task_in_dir_with(
+        let res = block_on(move_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "r1".to_string(),
@@ -4698,7 +4715,7 @@ mod tests {
         storage::save_cache_to_dir(&dir, &seed).expect("save seed");
 
         // Follow-up move/Undo for r1 stays queued FIFO behind pending MoveTask.
-        let undo_res = tauri::async_runtime::block_on(move_task_in_dir_with(
+        let undo_res = block_on(move_task_in_dir_with(
             &dir,
             "list-2".to_string(),
             "r1".to_string(),
@@ -4721,7 +4738,7 @@ mod tests {
         );
 
         // Moving r2 after r1 also stays queued FIFO behind pending MoveTask for previous_task_id.
-        let prev_res = tauri::async_runtime::block_on(move_task_in_dir_with(
+        let prev_res = block_on(move_task_in_dir_with(
             &dir,
             "list-2".to_string(),
             "r2".to_string(),
@@ -4776,7 +4793,7 @@ mod tests {
         storage::save_cache_to_dir(&dir, &seed).expect("save seed");
 
         let mut executed = Vec::new();
-        tauri::async_runtime::block_on(flush_offline_queue_with(&dir, |op| {
+        block_on(flush_offline_queue_with(&dir, |op| {
             executed.push(op.clone());
             async move {
                 match op {
@@ -4875,7 +4892,7 @@ mod tests {
         storage::save_cache_to_dir(&dir, &seed).expect("save seed");
 
         // Online cross-list move with new Google ID remaps all-tab layout/order and carries over list-1 -> list-2.
-        let online_res = tauri::async_runtime::block_on(move_task_in_dir_with(
+        let online_res = block_on(move_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "r1".to_string(),
@@ -4909,7 +4926,7 @@ mod tests {
         assert_eq!(online_res.cache.all_tab_order, vec!["r2", "real-r1"]);
 
         // Offline cross-list move carries over immediately and survives flush with ID remap.
-        let offline_res = tauri::async_runtime::block_on(move_task_in_dir_with(
+        let offline_res = block_on(move_task_in_dir_with(
             &dir,
             "list-1".to_string(),
             "r2".to_string(),
@@ -4928,7 +4945,7 @@ mod tests {
             })
         );
 
-        tauri::async_runtime::block_on(flush_offline_queue_with(&dir, |op| async move {
+        block_on(flush_offline_queue_with(&dir, |op| async move {
             match op {
                 OfflineOp::MoveTask {
                     destination_project_id,
