@@ -1,5 +1,6 @@
 //! Win32 popup window: no activate, no redirection bitmap, tool window, topmost.
 use std::cell::RefCell;
+use std::sync::OnceLock;
 
 use windows::core::{Error, Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -14,7 +15,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
+    GetAsyncKeyState, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetWindowRect, GetWindowThreadProcessId, KillTimer, SetTimer, WindowFromPoint,
@@ -23,10 +24,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_APP, WM_DESTROY, WM_ERASEBKGND,
     WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_PAINT, WM_RBUTTONUP, WM_SETTINGCHANGE,
     WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP,
+    WS_POPUP, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER, WM_ACTIVATE, WM_DISPLAYCHANGE, WM_DPICHANGED,
+    WM_HOTKEY, WM_KEYDOWN, WM_POWERBROADCAST, WM_WTSSESSION_CHANGE,
 };
 
-use crate::ui;
+use crate::system::{self, Power};
+use crate::{tray, ui};
 
 /// Window class name; ukur.ps1 finds the window by it.
 pub const CLASS: &str = "SeeProtoD2D";
@@ -35,9 +38,14 @@ const WM_TOGGLE: u32 = WM_APP + 1;
 /// Posted by the sync worker: new data is waiting.
 const WM_DATA: u32 = WM_APP + 2;
 const WM_MOUSELEAVE: u32 = 0x02A3;
+/// Posted by a second instance: open the panel.
+pub const WM_OPEN: u32 = WM_APP + 4;
+/// Timer ids: 30 ms watch (open panel / hovered notch) and 2 s focus-mode poll.
+const WATCH_TIMER: usize = 1;
+const FOCUS_TIMER: usize = 2;
 
 /// Physical pixels.
-pub struct Placement { pub x: i32, pub y: i32, pub w: i32, pub h: i32, pub scale: f32 }
+pub struct Placement { pub x: i32, pub y: i32, pub w: i32, pub h: i32, pub scale: f32, pub panel_h: f32 }
 
 pub enum Event {
     Click { x: i32, y: i32 },
@@ -54,12 +62,27 @@ pub enum Event {
     Data,
     /// The inline editor finished.
     EditDone { commit: bool },
-    Quit,
     /// Watch timer while the panel is open (auto-hide).
     Tick,
     /// Horizontal wheel/touchpad; positive = right.
     HWheel { notches: f32 },
+    /// 2 s poll for fullscreen / manual focus-mode expiry.
+    FocusPoll,
+    Power(Power),
+    /// Monitor, resolution, DPI or work area changed.
+    Display,
+    Tray(tray::TrayClick),
+    /// Explorer restarted: the tray icon is gone.
+    TaskbarCreated,
+    Hotkey,
+    /// A second instance asked us to show up.
+    Open,
+    Escape,
+    /// Our window stopped being the active one.
+    Deactivate,
 }
+
+static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
 
 thread_local! {
     static EVENTS: RefCell<Vec<Event>> = const { RefCell::new(Vec::new()) };
@@ -108,7 +131,7 @@ pub fn placement() -> Placement {
     let x = work.right - w;
     let y = work.top + (work_h - h) / 2;
 
-    Placement { x, y, w, h, scale }
+    Placement { x, y, w, h, scale, panel_h: h as f32 / scale }
 }
 
 pub fn create(p: &Placement) -> Result<HWND> {
@@ -198,14 +221,30 @@ pub fn post_data(hwnd: isize) {
     }
 }
 
+/// Move to a new placement after a display change.
+pub fn place(hwnd: HWND, p: &Placement) {
+    // SAFETY: hwnd is our window.
+    unsafe {
+        let _ = SetWindowPos(hwnd, None, p.x, p.y, p.w, p.h, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
+/// Start the focus-mode poll; it runs for the life of the window.
+pub fn start_focus_poll(hwnd: HWND) {
+    // SAFETY: hwnd is our window; the timer dies with it.
+    unsafe {
+        SetTimer(Some(hwnd), FOCUS_TIMER, 2000, None);
+    }
+}
+
 /// Start or stop the 30 ms auto-hide watch (runs only while the panel is open).
 pub fn watch(hwnd: HWND, on: bool) {
     // SAFETY: hwnd is our window; timer id 1 is only used here.
     unsafe {
         if on {
-            SetTimer(Some(hwnd), 1, 30, None);
+            SetTimer(Some(hwnd), WATCH_TIMER, 30, None);
         } else {
-            let _ = KillTimer(Some(hwnd), 1);
+            let _ = KillTimer(Some(hwnd), WATCH_TIMER);
         }
     }
 }
@@ -287,7 +326,7 @@ unsafe extern "system" fn wndproc(
             LRESULT(0)
         }
         WM_TIMER => {
-            push_event(hwnd, Event::Tick);
+            push_event(hwnd, if wparam.0 == FOCUS_TIMER { Event::FocusPoll } else { Event::Tick });
             LRESULT(0)
         }
         WM_MOUSEHWHEEL => {
@@ -295,8 +334,9 @@ unsafe extern "system" fn wndproc(
             push_event(hwnd, Event::HWheel { notches: delta / 120.0 });
             LRESULT(0)
         }
+        // right click: the same menu as the tray icon (Quit lives there)
         WM_RBUTTONUP => {
-            push_event(hwnd, Event::Quit);
+            push_event(hwnd, Event::Tray(tray::TrayClick::Menu));
             LRESULT(0)
         }
         WM_DATA => {
@@ -318,7 +358,46 @@ unsafe extern "system" fn wndproc(
         WM_ERASEBKGND => LRESULT(1),
         // Windows light/dark switch: repaint and re-read the theme.
         WM_SETTINGCHANGE => {
-            push_event(hwnd, Event::Paint);
+            push_event(hwnd, if system::is_display_change(msg, wparam.0) { Event::Display } else { Event::Paint });
+            LRESULT(0)
+        }
+        WM_DISPLAYCHANGE | WM_DPICHANGED => {
+            push_event(hwnd, Event::Display);
+            LRESULT(0)
+        }
+        WM_POWERBROADCAST | WM_WTSSESSION_CHANGE => {
+            if let Some(p) = system::classify_power(msg, wparam.0) {
+                push_event(hwnd, Event::Power(p));
+            }
+            LRESULT(1)
+        }
+        tray::WM_TRAY => {
+            if let Some(click) = tray::classify(lparam.0) {
+                push_event(hwnd, Event::Tray(click));
+            }
+            LRESULT(0)
+        }
+        WM_HOTKEY => {
+            push_event(hwnd, Event::Hotkey);
+            LRESULT(0)
+        }
+        WM_OPEN => {
+            push_event(hwnd, Event::Open);
+            LRESULT(0)
+        }
+        WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => {
+            push_event(hwnd, Event::Escape);
+            LRESULT(0)
+        }
+        WM_ACTIVATE => {
+            if wparam.0 & 0xFFFF == 0 {
+                push_event(hwnd, Event::Deactivate);
+            }
+            // SAFETY: default activation handling.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        _ if msg == *TASKBAR_CREATED.get_or_init(tray::taskbar_created_msg) => {
+            push_event(hwnd, Event::TaskbarCreated);
             LRESULT(0)
         }
         WM_DESTROY => {

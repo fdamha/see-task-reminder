@@ -149,25 +149,25 @@ fn px_rect(left: f32, top: f32, right: f32, bottom: f32, scale: f32) -> RECT {
     }
 }
 
-fn notch_top() -> f32 {
-    (PANEL_H - NOTCH_H) * 0.5
+fn notch_top(panel_h: f32) -> f32 {
+    (panel_h - NOTCH_H) * 0.5
 }
 
-pub fn region_rects(open: bool, scale: f32) -> Vec<RECT> {
+pub fn region_rects(open: bool, scale: f32, panel_h: f32) -> Vec<RECT> {
     if !open {
-        let ny = notch_top();
+        let ny = notch_top(panel_h);
         return vec![px_rect(WIN_W - NOTCH_W, ny, WIN_W, ny + NOTCH_H, scale)];
     }
-    vec![px_rect(0.0, 0.0, PANEL_W, PANEL_H, scale)]
+    vec![px_rect(0.0, 0.0, PANEL_W, panel_h, scale)]
 }
 
-pub fn hit_notch(x: i32, y: i32, scale: f32) -> bool {
+pub fn hit_notch(x: i32, y: i32, scale: f32, panel_h: f32) -> bool {
     if scale <= 0.0 {
         return false;
     }
     let dx = x as f32 / scale;
     let dy = y as f32 / scale;
-    let ny = notch_top();
+    let ny = notch_top(panel_h);
     dx >= WIN_W - NOTCH_W && dx <= WIN_W && dy >= ny && dy <= ny + NOTCH_H
 }
 
@@ -373,11 +373,13 @@ fn fill_notch(
     model: &Model,
 ) {
     let nx = WIN_W - NOTCH_W;
-    let ny = notch_top();
+    let ny = notch_top(model.panel_h);
     let body_top = ny + NOTCH_FILLET;
     let body_bot = body_top + NOTCH_BODY_H;
-    let bg = rgba(0x0a0a0a, 1.0);
-    let fg = rgba(0xf5f1e8, 1.0);
+    // Focus mode dims the whole notch.
+    let a = if model.dim { 0.45 } else { 1.0 };
+    let bg = rgba(0x0a0a0a, a);
+    let fg = rgba(0xf5f1e8, a);
 
     // Extend right edge by radius so only left corners round.
     let rr = rrect(nx, body_top, WIN_W + 14.0, body_bot, 14.0);
@@ -411,14 +413,14 @@ fn fill_notch(
             fmt,
             &label,
             rect_f(nx, body_top + 48.0, WIN_W, body_bot - 30.0),
-            rgba(urg, 1.0),
+            rgba(urg, a),
         );
     }
 
     let pill = rrect(nx + (NOTCH_W - 10.0) * 0.5, body_bot - 16.0, nx + (NOTCH_W + 10.0) * 0.5, body_bot - 12.0, 2.0);
     // SAFETY: dc and brush valid.
     unsafe {
-        brush.SetColor(&rgba(0xf5f1e8, 0.35));
+        brush.SetColor(&rgba(0xf5f1e8, 0.35 * a));
         dc.FillRoundedRectangle(&pill, brush);
     }
 }
@@ -680,7 +682,7 @@ pub fn draw(
     let mut hits: Vec<(Hit, [f32; 4])> = Vec::new();
 
     // Panel background (rounded 24).
-    let panel_rr = rrect(px, 0.0, px + PANEL_W, PANEL_H, PANEL_R);
+    let panel_rr = rrect(px, 0.0, px + PANEL_W, model.panel_h, PANEL_R);
     // SAFETY: dc and brush valid.
     unsafe {
         brush.SetColor(&rgba(t.canvas, 1.0));
@@ -689,7 +691,7 @@ pub fn draw(
 
     // ---- Header (StatusBar.tsx) ----
     let hy = PANEL_PAD;
-    let right_w = 4.0 + 28.0 + 4.0 + 28.0 + 4.0; // 68
+    let right_w = 4.0 + 3.0 * (28.0 + 4.0); // 100
     let right_x = x1 - right_w;
     let left_w = right_x - GAP - x0;
 
@@ -758,8 +760,30 @@ pub fn draw(
 
     // Right buttons: Refresh (Sync) & Close.
     let btn_y = hy + 4.0;
-    let sync_x = right_x + 4.0;
+    let pin_x = right_x + 4.0;
+    let sync_x = pin_x + 28.0 + 4.0;
     let close_x = sync_x + 28.0 + 4.0;
+    let pin_bg = if model.pinned {
+        t.st_warn
+    } else if model.hover == Some(Hit::Pin) {
+        t.surface_hover
+    } else {
+        t.surface_strong
+    };
+    // SAFETY: dc and brush valid.
+    unsafe {
+        brush.SetColor(&rgba(pin_bg, 1.0));
+        dc.FillEllipse(
+            &D2D1_ELLIPSE {
+                point: Vector2 { X: pin_x + 14.0, Y: btn_y + 14.0 },
+                radiusX: 14.0,
+                radiusY: 14.0,
+            },
+            &brush,
+        );
+        brush.SetColor(&rgba(if model.pinned { t.canvas } else { t.ink }, 1.0));
+    }
+    icons::draw(dc, &brush, Icon::Pin, pin_x + 7.0, btn_y + 7.0, 14.0);
     let sync_hov = model.hover == Some(Hit::Sync);
     let close_hov = model.hover == Some(Hit::Close);
     // SAFETY: dc and brush valid.
@@ -896,7 +920,7 @@ pub fn draw(
 
     // Feed backdrop (starts at nav_bot - 1.0 to close subpixel seam).
     let feed_top = nav_bot - 1.0;
-    let feed_bot = PANEL_H - PANEL_PAD;
+    let feed_bot = model.panel_h - PANEL_PAD;
     let square = match model.active.as_str() {
         "all" => Some(x0),
         "completed" => Some(x1 - FEED_CORNER),
@@ -1457,6 +1481,7 @@ pub fn draw(
     hits.extend(tab_hits);
     hits.push((Hit::Sync, [st_x, hy, st_max_x.max(st_x + 20.0), hy + HEADER_H]));
     hits.push((Hit::Sync, [sync_x, btn_y, sync_x + 28.0, btn_y + 28.0]));
+    hits.push((Hit::Pin, [pin_x, btn_y, pin_x + 28.0, btn_y + 28.0]));
     hits.push((Hit::Close, [close_x, btn_y, close_x + 28.0, btn_y + 28.0]));
 
     Ok(Layout {

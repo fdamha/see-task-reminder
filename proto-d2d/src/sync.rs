@@ -20,6 +20,10 @@ const OLD_APP_STATUS: &str = "App lama aktif: hanya baca";
 
 pub enum Cmd {
     Sync,
+    /// Lock/sleep: stop the periodic sync.
+    Pause,
+    /// Unlock/wake: sync again.
+    Resume,
     Login,
     SetDone {
         project_id: String,
@@ -100,10 +104,18 @@ fn worker_loop(
         }
     }
 
+    let mut paused = false;
     loop {
         match cmd_rx.recv_timeout(SYNC_INTERVAL) {
             Ok(Cmd::Sync) => {
                 if !run_sync(rt, &mut last_cache, &mut needs_login, &send) {
+                    return;
+                }
+            }
+            Ok(Cmd::Pause) => paused = true,
+            Ok(Cmd::Resume) => {
+                paused = false;
+                if !needs_login && !run_sync(rt, &mut last_cache, &mut needs_login, &send) {
                     return;
                 }
             }
@@ -150,7 +162,7 @@ fn worker_loop(
                 }
             }
             Err(RecvTimeoutError::Timeout) => {
-                if !needs_login && !run_sync(rt, &mut last_cache, &mut needs_login, &send) {
+                if !paused && !needs_login && !run_sync(rt, &mut last_cache, &mut needs_login, &send) {
                     return;
                 }
             }
