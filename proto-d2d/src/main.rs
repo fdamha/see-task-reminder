@@ -12,7 +12,7 @@ mod ui;
 mod window;
 
 use std::sync::mpsc::Sender;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use model::Hit;
 use sync::Cmd;
@@ -26,6 +26,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 /// DIPs scrolled per wheel notch.
 const WHEEL_STEP: f32 = 56.0;
+/// Same delay as the Tauri app (MOUSE_LEAVE_CLOSE_DELAY_MS).
+const LEAVE_CLOSE: Duration = Duration::from_millis(1500);
 
 /// Topmost hit under the client pixel; only while the panel is fully open.
 fn hit_at(layout: &ui::Layout, (x, y): (i32, i32), value: f32, scale: f32) -> Option<(Hit, [f32; 4])> {
@@ -97,7 +99,10 @@ fn main() -> Result<()> {
     let mut theme_mode = String::from("system");
     model.dark = is_dark(&theme_mode);
     let fonts = fonts::Fonts::load(&gfx.dw_factory());
-    let mut layout = ui::Layout { content_max_scroll: 0.0, hits: Vec::new(), feed: [0.0; 4] };
+    let mut layout = ui::Layout { content_max_scroll: 0.0, hits: Vec::new(), feed: [0.0; 4], nav: [0.0; 4], tab_scroll: 0.0, max_tab_scroll: 0.0 };
+    // auto-hide: was the pointer over the panel since it opened, and since when is it gone
+    let mut visited = false;
+    let mut away: Option<Instant> = None;
     let mut pointer: Option<(i32, i32)> = None;
     // open editor and the row it edits
     let mut editing: Option<Editing> = None;
@@ -121,6 +126,8 @@ fn main() -> Result<()> {
                     if value <= 0.0 && ui::hit_notch(x, y, place.scale) {
                         anim.toggle(Instant::now());
                         window::set_region(hwnd, &ui::region_rects(true, place.scale));
+                        (visited, away) = (false, None);
+                        window::watch(hwnd, true);
                         let _ = tx.send(Cmd::Sync);
                     }
                 }
@@ -132,6 +139,7 @@ fn main() -> Result<()> {
                         }
                         Hit::Close => {
                             anim.toggle(Instant::now());
+                            window::watch(hwnd, false);
                             dirty = true;
                         }
                         Hit::Tab(i) => dirty |= model.set_tab(i),
@@ -162,6 +170,29 @@ fn main() -> Result<()> {
                 window::Event::Toggle => {
                     anim.toggle(Instant::now());
                     window::set_region(hwnd, &ui::region_rects(true, place.scale));
+                    (visited, away) = (false, None);
+                    window::watch(hwnd, anim.target_open());
+                }
+                window::Event::Tick if anim.target_open() => {
+                    let (inside, down) = window::pointer_state(hwnd);
+                    let now = Instant::now();
+                    if inside {
+                        (visited, away) = (true, None);
+                    } else if visited && editing.is_none() {
+                        away.get_or_insert(now);
+                    }
+                    if (!inside && down) || away.is_some_and(|t| now - t >= LEAVE_CLOSE) {
+                        dirty |= finish_edit(&mut editing, &mut model, true, &tx);
+                        anim.toggle(now);
+                        window::watch(hwnd, false);
+                        dirty = true;
+                    }
+                }
+                window::Event::Tick => {}
+                window::Event::HWheel { notches } => {
+                    let next = (model.tab_scroll + notches * WHEEL_STEP).clamp(0.0, layout.max_tab_scroll);
+                    dirty |= next != model.tab_scroll;
+                    model.tab_scroll = next;
                 }
                 window::Event::Move { x, y } => {
                     pointer = Some((x, y));
@@ -173,7 +204,15 @@ fn main() -> Result<()> {
                     pointer = None;
                     dirty |= model.hover.take().is_some();
                 }
-                window::Event::Wheel { notches } => {
+                window::Event::Wheel { notches, y } if {
+                    let y = y as f32 / place.scale;
+                    y >= layout.nav[1] && y <= layout.nav[3]
+                } => {
+                    let next = (model.tab_scroll - notches * WHEEL_STEP).clamp(0.0, layout.max_tab_scroll);
+                    dirty |= next != model.tab_scroll;
+                    model.tab_scroll = next;
+                }
+                window::Event::Wheel { notches, .. } => {
                     let next = (model.scroll - notches * WHEEL_STEP).clamp(0.0, layout.content_max_scroll);
                     dirty |= next != model.scroll;
                     model.scroll = next;
@@ -221,6 +260,8 @@ fn main() -> Result<()> {
                 continue;
             }
             dirty = false;
+            model.tab_scroll = layout.tab_scroll;
+            model.tab_reveal = false;
             if model.scroll > layout.content_max_scroll {
                 model.scroll = layout.content_max_scroll;
                 dirty = true;

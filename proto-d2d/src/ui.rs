@@ -98,6 +98,10 @@ pub struct Layout {
     pub content_max_scroll: f32,
     pub hits: Vec<(Hit, [f32; 4])>,
     pub feed: [f32; 4],
+    /// Category tab row, its scroll range and the offset actually drawn.
+    pub nav: [f32; 4],
+    pub tab_scroll: f32,
+    pub max_tab_scroll: f32,
 }
 
 const fn rgba(hex: u32, a: f32) -> D2D1_COLOR_F {
@@ -541,6 +545,7 @@ fn draw_feed_backdrop(
     y1: f32,
     tab_hex: u32,
     t: &crate::theme::Theme,
+    square: Option<f32>, // left edge of the corner that meets the active tab
 ) -> Result<()> {
     let base = mix_hex(tab_hex, t.canvas, t.feed_base_alpha);
     let bg = rrect(x0, y0, x1, y1, FEED_CORNER);
@@ -570,6 +575,35 @@ fn draw_feed_backdrop(
         )?;
         let grad = dc.CreateLinearGradientBrush(&props, None, &coll)?;
         dc.FillRoundedRectangle(&bg, &grad);
+        if let Some(cx) = square {
+            let corner = rect_f(cx, y0, cx + FEED_CORNER, y0 + FEED_CORNER);
+            brush.SetColor(&rgba(base, 1.0));
+            dc.FillRectangle(&corner, brush);
+            dc.FillRectangle(&corner, &grad);
+        }
+    }
+    Ok(())
+}
+
+/// Horizontal fade, opaque `color` at `from` to clear at `to`.
+fn fade(dc: &ID2D1DeviceContext, color: u32, from: f32, to: f32, top: f32, bottom: f32) -> Result<()> {
+    let stops = [(0.0, 1.0), (1.0, 0.0)].map(|(position, a)| D2D1_GRADIENT_STOP { position, color: rgba(color, a) });
+    let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+        startPoint: Vector2 { X: from, Y: top },
+        endPoint: Vector2 { X: to, Y: top },
+    };
+    // SAFETY: dc is active and stops/props live for the calls.
+    unsafe {
+        let coll = dc.CreateGradientStopCollection(
+            &stops,
+            D2D1_COLOR_SPACE_SRGB,
+            D2D1_COLOR_SPACE_SRGB,
+            D2D1_BUFFER_PRECISION_8BPC_UNORM,
+            D2D1_EXTEND_MODE_CLAMP,
+            D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED,
+        )?;
+        let grad = dc.CreateLinearGradientBrush(&props, None, &coll)?;
+        dc.FillRectangle(&rect_f(from.min(to), top, from.max(to), bottom), &grad);
     }
     Ok(())
 }
@@ -593,6 +627,9 @@ pub fn draw(
             content_max_scroll: 0.0,
             hits: Vec::new(),
             feed: [0.0; 4],
+            nav: [0.0; 4],
+            tab_scroll: model.tab_scroll,
+            max_tab_scroll: 0.0,
         });
     }
 
@@ -801,17 +838,13 @@ pub fn draw(
         cur_x += tw + GAP;
     }
     let total_tabs_w = (cur_x - GAP).max(0.0);
-    let tab_shift = if total_tabs_w > scroll_area_w {
-        let margin = 12.0;
-        let max_shift = total_tabs_w - scroll_area_w;
-        if active_span.1 + margin > scroll_area_w {
-            (active_span.1 + margin - scroll_area_w).clamp(0.0, max_shift)
-        } else {
-            0.0
-        }
-    } else {
-        0.0
-    };
+    let max_tab_scroll = (total_tabs_w - scroll_area_w).max(0.0);
+    let mut tab_shift = model.tab_scroll;
+    if model.tab_reveal {
+        // bring the newly picked tab into view, with a small margin
+        tab_shift = tab_shift.min(active_span.0 - 12.0).max(active_span.1 + 12.0 - scroll_area_w);
+    }
+    let tab_shift = tab_shift.clamp(0.0, max_tab_scroll);
 
     let mut active_tab_color = 0xd9e3ac_u32;
     for tab in &model.tabs {
@@ -824,21 +857,12 @@ pub fn draw(
     // Feed backdrop (starts at nav_bot - 1.0 to close subpixel seam).
     let feed_top = nav_bot - 1.0;
     let feed_bot = PANEL_H - PANEL_PAD;
-    draw_feed_backdrop(dc, &brush, x0, feed_top, x1, feed_bot, active_tab_color, t)?;
-    // Square off top-left corner when "all" is active, top-right when "completed" is active.
-    if model.active == "all" {
-        // SAFETY: dc and brush valid.
-        unsafe {
-            brush.SetColor(&rgba(active_tab_color, 1.0));
-            dc.FillRectangle(&rect_f(x0, feed_top, x0 + FEED_CORNER, feed_top + FEED_CORNER), &brush);
-        }
-    } else if model.active == "completed" {
-        // SAFETY: dc and brush valid.
-        unsafe {
-            brush.SetColor(&rgba(active_tab_color, 1.0));
-            dc.FillRectangle(&rect_f(x1 - FEED_CORNER, feed_top, x1, feed_top + FEED_CORNER), &brush);
-        }
-    }
+    let square = match model.active.as_str() {
+        "all" => Some(x0),
+        "completed" => Some(x1 - FEED_CORNER),
+        _ => None,
+    };
+    draw_feed_backdrop(dc, &brush, x0, feed_top, x1, feed_bot, active_tab_color, t, square)?;
 
     // Draw scrollable tabs clipped to nav row.
     let nav_clip = rect_f(x0, nav_top - 2.0, x0 + scroll_area_w, nav_bot + 1.0);
@@ -905,10 +929,20 @@ pub fn draw(
             tab_hits.push((Hit::Tab(idx), [tx0.max(x0), ty0, tx1.min(x0 + scroll_area_w), ty1]));
         }
     }
+    for (show, from, to) in [
+        (tab_shift > 0.5, x0, x0 + 12.0),
+        (tab_shift < max_tab_scroll - 0.5, x0 + scroll_area_w, x0 + scroll_area_w - 20.0),
+    ] {
+        if show {
+            fade(dc, t.canvas, from, to, nav_top - 2.0, nav_bot - 1.0)?;
+        }
+    }
     // SAFETY: balances PushAxisAlignedClip above.
     unsafe { dc.PopAxisAlignedClip() };
 
     // Completed tab pinned on the right (width 32).
+    // SAFETY: balanced by PopAxisAlignedClip after the completed tab.
+    unsafe { dc.PushAxisAlignedClip(&rect_f(x0, nav_top - 2.0, x1, nav_bot), D2D1_ANTIALIAS_MODE_ALIASED) };
     if let Some(ci) = completed_idx {
         let tab = &model.tabs[ci];
         let cx0 = x1 - TAB_COMPLETED_W;
@@ -949,8 +983,12 @@ pub fn draw(
         }
     }
 
+    // SAFETY: balances the completed-tab clip.
+    unsafe { dc.PopAxisAlignedClip() };
+
     // ---- Feed cards (2-column CSS grid) ----
-    let feed_rect = [x0, feed_top + 1.0, x1, feed_bot - 1.0];
+    // cards scroll inside the padding, so the tint band under the tabs stays visible
+    let feed_rect = [x0, feed_top + FEED_PAD_TOP, x1, feed_bot - FEED_PAD_BOT];
     let gx0 = x0 + FEED_PAD_X;
     let grid_w = inner_w - FEED_PAD_X * 2.0;
     let col_w = (grid_w - GAP) * 0.5;
@@ -1378,5 +1416,8 @@ pub fn draw(
         content_max_scroll,
         hits,
         feed: feed_rect,
+        nav: [x0, nav_top, x1, nav_bot],
+        tab_scroll: tab_shift,
+        max_tab_scroll,
     })
 }

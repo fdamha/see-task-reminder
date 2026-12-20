@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use windows::core::{Error, Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CombineRgn, CreateRectRgn, DeleteObject, MonitorFromPoint, SetWindowRgn, ValidateRect,
+    CombineRgn, CreateRectRgn, DeleteObject, MonitorFromPoint, ScreenToClient, SetWindowRgn, ValidateRect,
     MONITOR_DEFAULTTOPRIMARY, RGN_OR,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -12,9 +12,13 @@ use windows::Win32::UI::HiDpi::{
     GetDpiForMonitor, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     MDT_EFFECTIVE_DPI,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassExW,
+    GetCursorPos, GetWindowRect, GetWindowThreadProcessId, KillTimer, SetTimer, WindowFromPoint,
+    WM_MOUSEHWHEEL, WM_TIMER, CreateWindowExW, DefWindowProcW, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassExW,
     ShowWindow, SystemParametersInfoW, IDC_ARROW, MA_NOACTIVATE, SPI_GETWORKAREA,
     SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_APP, WM_DESTROY, WM_ERASEBKGND,
     WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_PAINT, WM_RBUTTONUP, WM_SETTINGCHANGE,
@@ -42,7 +46,7 @@ pub enum Event {
     /// Pointer left the window.
     Leave,
     /// Wheel rotation in notches; positive = away from the user (scroll up).
-    Wheel { notches: f32 },
+    Wheel { notches: f32, y: i32 },
     /// WM_APP + 1, posted by the measurement script.
     Toggle,
     Paint,
@@ -51,6 +55,10 @@ pub enum Event {
     /// The inline editor finished.
     EditDone { commit: bool },
     Quit,
+    /// Watch timer while the panel is open (auto-hide).
+    Tick,
+    /// Horizontal wheel/touchpad; positive = right.
+    HWheel { notches: f32 },
 }
 
 thread_local! {
@@ -190,6 +198,41 @@ pub fn post_data(hwnd: isize) {
     }
 }
 
+/// Start or stop the 30 ms auto-hide watch (runs only while the panel is open).
+pub fn watch(hwnd: HWND, on: bool) {
+    // SAFETY: hwnd is our window; timer id 1 is only used here.
+    unsafe {
+        if on {
+            SetTimer(Some(hwnd), 1, 30, None);
+        } else {
+            let _ = KillTimer(Some(hwnd), 1);
+        }
+    }
+}
+
+/// (cursor over the window, a mouse button held) right now.
+pub fn pointer_state(hwnd: HWND) -> (bool, bool) {
+    let mut pt = POINT::default();
+    // SAFETY: out-pointer is valid; the other calls have no preconditions.
+    unsafe {
+        let inside = GetCursorPos(&mut pt).is_ok() && {
+            let under = WindowFromPoint(pt);
+            let mut pid = 0;
+            GetWindowThreadProcessId(under, Some(&mut pid));
+            // the panel itself or the title editor, or the 10 px gap beside the panel
+            let mut r = RECT::default();
+            pid == GetCurrentProcessId()
+                || (GetWindowRect(hwnd, &mut r).is_ok()
+                    && pt.x >= r.right - (r.right - r.left) / 30 && pt.x < r.right
+                    && pt.y >= r.top && pt.y < r.bottom)
+        };
+        let down = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
+            .iter()
+            .any(|k| GetAsyncKeyState(k.0 as i32) < 0);
+        (inside, down)
+    }
+}
+
 /// Drain events queued by the window procedure.
 pub fn take_events() -> Vec<Event> {
     EVENTS.with(|q| std::mem::take(&mut *q.borrow_mut()))
@@ -231,7 +274,25 @@ unsafe extern "system" fn wndproc(
         }
         WM_MOUSEWHEEL => {
             let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as f32;
-            push_event(hwnd, Event::Wheel { notches: delta / 120.0 });
+            // wheel messages carry screen coordinates
+            let mut pt = POINT {
+                x: (lparam.0 & 0xFFFF) as i16 as i32,
+                y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
+            };
+            // SAFETY: hwnd is this window and pt is a valid out-pointer.
+            unsafe {
+                let _ = ScreenToClient(hwnd, &mut pt);
+            }
+            push_event(hwnd, Event::Wheel { notches: delta / 120.0, y: pt.y });
+            LRESULT(0)
+        }
+        WM_TIMER => {
+            push_event(hwnd, Event::Tick);
+            LRESULT(0)
+        }
+        WM_MOUSEHWHEEL => {
+            let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as f32;
+            push_event(hwnd, Event::HWheel { notches: delta / 120.0 });
             LRESULT(0)
         }
         WM_RBUTTONUP => {

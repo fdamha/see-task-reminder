@@ -85,6 +85,9 @@ pub struct Model {
     pub cards: Vec<Card>,
     pub focus: Vec<Focus>,
     pub scroll: f32,
+    pub tab_scroll: f32,
+    /// Set after a tab switch: the next draw scrolls it into view.
+    pub tab_reveal: bool,
     pub hover: Option<Hit>,
     pub status: String,
     pub dark: bool,
@@ -109,6 +112,8 @@ impl Model {
             cards: Vec::new(),
             focus: Vec::new(),
             scroll: 0.0,
+            tab_scroll: 0.0,
+            tab_reveal: false,
             hover: None,
             status: String::new(),
             dark: true,
@@ -184,6 +189,7 @@ impl Model {
         }
         self.active = tab.id.clone();
         self.scroll = 0.0;
+        self.tab_reveal = true;
         self.hover = None;
         self.rebuild_cards(&HashSet::new());
         true
