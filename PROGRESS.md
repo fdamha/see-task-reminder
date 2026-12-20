@@ -117,6 +117,7 @@ Update this file at the end of every execution session so the next agent (Antigr
 - [ ] 14.2 Measure release-build RAM (idle / dim only / dim + blur) and record here
   - Not measured yet (no edit session was run in the real app; do not fill in estimates). Release exes built 2026-12-20: `src-tauri/target/measure/see-task-reminder-blur.exe` and `see-task-reminder-dim.exe` (same code, blur line removed).
   - Steps: quit the installed See from the tray; run the blur exe, open the panel, wait 30 s, run `powershell -ExecutionPolicy Bypass -File scripts\ukur-ram.ps1` (idle); double-click a card and, while editing, run it again (dim + blur); quit, run the dim exe, repeat while editing (dim only). Record Private working set and total working set:
+  - User ran the script 4 times (2026-12-20), conditions not labelled yet. Total / private WS in MB: 407.0/115.3, 492.5/178.4, 484.4/166.1, 487.4/170.2 (7 processes each).
   - idle: ____ / dim only: ____ / dim + blur: ____ (MB)
 - [ ] 14.3 Bump `0.5.1`, push and tag (needs user approval)
 
