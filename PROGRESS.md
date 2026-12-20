@@ -216,3 +216,7 @@ Update this file at the end of every execution session so the next agent (Antigr
 - **2026-12-20:** Discussion chat: Phase 14 (`v0.5.1`, dim + blur while editing) specified in `DEVELOPMENT.md`; no code changed, not committed.
 - **2026-12-20:** 14.1 implemented (agy `gemini-4-hydrogen-medium`; reviewed by Claude: ponytail-review by hand, skill unavailable, and code-review): `getSharpCardId` in `tauriApi.ts`, dim/blur on the inner card wrapper and Fokus strip rows, CSS in `App.css`. `npm test` 96, `npm run build`, `cargo test`, release build passed. Not verified: visual look in the app, RAM. Open follow-ups (not fixed): `commitInlineEdit` drops a second card's commit while the first save is still pending (older bug; the other cards then stay dimmed until that editor is blurred again or Esc); highlight ring on the outer card is not dimmed (cosmetic).
 - **2026-12-20:** user decided to keep the blur after the 14.2 measurement.
+- **2026-12-20:** Diskusi: user tertarik pindah UI ke Slint (target RAM < 50 MB). Belum diputuskan; usulan: prototipe kecil dulu dan ukur RAM. Tidak ada kode diubah.
+- **2026-12-20:** Added project-scope MCP server `rea` (`rea-agents@7.2.0`, `.mcp.json`) at user request; handshake OK (288 tools). No decompiler (Ghidra/IDA/JADX) found on PATH. Dev tooling only, no app code changed, not committed.
+
+- **2026-12-20:** TODO (user): kalau Direct2D sudah final (setelah prototipe `proto-d2d/`), ubah `AGENTS.md` (invarian "Tauri v2 only", juga soal `lib.rs`/`tauriApi.ts`) dan `DEVELOPMENT.md`. Belum diubah sekarang.
