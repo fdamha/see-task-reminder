@@ -22,7 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_MOUSEHWHEEL, WM_TIMER, CreateWindowExW, DefWindowProcW, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassExW,
     ShowWindow, SystemParametersInfoW, IDC_ARROW, MA_NOACTIVATE, SPI_GETWORKAREA,
     SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_APP, WM_DESTROY, WM_ERASEBKGND,
-    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_PAINT, WM_RBUTTONUP, WM_SETTINGCHANGE,
+    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_PAINT, WM_SETTINGCHANGE,
     WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_POPUP, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER, WM_ACTIVATE, WM_DISPLAYCHANGE, WM_DPICHANGED,
     WM_HOTKEY, WM_KEYDOWN, WM_POWERBROADCAST, WM_WTSSESSION_CHANGE,
@@ -332,11 +332,6 @@ unsafe extern "system" fn wndproc(
         WM_MOUSEHWHEEL => {
             let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as f32;
             push_event(hwnd, Event::HWheel { notches: delta / 120.0 });
-            LRESULT(0)
-        }
-        // right click: the same menu as the tray icon (Quit lives there)
-        WM_RBUTTONUP => {
-            push_event(hwnd, Event::Tray(tray::TrayClick::Menu));
             LRESULT(0)
         }
         WM_DATA => {

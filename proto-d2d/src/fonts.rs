@@ -1,6 +1,7 @@
 use std::ffi::c_void;
 
 use windows::core::{Interface, Result};
+use windows::Win32::Graphics::Gdi::AddFontMemResourceEx;
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_CONTAINER_TYPE_WOFF2, IDWriteFactory, IDWriteFactory5, IDWriteFontCollection1,
     IDWriteInMemoryFontFileLoader,
@@ -71,6 +72,10 @@ fn load_inner(dw: &IDWriteFactory) -> Result<(IDWriteFontCollection1, IDWriteInM
                 stream.ReleaseFileFragment(ctx);
                 bytes
             };
+            // Same face for the GDI editor; private to this process, freed at exit.
+            let mut added = 0u32;
+            // SAFETY: copied is a complete font file; GDI takes its own copy.
+            let _ = unsafe { AddFontMemResourceEx(copied.as_ptr().cast(), copied.len() as u32, None, &mut added) };
             // ownerobject = None copies copied into DirectWrite-managed memory.
             let file = unsafe {
                 loader.CreateInMemoryFontFileReference(
