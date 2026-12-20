@@ -124,6 +124,10 @@ impl Gfx {
         })
     }
 
+    pub fn dw_factory(&self) -> IDWriteFactory {
+        self.dw_factory.clone()
+    }
+
     /// Block on the swap chain frame-latency waitable object.
     pub fn wait_frame(&self) {
         // SAFETY: waitable is a valid swap-chain waitable handle owned by Gfx.

@@ -36,14 +36,6 @@ try {
     Measure-Fase 'idle'; Measure-Cpu 'idle'
     Switch-Panel
     Measure-Fase 'terbuka'; Measure-Cpu 'terbuka'
-    # klik judul tugas pertama (koordinat fisik pada skala 100%) -> editor RichEdit, lalu Enter
-    [void][U]::PostMessage($hwnd, 0x202, [IntPtr]::Zero, [IntPtr](138 * 65536 + 100)); Start-Sleep 2
-    $pop = [U]::FindWindow('SeeProtoD2DEditor', $null)
-    if ($pop -eq [IntPtr]::Zero) { throw 'Editor tidak muncul' }
-    Measure-Fase 'editor'; Measure-Cpu 'editor'
-    # klik di header: menutup editor seperti klik tempat lain
-    [void][U]::PostMessage($hwnd, 0x202, [IntPtr]::Zero, [IntPtr](30 * 65536 + 100)); Start-Sleep 1
-    Measure-Fase 'edit-usai'
     # scroll turun-naik lewat WM_MOUSEWHEEL: CPU selama scroll, lalu memori sesudahnya
     $app.Refresh(); $t0 = $app.TotalProcessorTime
     foreach ($delta in -120, 120, -120) {

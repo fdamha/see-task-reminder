@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 see-core = { path = "../core" }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 tokio = { version = "1", features = ["rt", "time", "sync", "net"] }
 windows-numerics = "0.3"
 
@@ -24,6 +25,8 @@ features = [
   "Win32_Graphics_Gdi",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_LibraryLoader",
+  "Win32_System_Registry",
+  "Win32_System_SystemInformation",
   "Win32_System_Threading",
   "Win32_UI_Controls",
   "Win32_UI_Controls_RichEdit",
