@@ -3,9 +3,9 @@
 Update this file at the end of every execution session so the next agent (Antigravity, Claude Code, Codex) resumes without re-discovering state.
 
 ## Current Status
-- **Active Phase:** Phase 15 (native Direct2D): 15.1 dan 15.2 selesai dikode; sudah dicoba user (berhasil). 15.3 (tampilan) selesai dikode, belum dicoba user. Phase 14.3 (rilis `v0.5.1`) belum.
+- **Active Phase:** Phase 15 (native Direct2D): 15.1 dan 15.2 selesai dikode; sudah dicoba user (berhasil). 15.3 (tampilan) selesai, sudah dicoba dan disetujui user. Phase 14.3 (rilis `v0.5.1`) belum.
 - **Antislop 4.1.1 review fixes (2026-12-17):** subtask yatim tidak lagi kehilangan notes saat edit judul, toast membungkus 2 baris, kontras banner error Terang (`--tint-danger-deep` #f8d9d4), aria-label tombol sinkron dinamis, banner auth/update punya sinyal status, hit-area klik diperbesar, CSS mati dihapus, `debug_tray_log` hanya build debug, nit Rust. Copy Indonesia sengaja dibiarkan. Laporan: `agent_analysis/2026-12-17_antislop-4-1-1/laporan.md`. Belum dikerjakan: cek sinkron `cacheRef` setelah ganti tema dari tray (butir 9), nit deviasi DESIGN.md.
-- **Next Action:** user mencoba tampilan 15.3, lalu 15.4 (perilaku jendela).
+- **Next Action:** 15.4 (perilaku jendela; autohide sudah ada). Branch `claude/clever-newton-34c64a` belum di-merge.
 
 ## Environment Check (Last Verified)
 - `git`: installed (`2.56.0`) — repo initialized with `.gitignore` and initial commit (`2bb4709`)
