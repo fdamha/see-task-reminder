@@ -9,6 +9,7 @@ mod fonts;
 mod gfx;
 mod icons;
 mod paint;
+mod snooze;
 mod sync;
 mod system;
 mod theme;
@@ -21,7 +22,7 @@ use std::time::Instant;
 
 use behavior::{Behavior, ManualFocus, OpenReason};
 use data::{Shared, TaskChange};
-use features::{Action, Feature, Hit};
+use features::{Action, EditRequest, EditTarget, Feature, Hit};
 use sync::Cmd;
 use windows::core::{w, Result};
 use windows::Win32::Foundation::{HWND, RECT};
@@ -42,9 +43,37 @@ fn hit_at(hits: &[(Hit, [f32; 4])], (x, y): (i32, i32), value: f32, scale: f32) 
 
 struct Editing {
     editor: editor::Editor,
+    target: EditTarget,
+    old: String,
+}
+
+/// A delete that can still be undone.
+struct PendingDelete {
     project_id: String,
     task_id: String,
-    old: String,
+}
+
+/// The undo window is over (or another delete came): write it.
+fn commit_delete(pending: &mut Option<PendingDelete>, data: &mut Shared, hwnd: HWND, tx: &Sender<Cmd>) {
+    let Some(p) = pending.take() else { return };
+    window::undo_timer(hwnd, false);
+    data.toast = None;
+    let _ = tx.send(Cmd::Delete { project_id: p.project_id, task_id: p.task_id });
+}
+
+fn data_changed(data: &Shared, list: &mut [Box<dyn Feature>]) {
+    for f in list {
+        f.data_changed(data);
+    }
+}
+
+/// Hand the draft text to quick-add; on submit it asks for a new task.
+fn draft(text: &str, submit: bool, data: &Shared, list: &mut [Box<dyn Feature>], tx: &Sender<Cmd>) {
+    for f in list {
+        if let Some(Action::Add(task)) = f.draft(text, submit, data) {
+            let _ = tx.send(Cmd::Create(task));
+        }
+    }
 }
 
 /// Apply a local edit to the shared data and let every feature update its view.
@@ -57,15 +86,22 @@ fn apply(data: &mut Shared, list: &mut [Box<dyn Feature>], change: TaskChange) {
 
 /// Close the editor, if open. Returns true when a redraw is needed. The editor window moves to
 /// `closing` and is destroyed after that redraw, so the old title never shows through.
-fn finish_edit(editing: &mut Option<Editing>, closing: &mut Option<editor::Editor>, data: &mut Shared, list: &mut [Box<dyn Feature>], commit: bool, tx: &Sender<Cmd>) -> bool {
+fn finish_edit(editing: &mut Option<Editing>, closing: &mut Option<editor::Editor>, data: &mut Shared, list: &mut [Box<dyn Feature>], commit: bool, enter: bool, tx: &Sender<Cmd>) -> bool {
     let Some(e) = editing.take() else { return false };
-    // pasted line breaks: a task title is one line
-    let text = e.editor.text().replace(['\r', '\n'], " ");
+    let text = e.editor.text();
     *closing = Some(e.editor);
-    let title = text.trim();
-    if commit && !title.is_empty() && title != e.old {
-        apply(data, list, TaskChange { task_id: e.task_id.clone(), done: None, title: Some(title.to_owned()) });
-        let _ = tx.send(Cmd::Rename { project_id: e.project_id, task_id: e.task_id, title: title.to_owned() });
+    match e.target {
+        // the draft is kept whatever closed the editor; only Enter sends it
+        EditTarget::Draft => draft(&text, enter, data, list, tx),
+        EditTarget::Title { project_id, task_id } => {
+            // pasted line breaks: a task title is one line
+            let text = text.replace(['\r', '\n'], " ");
+            let title = text.trim();
+            if commit && !title.is_empty() && title != e.old {
+                apply(data, list, TaskChange { task_id: task_id.clone(), done: None, title: Some(title.to_owned()) });
+                let _ = tx.send(Cmd::Rename { project_id, task_id, title: title.to_owned() });
+            }
+        }
     }
     true
 }
@@ -177,8 +213,9 @@ fn main() -> Result<()> {
     // open editor and the row it edits
     let mut editing: Option<Editing> = None;
     let mut closing: Option<editor::Editor> = None;
+    let mut pending: Option<PendingDelete> = None;
     let raw = hwnd.0 as isize;
-    let (tx, rx) = sync::start(move || window::post_data(raw));
+    let (tx, rx, worker) = sync::start(move || window::post_data(raw));
     let mut needs_login = false;
     let mut dirty = true;
     window::set_region(hwnd, &ui::region_rects(false, place.scale, data.panel_h));
@@ -196,9 +233,11 @@ fn main() -> Result<()> {
     loop {
         for event in window::take_events() {
             // anything that moves or re-targets the panel ends the edit first
-            if matches!(event, window::Event::Click { .. } | window::Event::Toggle | window::Event::Wheel { .. }) {
-                dirty |= finish_edit(&mut editing, &mut closing, &mut data, &mut list, true, &tx);
+            if matches!(event, window::Event::Click { .. } | window::Event::Toggle | window::Event::Wheel { .. } | window::Event::Key(_)) {
+                dirty |= finish_edit(&mut editing, &mut closing, &mut data, &mut list, true, false, &tx);
             }
+            // what a click or key asked for, carried out after the match
+            let mut action: Option<Action> = None;
             match event {
                 window::Event::Click { x, y } if !panel.is_open() => {
                     if value <= 0.0 && ui::hit_notch(x, y, place.scale, data.panel_h) {
@@ -206,45 +245,26 @@ fn main() -> Result<()> {
                     }
                 }
                 window::Event::Click { x, y } => {
-                    let Some((hit, r)) = hit_at(&hits, (x, y), value, place.scale) else { continue };
-                    let Some(action) = list[hit.owner].click(hit, r, &data) else { continue };
-                    match action {
-                        Action::Sync => {
-                            let _ = tx.send(if needs_login { Cmd::Login } else { Cmd::Sync });
-                        }
-                        Action::TogglePin => {
-                            panel.behavior.toggle_pin();
-                            dirty = true;
-                        }
-                        Action::Close => {
-                            panel.close(true);
-                            dirty = true;
-                        }
-                        Action::SelectTab(id) => {
-                            if data.select_tab(&id) {
-                                for f in &mut list {
-                                    f.tab_changed(&data);
-                                }
-                                hover = None;
-                                dirty = true;
-                            }
-                        }
-                        Action::SetDone { project_id, task_id, done } => {
-                            apply(&mut data, &mut list, TaskChange { task_id: task_id.clone(), done: Some(done), title: None });
-                            dirty = true;
-                            let _ = tx.send(Cmd::SetDone { project_id, task_id, done });
-                        }
-                        Action::Edit(e) => {
-                            let to_px = |v: f32| (v * place.scale).round() as i32;
-                            let rect = RECT {
-                                left: place.x + to_px(e.rect[0]),
-                                top: place.y + to_px(e.rect[1]),
-                                right: place.x + to_px(e.rect[2]),
-                                bottom: place.y + to_px(e.rect[3]),
-                            };
-                            let editor = editor::Editor::open(hwnd, rect, place.scale, &e.text, (e.color, theme::DARK.on_card), e.display, e.size)?;
-                            editing = Some(Editing { editor, project_id: e.project_id, task_id: e.task_id, old: e.text });
-                        }
+                    if let Some((hit, r)) = hit_at(&hits, (x, y), value, place.scale) {
+                        action = list[hit.owner].click(hit, r, &data);
+                    }
+                }
+                window::Event::Key(key) if panel.is_open() && value >= 1.0 => {
+                    if let Some(a) = list.iter_mut().find_map(|f| f.key(key, &data)) {
+                        action = a;
+                        dirty = true;
+                    }
+                }
+                window::Event::Key(_) => {}
+                window::Event::Undo => action = Some(Action::Undo),
+                window::Event::DeleteDue => {
+                    commit_delete(&mut pending, &mut data, hwnd, &tx);
+                    dirty = true;
+                }
+                window::Event::EditChanged => {
+                    if let Some(e) = editing.as_ref().filter(|e| matches!(e.target, EditTarget::Draft)) {
+                        draft(&e.editor.text(), false, &data, &mut list, &tx);
+                        dirty = true;
                     }
                 }
                 window::Event::Toggle | window::Event::Hotkey => {
@@ -272,7 +292,7 @@ fn main() -> Result<()> {
                     let (inside, down) = window::pointer_state(hwnd);
                     let down = down && !system::taskbar_under_cursor();
                     if panel.behavior.tick(Instant::now(), inside, down, editing.is_some()) {
-                        finish_edit(&mut editing, &mut closing, &mut data, &mut list, true, &tx);
+                        finish_edit(&mut editing, &mut closing, &mut data, &mut list, true, false, &tx);
                         panel.close(inside || !down);
                         dirty = true;
                     }
@@ -301,7 +321,7 @@ fn main() -> Result<()> {
                 }
                 window::Event::Display => {
                     panel.anim.set_enabled(system::animations_enabled());
-                    finish_edit(&mut editing, &mut closing, &mut data, &mut list, true, &tx);
+                    finish_edit(&mut editing, &mut closing, &mut data, &mut list, true, false, &tx);
                     place = window::placement();
                     data.panel_h = place.panel_h;
                     window::place(hwnd, &place);
@@ -340,7 +360,16 @@ fn main() -> Result<()> {
                         Some(tray::TrayCmd::Login) => {
                             let _ = tx.send(Cmd::Login);
                         }
-                        Some(tray::TrayCmd::Quit) => return Ok(()),
+                        Some(tray::TrayCmd::Quit) => {
+                            if pending.is_some() {
+                                // let the worker write the delete before the process ends
+                                commit_delete(&mut pending, &mut data, hwnd, &tx);
+                                drop(panel);
+                                drop(tx);
+                                let _ = worker.join();
+                            }
+                            return Ok(());
+                        }
                         None => {}
                     }
                 }
@@ -376,8 +405,83 @@ fn main() -> Result<()> {
                 }
                 // handled below
                 window::Event::Data => {}
-                window::Event::EditDone { commit } => {
-                    dirty |= finish_edit(&mut editing, &mut closing, &mut data, &mut list, commit, &tx);
+                window::Event::EditDone { commit, enter } => {
+                    dirty |= finish_edit(&mut editing, &mut closing, &mut data, &mut list, commit, enter, &tx);
+                }
+            }
+
+            match action {
+                None => {}
+                Some(Action::Sync) => {
+                    let _ = tx.send(if needs_login { Cmd::Login } else { Cmd::Sync });
+                }
+                Some(Action::TogglePin) => {
+                    panel.behavior.toggle_pin();
+                    dirty = true;
+                }
+                Some(Action::Close) => {
+                    panel.close(true);
+                    dirty = true;
+                }
+                Some(Action::SelectTab(id)) => {
+                    if data.select_tab(&id) {
+                        for f in &mut list {
+                            f.tab_changed(&data);
+                        }
+                        hover = None;
+                        dirty = true;
+                    }
+                }
+                Some(Action::SetDone { project_id, task_id, done }) => {
+                    apply(&mut data, &mut list, TaskChange { task_id: task_id.clone(), done: Some(done), title: None });
+                    dirty = true;
+                    let _ = tx.send(Cmd::SetDone { project_id, task_id, done });
+                }
+                Some(Action::Edit(EditRequest { target, text, rect, color, display, size })) => {
+                    let to_px = |v: f32| (v * place.scale).round() as i32;
+                    let rect = RECT {
+                        left: place.x + to_px(rect[0]),
+                        top: place.y + to_px(rect[1]),
+                        right: place.x + to_px(rect[2]),
+                        bottom: place.y + to_px(rect[3]),
+                    };
+                    let multi = matches!(target, EditTarget::Draft);
+                    let editor = editor::Editor::open(hwnd, rect, place.scale, &text, (color, theme::DARK.on_card), display, size, multi)?;
+                    editing = Some(Editing { editor, target, old: text });
+                }
+                Some(Action::Add(task)) => {
+                    let _ = tx.send(Cmd::Create(task));
+                }
+                Some(Action::Delete { project_id, task_id }) => {
+                    commit_delete(&mut pending, &mut data, hwnd, &tx);
+                    let title = data.cache.tasks.iter().find(|t| t.id == task_id).map(|t| t.title.clone()).unwrap_or_default();
+                    data.hide(&task_id);
+                    data.toast = Some(format!("Dihapus: {title}"));
+                    pending = Some(PendingDelete { project_id, task_id });
+                    window::undo_timer(hwnd, true);
+                    data_changed(&data, &mut list);
+                    hover = None;
+                    dirty = true;
+                }
+                Some(Action::Undo) => {
+                    if let Some(p) = pending.take() {
+                        window::undo_timer(hwnd, false);
+                        data.toast = None;
+                        data.unhide(&p.task_id);
+                        data_changed(&data, &mut list);
+                        hover = None;
+                        dirty = true;
+                    }
+                }
+                Some(Action::Snooze { project_id, task_id }) => {
+                    if let Some(choice) = snooze::menu(hwnd) {
+                        let due = snooze::due_date(choice, &today());
+                        data.set_due(&task_id, due.clone());
+                        data_changed(&data, &mut list);
+                        let _ = tx.send(Cmd::SetDue { project_id, task_id, due });
+                        hover = None;
+                        dirty = true;
+                    }
                 }
             }
         }
@@ -393,6 +497,15 @@ fn main() -> Result<()> {
                         f.data_changed(&data);
                     }
                     hover = None;
+                }
+                if let Some(raw) = update.rejected {
+                    for f in &mut list {
+                        f.draft_rejected(&raw);
+                    }
+                }
+                if let Some(id) = update.unhide {
+                    data.unhide(&id);
+                    data_changed(&data, &mut list);
                 }
                 data.status = update.status;
                 needs_login = update.needs_login;

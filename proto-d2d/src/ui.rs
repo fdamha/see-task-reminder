@@ -77,6 +77,7 @@ pub fn draw(
         x0: px + PANEL_PAD,
         x1: px + PANEL_W - PANEL_PAD,
         top: PANEL_PAD,
+        bottom: data.panel_h - PANEL_PAD,
         hover,
         hits: Vec::new(),
         owner: 0,

@@ -16,7 +16,9 @@ mod cards;
 mod focus;
 mod header;
 mod notch;
+mod quickadd;
 mod tabs;
+mod toast;
 
 /// Panel features in draw order; each one draws at `Frame::top` and moves it down.
 pub fn all() -> Vec<Box<dyn Feature>> {
@@ -24,7 +26,10 @@ pub fn all() -> Vec<Box<dyn Feature>> {
         Box::new(header::Header::default()),
         Box::new(focus::Focus::default()),
         Box::new(tabs::Tabs::default()),
+        // quickadd before cards: it reserves the bottom row; toast after: it draws on top
+        Box::new(quickadd::QuickAdd::default()),
         Box::new(cards::Cards::default()),
+        Box::new(toast::Toast::default()),
         Box::new(notch::Notch::default()),
     ]
 }
@@ -38,10 +43,17 @@ pub struct Hit {
     pub b: usize,
 }
 
-/// Open the inline title editor. `rect` is in window DIPs.
+/// What the inline editor is editing.
+pub enum EditTarget {
+    /// Title of one task.
+    Title { project_id: String, task_id: String },
+    /// The quick-add draft (multi-line: Shift+Enter).
+    Draft,
+}
+
+/// Open the inline editor. `rect` is in window DIPs.
 pub struct EditRequest {
-    pub project_id: String,
-    pub task_id: String,
+    pub target: EditTarget,
     pub text: String,
     pub rect: [f32; 4],
     pub color: u32,
@@ -58,6 +70,39 @@ pub enum Action {
     SelectTab(String),
     SetDone { project_id: String, task_id: String, done: bool },
     Edit(EditRequest),
+    /// Create a task (with optional subtasks).
+    Add(NewTask),
+    /// Hide now, delete for real when the undo toast expires.
+    Delete { project_id: String, task_id: String },
+    /// Bring the just-deleted task back.
+    Undo,
+    /// Show the snooze menu for a top-level task.
+    Snooze { project_id: String, task_id: String },
+}
+
+/// A task typed into quick-add.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewTask {
+    pub project_id: String,
+    pub title: String,
+    pub notes: Option<String>,
+    /// Local YYYY-MM-DD.
+    pub due: Option<String>,
+    pub subtasks: Vec<String>,
+    /// The text as typed, to give it back if the write is refused.
+    pub raw: String,
+}
+
+/// Keys the panel forwards while it has keyboard focus.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Key {
+    Left,
+    Right,
+    Up,
+    Down,
+    Space,
+    Enter,
+    Delete,
 }
 
 #[derive(Clone, Copy)]
@@ -79,6 +124,8 @@ pub struct Frame<'a> {
     pub x1: f32,
     /// Next free y.
     pub top: f32,
+    /// Lowest free y; a feature pinned to the bottom moves it up.
+    pub bottom: f32,
     pub hover: Option<Hit>,
     pub hits: Vec<(Hit, [f32; 4])>,
     pub owner: usize,
@@ -139,6 +186,20 @@ pub trait Feature {
     fn click(&mut self, _hit: Hit, _rect: [f32; 4], _data: &Shared) -> Option<Action> {
         None
     }
+
+    /// A key while the panel has focus. `Some` consumes it (the panel then redraws).
+    fn key(&mut self, _key: Key, _data: &Shared) -> Option<Option<Action>> {
+        None
+    }
+
+    /// The draft editor changed (`submit` false) or the user pressed Enter (`submit` true).
+    /// Only the feature that asked for `EditTarget::Draft` reacts.
+    fn draft(&mut self, _text: &str, _submit: bool, _data: &Shared) -> Option<Action> {
+        None
+    }
+
+    /// A submitted draft could not be written; give the text back.
+    fn draft_rejected(&mut self, _raw: &str) {}
 
     /// `y` in window DIPs. `Some(changed)` consumes the wheel.
     fn wheel(&mut self, _y: f32, _notches: f32, _horizontal: bool) -> Option<bool> {

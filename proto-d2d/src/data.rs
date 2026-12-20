@@ -46,6 +46,12 @@ pub struct Shared {
     pub done_today: usize,
     pub open_count: usize,
     pub urgency: Urgency,
+    /// Text of the undo toast; `None` = no toast.
+    pub toast: Option<String>,
+    /// The cache as received; `cache` is it minus `hidden`.
+    source: AppCache,
+    /// Tasks deleted here whose removal has not come back from the worker yet.
+    hidden: Vec<String>,
 }
 
 impl Shared {
@@ -63,12 +69,46 @@ impl Shared {
             done_today: 0,
             open_count: 0,
             urgency: Urgency::None,
+            toast: None,
+            source: AppCache::default(),
+            hidden: Vec::new(),
         }
     }
 
     pub fn set_data(&mut self, cache: &AppCache, today: &str) {
-        self.cache = cache.clone();
+        self.source = cache.clone();
+        self.hidden.retain(|id| cache.tasks.iter().any(|t| &t.id == id));
         self.today = today.to_owned();
+        self.refresh();
+    }
+
+    /// Remove a task and its subtasks from view until the delete lands or is undone.
+    pub fn hide(&mut self, task_id: &str) {
+        self.hidden.push(task_id.to_owned());
+        self.refresh();
+    }
+
+    pub fn unhide(&mut self, task_id: &str) {
+        self.hidden.retain(|id| id != task_id);
+        self.refresh();
+    }
+
+    pub fn set_due(&mut self, task_id: &str, due: Option<String>) {
+        for c in [&mut self.source, &mut self.cache] {
+            if let Some(t) = c.tasks.iter_mut().find(|t| t.id == task_id) {
+                t.due_date = due.clone();
+            }
+        }
+        self.compute_stats();
+    }
+
+    fn refresh(&mut self) {
+        self.cache = self.source.clone();
+        let hidden = &self.hidden;
+        self.cache.tasks.retain(|t| {
+            !hidden.contains(&t.id) && !t.parent_id.as_ref().is_some_and(|p| hidden.contains(p))
+        });
+        let cache = &self.cache;
 
         let mut tabs = Vec::with_capacity(cache.projects.len() + 2);
         tabs.push(Tab { id: "all".into(), title: "Semua".into(), color: ALL_FILL });
@@ -96,12 +136,14 @@ impl Shared {
 
     /// Stats are refreshed by the next sync, not here.
     pub fn apply(&mut self, change: &TaskChange) {
-        if let Some(t) = self.cache.tasks.iter_mut().find(|t| t.id == change.task_id) {
-            if let Some(done) = change.done {
-                t.completed = done;
-            }
-            if let Some(title) = &change.title {
-                t.title = title.clone();
+        for c in [&mut self.source, &mut self.cache] {
+            if let Some(t) = c.tasks.iter_mut().find(|t| t.id == change.task_id) {
+                if let Some(done) = change.done {
+                    t.completed = done;
+                }
+                if let Some(title) = &change.title {
+                    t.title = title.clone();
+                }
             }
         }
     }
@@ -191,5 +233,23 @@ mod tests {
         assert_eq!((d.open_count, d.done_today, d.urgency), (2, 1, Urgency::Overdue));
         assert!(d.select_tab("p1"));
         assert!(!d.select_tab("p1") && !d.select_tab("nope"));
+    }
+
+    #[test]
+    fn hide_survives_sync_until_gone() {
+        let mut cache = AppCache::default();
+        cache.tasks = vec![task("t1", None, None, None), task("s1", Some("t1"), None, None)];
+        let mut d = Shared::new(700.0);
+        d.set_data(&cache, "2026-12-20");
+        d.hide("t1");
+        assert!(d.cache.tasks.is_empty());
+        d.set_data(&cache, "2026-12-20");
+        assert!(d.cache.tasks.is_empty());
+        d.unhide("t1");
+        assert_eq!(d.cache.tasks.len(), 2);
+        d.hide("t1");
+        d.set_data(&AppCache::default(), "2026-12-20");
+        d.set_data(&cache, "2026-12-20");
+        assert_eq!(d.cache.tasks.len(), 2);
     }
 }

@@ -1,4 +1,5 @@
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use see_core::google_api::{self, UpdateTaskPatch};
@@ -6,6 +7,7 @@ use see_core::google_auth;
 use see_core::models::AppCache;
 use see_core::storage;
 use windows::core::{w, PCWSTR};
+use crate::features::NewTask;
 use windows::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
@@ -16,7 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 const SYNC_INTERVAL: Duration = Duration::from_secs(150);
 const OLD_APP_EXE: &str = "see-task-reminder.exe";
-const OLD_APP_STATUS: &str = "App lama aktif: hanya baca";
+pub const OLD_APP_STATUS: &str = "App lama aktif: hanya baca";
 
 pub enum Cmd {
     Sync,
@@ -35,19 +37,34 @@ pub enum Cmd {
         task_id: String,
         title: String,
     },
+    SetDue {
+        project_id: String,
+        task_id: String,
+        due: Option<String>,
+    },
+    Delete {
+        project_id: String,
+        task_id: String,
+    },
+    Create(NewTask),
 }
 
 pub struct Update {
+    /// Quick-add text that could not be written.
+    pub rejected: Option<String>,
+    /// A delete that did not happen: show the task again.
+    pub unhide: Option<String>,
     pub cache: Option<AppCache>,
     pub status: String,
     pub needs_login: bool,
 }
 
-pub fn start(notify: impl Fn() + Send + 'static) -> (Sender<Cmd>, Receiver<Update>) {
+/// The handle lets quit wait for a queued write: drop every `Sender` first.
+pub fn start(notify: impl Fn() + Send + 'static) -> (Sender<Cmd>, Receiver<Update>, JoinHandle<()>) {
     let (cmd_tx, cmd_rx) = mpsc::channel();
     let (upd_tx, upd_rx) = mpsc::channel();
 
-    std::thread::spawn(move || {
+    let worker = std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -56,7 +73,7 @@ pub fn start(notify: impl Fn() + Send + 'static) -> (Sender<Cmd>, Receiver<Updat
         worker_loop(&rt, cmd_rx, upd_tx, notify);
     });
 
-    (cmd_tx, upd_rx)
+    (cmd_tx, upd_rx, worker)
 }
 
 fn worker_loop(
@@ -65,19 +82,25 @@ fn worker_loop(
     upd_tx: Sender<Update>,
     notify: impl Fn(),
 ) {
+    let send_update =
+        |cache: Option<AppCache>, status: String, needs_login: bool, rejected: Option<String>| -> bool {
+            if upd_tx
+                .send(Update {
+                    rejected,
+                    unhide: None,
+                    cache,
+                    status,
+                    needs_login,
+                })
+                .is_err()
+            {
+                return false;
+            }
+            notify();
+            true
+        };
     let send = |cache: Option<AppCache>, status: String, needs_login: bool| -> bool {
-        if upd_tx
-            .send(Update {
-                cache,
-                status,
-                needs_login,
-            })
-            .is_err()
-        {
-            return false;
-        }
-        notify();
-        true
+        send_update(cache, status, needs_login, None)
     };
 
     let mut last_cache = storage::load_cache().ok();
@@ -159,6 +182,127 @@ fn worker_loop(
                 let res = rt.block_on(google_api::update_task(project_id, task_id, patch));
                 if !handle_write_result(res, &mut last_cache, &mut needs_login, &send) {
                     return;
+                }
+            }
+            Ok(Cmd::SetDue {
+                project_id,
+                task_id,
+                due,
+            }) => {
+                if !guard_old_app(&mut last_cache, &mut needs_login, &send) {
+                    continue;
+                }
+                let patch = UpdateTaskPatch {
+                    title: None,
+                    notes: None,
+                    due: Some(due),
+                };
+                let res = rt.block_on(google_api::update_task(project_id, task_id, patch));
+                if !handle_write_result(res, &mut last_cache, &mut needs_login, &send) {
+                    return;
+                }
+            }
+            Ok(Cmd::Delete {
+                project_id,
+                task_id,
+            }) => {
+                let failed = if guard_old_app(&mut last_cache, &mut needs_login, &send) {
+                    let res = rt.block_on(google_api::delete_task(project_id, task_id.clone()));
+                    let failed = res.is_err();
+                    if !handle_write_result(res, &mut last_cache, &mut needs_login, &send) {
+                        // quitting: the UI is gone but the write is done
+                        return;
+                    }
+                    failed
+                } else {
+                    true
+                };
+                if failed {
+                    let status = if is_old_app_running() { OLD_APP_STATUS } else { "Gagal hapus" };
+                    if upd_tx
+                        .send(Update { rejected: None, unhide: Some(task_id), cache: None, status: status.into(), needs_login })
+                        .is_err()
+                    {
+                        return;
+                    }
+                    notify();
+                }
+            }
+            Ok(Cmd::Create(task)) => {
+                if is_old_app_running() {
+                    if let Ok(c) = storage::load_cache() {
+                        last_cache = Some(c);
+                    }
+                    needs_login = compute_needs_login(last_cache.as_ref());
+                    if !send_update(
+                        last_cache.clone(),
+                        OLD_APP_STATUS.to_string(),
+                        needs_login,
+                        Some(task.raw),
+                    ) {
+                        return;
+                    }
+                    continue;
+                }
+                // Snapshot IDs right before create so we can identify the new parent (real or offline temp).
+                let prev_ids: std::collections::HashSet<String> = storage::load_cache()
+                    .ok()
+                    .or_else(|| last_cache.clone())
+                    .map(|c| c.tasks.into_iter().map(|t| t.id).collect())
+                    .unwrap_or_default();
+                let res = rt.block_on(google_api::create_task(
+                    task.project_id.clone(),
+                    task.title,
+                    task.due,
+                    task.notes,
+                    None,
+                ));
+                match res {
+                    Ok(wr) => {
+                        let parent_id = wr
+                            .cache
+                            .tasks
+                            .iter()
+                            .rev()
+                            .find(|t| !prev_ids.contains(&t.id))
+                            .map(|t| t.id.clone());
+                        if !handle_write_result(Ok(wr), &mut last_cache, &mut needs_login, &send) {
+                            return;
+                        }
+                        if let Some(pid) = parent_id {
+                            for sub in task.subtasks {
+                                let sub_res = rt.block_on(google_api::create_task(
+                                    task.project_id.clone(),
+                                    sub,
+                                    None,
+                                    None,
+                                    Some(pid.clone()),
+                                ));
+                                if !handle_write_result(
+                                    sub_res,
+                                    &mut last_cache,
+                                    &mut needs_login,
+                                    &send,
+                                ) {
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        needs_login = compute_needs_login(last_cache.as_ref());
+                        let status = format_status(
+                            needs_login,
+                            false,
+                            false,
+                            true,
+                            queue_len(last_cache.as_ref()),
+                            failed_len(last_cache.as_ref()),
+                        );
+                        if !send_update(last_cache.clone(), status, needs_login, Some(task.raw)) {
+                            return;
+                        }
+                    }
                 }
             }
             Err(RecvTimeoutError::Timeout) => {

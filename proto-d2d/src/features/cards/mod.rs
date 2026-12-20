@@ -23,7 +23,7 @@ use windows::Win32::Graphics::DirectWrite::{
 use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::data::{Shared, TaskChange, Urgency};
-use crate::features::{Action, EditRequest, Face, Feature, Frame, Hit};
+use crate::features::{Action, EditRequest, EditTarget, Face, Feature, Frame, Hit, Key};
 use crate::icons::{self, Icon};
 use crate::paint::{
     clip_rect, draw_layout, draw_text, measure_text, min_hit_box, rect_f, rgba, rrect, CARD_R, GAP,
@@ -31,7 +31,6 @@ use crate::paint::{
 
 use view::Card;
 
-const PANEL_PAD: f32 = 10.0;
 const FEED_PAD_X: f32 = 6.0;
 const FEED_PAD_TOP: f32 = 16.0;
 const FEED_PAD_BOT: f32 = 6.0;
@@ -42,6 +41,9 @@ const HIT_CHECK: u8 = 1;
 const HIT_TITLE: u8 = 2;
 const HIT_SUB_CHECK: u8 = 3;
 const HIT_SUB_TITLE: u8 = 4;
+const HIT_DELETE: u8 = 5;
+const HIT_SNOOZE: u8 = 6;
+const HIT_SUB_DELETE: u8 = 7;
 
 #[derive(Default)]
 pub struct Cards {
@@ -49,6 +51,66 @@ pub struct Cards {
     scroll: f32,
     max_scroll: f32,
     feed: [f32; 4],
+    selected: Option<String>,
+    /// Card rects in content coords (y = 0 at top of scroll content), indexed like `cards`.
+    card_rects: Vec<[f32; 4]>,
+    /// Title rects in window DIPs (clipped to `feed`) for visible cards.
+    title_rects: Vec<Option<[f32; 4]>>,
+    view_h: f32,
+}
+
+fn overlaps(a0: f32, a1: f32, b0: f32, b1: f32) -> bool {
+    a0 < b1 - 0.5 && b0 < a1 - 0.5
+}
+
+/// Closest card in the given arrow direction (content coords).
+fn navigate_card(rects: &[[f32; 4]], current: usize, key: Key) -> Option<usize> {
+    let cur = *rects.get(current)?;
+    let (cx, cy) = ((cur[0] + cur[2]) * 0.5, (cur[1] + cur[3]) * 0.5);
+    let mut best: Option<(f32, usize)> = None;
+    for (i, r) in rects.iter().enumerate() {
+        if i == current {
+            continue;
+        }
+        let (tx, ty) = ((r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5);
+        let score = match key {
+            Key::Left if tx < cx - 1.0 && overlaps(cur[1], cur[3], r[1], r[3]) => {
+                (cx - tx) + (ty - cy).abs() * 2.0
+            }
+            Key::Right if tx > cx + 1.0 && overlaps(cur[1], cur[3], r[1], r[3]) => {
+                (tx - cx) + (ty - cy).abs() * 2.0
+            }
+            Key::Up if ty < cy - 1.0 && overlaps(cur[0], cur[2], r[0], r[2]) => {
+                (cy - ty) + (tx - cx).abs() * 2.0
+            }
+            Key::Down if ty > cy + 1.0 && overlaps(cur[0], cur[2], r[0], r[2]) => {
+                (ty - cy) + (tx - cx).abs() * 2.0
+            }
+            _ => continue,
+        };
+        if best.map_or(true, |(b, _)| score < b) {
+            best = Some((score, i));
+        }
+    }
+    best.map(|(_, i)| i)
+}
+
+impl Cards {
+    fn selected_index(&self) -> Option<usize> {
+        let id = self.selected.as_deref()?;
+        self.cards.iter().position(|c| c.id == id)
+    }
+
+    fn scroll_into_view(&mut self, rect: [f32; 4]) {
+        let mut s = self.scroll;
+        if rect[3] > s + self.view_h {
+            s = rect[3] - self.view_h;
+        }
+        if rect[1] < s {
+            s = rect[1];
+        }
+        self.scroll = s.clamp(0.0, self.max_scroll);
+    }
 }
 
 struct Formats {
@@ -60,6 +122,7 @@ struct Formats {
     todo_notes: IDWriteTextFormat,
     badge: IDWriteTextFormat,
     sub: IDWriteTextFormat,
+    btn_x: IDWriteTextFormat,
     empty_title: IDWriteTextFormat,
     empty_sub: IDWriteTextFormat,
 }
@@ -79,6 +142,7 @@ impl Formats {
             todo_notes: f.format(Face::Body, DWRITE_FONT_WEIGHT_NORMAL, 10.5, lead, near, true, false)?,
             badge: f.format(Face::Display, DWRITE_FONT_WEIGHT_SEMI_BOLD, 8.5, ctr, mid, false, false)?,
             sub: f.format(Face::Body, DWRITE_FONT_WEIGHT_NORMAL, 10.5, lead, near, true, false)?,
+            btn_x: f.format(Face::Body, DWRITE_FONT_WEIGHT_BOLD, 12.0, ctr, mid, false, false)?,
             empty_title: f.format(Face::Body, DWRITE_FONT_WEIGHT_BOLD, 12.0, ctr, mid, false, false)?,
             empty_sub: f.format(Face::Body, DWRITE_FONT_WEIGHT_MEDIUM, 11.0, ctr, mid, false, false)?,
         })
@@ -229,6 +293,7 @@ fn push_fade(
 
 impl Feature for Cards {
     fn data_changed(&mut self, data: &Shared) {
+        let prev_idx = self.selected_index();
         let visible_done: HashSet<String> = if data.active == "completed" {
             HashSet::new()
         } else {
@@ -239,10 +304,18 @@ impl Feature for Cards {
                 .collect()
         };
         self.cards = view::rebuild_cards(data, &visible_done);
+        if let Some(id) = self.selected.as_deref() {
+            if !self.cards.iter().any(|c| c.id == id) {
+                self.selected = prev_idx
+                    .filter(|_| !self.cards.is_empty())
+                    .map(|idx| self.cards[idx.min(self.cards.len() - 1)].id.clone());
+            }
+        }
     }
 
     fn tab_changed(&mut self, data: &Shared) {
         self.scroll = 0.0;
+        self.selected = None;
         self.cards = view::rebuild_cards(data, &HashSet::new());
     }
 
@@ -259,10 +332,11 @@ impl Feature for Cards {
         let hovered = f.hovered();
 
         let feed_top = f.top;
-        let feed_bot = data.panel_h - PANEL_PAD;
+        let feed_bot = f.bottom;
         let inner_w = f.x1 - f.x0;
         let feed_rect = [f.x0, feed_top + FEED_PAD_TOP, f.x1, feed_bot - FEED_PAD_BOT];
         self.feed = feed_rect;
+        self.view_h = (feed_rect[3] - feed_rect[1]).max(0.0);
         let gx0 = f.x0 + FEED_PAD_X;
         let grid_w = inner_w - FEED_PAD_X * 2.0;
         let col_w = (grid_w - GAP) * 0.5;
@@ -279,6 +353,8 @@ impl Feature for Cards {
         let mut content_max_scroll = 0.0_f32;
         let mut clamped_scroll = 0.0_f32;
         let mut hits: Vec<(u8, usize, usize, [f32; 4])> = Vec::new();
+        let mut card_rects: Vec<[f32; 4]> = Vec::with_capacity(self.cards.len());
+        let mut title_rects: Vec<Option<[f32; 4]>> = Vec::with_capacity(self.cards.len());
         let mut faded = None;
 
         let feed_res = (|| -> Result<()> {
@@ -402,15 +478,23 @@ impl Feature for Cards {
                     row_h[*r]
                 };
                 let cy1 = cy0 + ch;
+                card_rects.push([cx0, row_y[*r], cx1, row_y[*r] + ch]);
                 if cy1 < feed_rect[1] || cy0 > feed_rect[3] {
+                    title_rects.push(None);
                     continue;
                 }
 
                 let op = if card.done { 0.75 } else { 1.0 };
                 let ink_on = rgba(t.on_card, op);
+                let is_sel = self.selected.as_deref() == Some(card.id.as_str());
                 let card_hov = matches!(
                     hovered,
-                    Some((HIT_CARD | HIT_CHECK | HIT_TITLE | HIT_SUB_CHECK | HIT_SUB_TITLE, ci, _)) if ci == i
+                    Some((
+                        HIT_CARD | HIT_CHECK | HIT_TITLE | HIT_SUB_CHECK | HIT_SUB_TITLE
+                            | HIT_DELETE | HIT_SNOOZE | HIT_SUB_DELETE,
+                        ci,
+                        _,
+                    )) if ci == i
                 );
 
                 let rr = rrect(cx0, cy0, cx1, cy1, CARD_R);
@@ -418,7 +502,10 @@ impl Feature for Cards {
                 unsafe {
                     brush.SetColor(&rgba(card.color, op));
                     dc.FillRoundedRectangle(&rr, brush);
-                    if card_hov {
+                    if is_sel {
+                        brush.SetColor(&rgba(t.ink, 1.0));
+                        dc.DrawRoundedRectangle(&rr, brush, 2.0, None);
+                    } else if card_hov {
                         brush.SetColor(&rgba(t.on_card, 0.16));
                         dc.DrawRoundedRectangle(&rr, brush, 1.0, None);
                     }
@@ -547,7 +634,9 @@ impl Feature for Cards {
 
                     let ty = cy0 + 28.0;
                     draw_layout(dc, brush, &mc.title, card.title.encode_utf16().count(), lx, ty, ink_on, card.done)?;
-                    if let Some(hr) = clip_rect([lx, ty, rx, ty + mc.title_h], feed_rect) {
+                    let tr = clip_rect([lx, ty, rx, ty + mc.title_h], feed_rect);
+                    title_rects.push(tr);
+                    if let Some(hr) = tr {
                         hits.push((HIT_TITLE, i, 0, hr));
                     }
                     let mut cur_y = ty + mc.title_h;
@@ -596,7 +685,9 @@ impl Feature for Cards {
                     let ty = cy0 + 8.0;
                     let trx = rx - if has_star { 20.0 } else { 0.0 };
                     draw_layout(dc, brush, &mc.title, card.title.encode_utf16().count(), tx, ty, ink_on, card.done)?;
-                    if let Some(hr) = clip_rect([tx, ty, trx, ty + mc.title_h], feed_rect) {
+                    let tr = clip_rect([tx, ty, trx, ty + mc.title_h], feed_rect);
+                    title_rects.push(tr);
+                    if let Some(hr) = tr {
                         hits.push((HIT_TITLE, i, 0, hr));
                     }
                     let mut cur_y = ty + mc.title_h;
@@ -670,7 +761,92 @@ impl Feature for Cards {
                         if let Some(hr) = clip_rect([stx, sy, rx, sy + sh], feed_rect) {
                             hits.push((HIT_SUB_TITLE, i, si, hr));
                         }
+                        let sub_hov = matches!(
+                            hovered,
+                            Some((HIT_SUB_CHECK | HIT_SUB_TITLE | HIT_SUB_DELETE, ci, s_idx))
+                                if ci == i && s_idx == si
+                        );
+                        if sub_hov {
+                            let bx = rx - 7.0;
+                            let by = sy + 8.0;
+                            let del_hov = hovered == Some((HIT_SUB_DELETE, i, si));
+                            // SAFETY: dc and brush valid.
+                            unsafe {
+                                brush.SetColor(&rgba(t.on_card, if del_hov { 0.92 } else { 0.72 }));
+                                dc.FillEllipse(
+                                    &D2D1_ELLIPSE {
+                                        point: Vector2 { X: bx, Y: by },
+                                        radiusX: 7.0,
+                                        radiusY: 7.0,
+                                    },
+                                    brush,
+                                );
+                            }
+                            draw_text(
+                                dc,
+                                brush,
+                                &fmt.btn_x,
+                                "×",
+                                rect_f(bx - 7.0, by - 8.0, bx + 7.0, by + 7.0),
+                                rgba(0xffffff, 1.0),
+                            );
+                            if let Some(hr) = clip_rect(min_hit_box(bx, by, 14.0), feed_rect) {
+                                hits.push((HIT_SUB_DELETE, i, si, hr));
+                            }
+                        }
                         sy += sh + 4.0;
+                    }
+                }
+
+                // Hover/selected action buttons (registered after card/title hits so they win).
+                if card_hov || is_sel {
+                    let btn_cy = cy0 + 6.0 + 10.0;
+                    let mut bx = if has_star { cx1 - 38.0 } else { cx1 - 15.0 };
+                    let del_hov = hovered == Some((HIT_DELETE, i, 0));
+                    // SAFETY: dc and brush valid.
+                    unsafe {
+                        brush.SetColor(&rgba(t.on_card, if del_hov { 1.0 } else { 0.86 }));
+                        dc.FillEllipse(
+                            &D2D1_ELLIPSE {
+                                point: Vector2 { X: bx, Y: btn_cy },
+                                radiusX: 9.0,
+                                radiusY: 9.0,
+                            },
+                            brush,
+                        );
+                    }
+                    draw_text(
+                        dc,
+                        brush,
+                        &fmt.btn_x,
+                        "×",
+                        rect_f(bx - 9.0, btn_cy - 10.0, bx + 9.0, btn_cy + 9.0),
+                        rgba(0xffffff, 1.0),
+                    );
+                    if let Some(hr) = clip_rect(min_hit_box(bx, btn_cy, 18.0), feed_rect) {
+                        hits.push((HIT_DELETE, i, 0, hr));
+                    }
+
+                    if !card.done {
+                        bx -= 22.0;
+                        let snz_hov = hovered == Some((HIT_SNOOZE, i, 0));
+                        // SAFETY: dc and brush valid.
+                        unsafe {
+                            brush.SetColor(&rgba(t.on_card, if snz_hov { 1.0 } else { 0.86 }));
+                            dc.FillEllipse(
+                                &D2D1_ELLIPSE {
+                                    point: Vector2 { X: bx, Y: btn_cy },
+                                    radiusX: 9.0,
+                                    radiusY: 9.0,
+                                },
+                                brush,
+                            );
+                            brush.SetColor(&rgba(0xffffff, 1.0));
+                        }
+                        icons::draw(dc, brush, Icon::Clock, bx - 5.0, btn_cy - 5.0, 10.0);
+                        if let Some(hr) = clip_rect(min_hit_box(bx, btn_cy, 18.0), feed_rect) {
+                            hits.push((HIT_SNOOZE, i, 0, hr));
+                        }
                     }
                 }
             }
@@ -688,6 +864,8 @@ impl Feature for Cards {
 
         self.max_scroll = content_max_scroll;
         self.scroll = clamped_scroll;
+        self.card_rects = card_rects;
+        self.title_rects = title_rects;
         for (kind, a, b, rect) in hits {
             f.hit(kind, a, b, rect);
         }
@@ -717,8 +895,7 @@ impl Feature for Cards {
             HIT_TITLE => {
                 let c = self.cards.get(hit.a)?;
                 Some(Action::Edit(EditRequest {
-                    project_id: c.project_id.clone(),
-                    task_id: c.id.clone(),
+                    target: EditTarget::Title { project_id: c.project_id.clone(), task_id: c.id.clone() },
                     text: c.title.clone(),
                     rect: clip_v(rect),
                     color: c.color,
@@ -730,8 +907,7 @@ impl Feature for Cards {
                 let c = self.cards.get(hit.a)?;
                 let s = c.subs.get(hit.b)?;
                 Some(Action::Edit(EditRequest {
-                    project_id: c.project_id.clone(),
-                    task_id: s.id.clone(),
+                    target: EditTarget::Title { project_id: c.project_id.clone(), task_id: s.id.clone() },
                     text: s.title.clone(),
                     // sub titles are drawn 1 DIP below their row
                     rect: clip_v([rect[0], rect[1] + 1.0, rect[2], rect[3]]),
@@ -740,7 +916,94 @@ impl Feature for Cards {
                     size: 10.5,
                 }))
             }
+            HIT_DELETE => {
+                let c = self.cards.get(hit.a)?;
+                Some(Action::Delete {
+                    project_id: c.project_id.clone(),
+                    task_id: c.id.clone(),
+                })
+            }
+            HIT_SNOOZE => {
+                let c = self.cards.get(hit.a)?;
+                (!c.done).then(|| Action::Snooze {
+                    project_id: c.project_id.clone(),
+                    task_id: c.id.clone(),
+                })
+            }
+            HIT_SUB_DELETE => {
+                let c = self.cards.get(hit.a)?;
+                let s = c.subs.get(hit.b)?;
+                Some(Action::Delete {
+                    project_id: c.project_id.clone(),
+                    task_id: s.id.clone(),
+                })
+            }
             _ => None,
+        }
+    }
+
+    fn key(&mut self, key: Key, _data: &Shared) -> Option<Option<Action>> {
+        match key {
+            Key::Left | Key::Right | Key::Up | Key::Down => {
+                if self.cards.is_empty() {
+                    return None;
+                }
+                let next_idx = match self.selected_index() {
+                    Some(cur) => navigate_card(&self.card_rects, cur, key),
+                    None => self
+                        .card_rects
+                        .iter()
+                        .position(|r| r[3] > self.scroll && r[1] < self.scroll + self.view_h)
+                        .or(Some(0)),
+                };
+                if let Some(idx) = next_idx {
+                    if let Some(c) = self.cards.get(idx) {
+                        self.selected = Some(c.id.clone());
+                    }
+                    if let Some(&r) = self.card_rects.get(idx) {
+                        self.scroll_into_view(r);
+                    }
+                }
+                Some(None)
+            }
+            Key::Space => {
+                let c = self.cards.get(self.selected_index()?)?;
+                Some(Some(Action::SetDone {
+                    project_id: c.project_id.clone(),
+                    task_id: c.id.clone(),
+                    done: !c.done,
+                }))
+            }
+            Key::Enter => {
+                let idx = self.selected_index()?;
+                let c = &self.cards[idx];
+                match self.title_rects.get(idx).copied().flatten() {
+                    Some(rect) => Some(Some(Action::Edit(EditRequest {
+                        target: EditTarget::Title {
+                            project_id: c.project_id.clone(),
+                            task_id: c.id.clone(),
+                        },
+                        text: c.title.clone(),
+                        rect,
+                        color: c.color,
+                        display: true,
+                        size: if c.is_note { 12.5 } else { 11.5 },
+                    }))),
+                    None => {
+                        if let Some(&r) = self.card_rects.get(idx) {
+                            self.scroll_into_view(r);
+                        }
+                        Some(None)
+                    }
+                }
+            }
+            Key::Delete => {
+                let c = self.cards.get(self.selected_index()?)?;
+                Some(Some(Action::Delete {
+                    project_id: c.project_id.clone(),
+                    task_id: c.id.clone(),
+                }))
+            }
         }
     }
 
@@ -752,5 +1015,44 @@ impl Feature for Cards {
         let changed = next != self.scroll;
         self.scroll = next;
         Some(changed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn navigate_2col_and_span() {
+        // [0] left top, [1] right top, [2] full-width below
+        let rects = [
+            [0.0, 0.0, 100.0, 50.0],
+            [106.0, 0.0, 206.0, 50.0],
+            [0.0, 56.0, 206.0, 106.0],
+        ];
+        assert_eq!(navigate_card(&rects, 0, Key::Right), Some(1));
+        assert_eq!(navigate_card(&rects, 0, Key::Left), None);
+        assert_eq!(navigate_card(&rects, 1, Key::Left), Some(0));
+        assert_eq!(navigate_card(&rects, 0, Key::Down), Some(2));
+        assert_eq!(navigate_card(&rects, 1, Key::Down), Some(2));
+        assert_eq!(navigate_card(&rects, 2, Key::Left), None);
+        assert_eq!(navigate_card(&rects, 2, Key::Right), None);
+        assert_eq!(navigate_card(&rects, 2, Key::Up), Some(0));
+        assert_eq!(navigate_card(&rects, 2, Key::Down), None);
+    }
+
+    #[test]
+    fn navigate_tall_neighbor() {
+        // [0] left top, [1] right spanning 2 rows, [2] left bottom
+        let rects = [
+            [0.0, 0.0, 100.0, 50.0],
+            [106.0, 0.0, 206.0, 106.0],
+            [0.0, 56.0, 100.0, 106.0],
+        ];
+        assert_eq!(navigate_card(&rects, 0, Key::Right), Some(1));
+        assert_eq!(navigate_card(&rects, 2, Key::Right), Some(1));
+        assert_eq!(navigate_card(&rects, 0, Key::Down), Some(2));
+        assert_eq!(navigate_card(&rects, 2, Key::Up), Some(0));
+        assert_eq!(navigate_card(&rects, 1, Key::Left), Some(0));
     }
 }
