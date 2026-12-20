@@ -270,7 +270,7 @@ pub fn draw(dc: &ID2D1DeviceContext, dw: &IDWriteFactory, value: f32, model: &Mo
             let cy = t;
             let card_hovered = matches!(
                 model.hover,
-                Some(Hit::Card(c)) | Some(Hit::Check { card: c, .. }) if c == i
+                Some(Hit::Card(c)) | Some(Hit::Check { card: c, .. }) | Some(Hit::Title { card: c, .. }) if c == i
             );
             let accent = rgba(card.accent, 1.0);
 
@@ -343,10 +343,17 @@ pub fn draw(dc: &ID2D1DeviceContext, dw: &IDWriteFactory, value: f32, model: &Mo
                     }
                 }
                 let text_rect = dip_rect(ox + 13.0, chy - 14.0, cr - 10.0, chy + 14.0);
+                if model.hover == Some(Hit::Title { card: i, task: ti }) {
+                    // SAFETY: dc and brush are valid inside BeginDraw/EndDraw.
+                    unsafe {
+                        brush.SetColor(&rgba(0xFFFFFF, 0.06));
+                        dc.FillRectangle(&text_rect, &brush);
+                    }
+                }
                 if task.done {
-                    draw_strikethrough(dc, dw, &brush, &task_fmt, task.title, text_rect, text_done)?;
+                    draw_strikethrough(dc, dw, &brush, &task_fmt, &task.title, text_rect, text_done)?;
                 } else {
-                    draw_text(dc, &brush, &task_fmt, task.title, text_rect, text_dim);
+                    draw_text(dc, &brush, &task_fmt, &task.title, text_rect, text_dim);
                 }
             }
         }

@@ -1,0 +1,307 @@
+//! Inline text editor: a small focusable popup hosting a RichEdit control,
+//! placed over the task title. The panel itself stays WS_EX_NOACTIVATE.
+use std::cell::Cell;
+use std::sync::Once;
+
+use windows::core::{w, Error, Result, HSTRING, PCWSTR};
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    CreateFontIndirectW, CreateSolidBrush, DeleteObject, GetDC, GetTextMetricsW, ReleaseDC,
+    SelectObject, CLEARTYPE_QUALITY, DEFAULT_CHARSET, FW_NORMAL, HFONT, LOGFONTW, TEXTMETRICW,
+};
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, LoadLibraryW};
+use windows::Win32::UI::Controls::RichEdit::{
+    CFM_COLOR, CHARFORMATW, EM_EXLIMITTEXT, EM_SETBKGNDCOLOR, EM_SETCHARFORMAT, EM_SETTEXTMODE,
+    SCF_DEFAULT, TM_PLAINTEXT,
+};
+use windows::Win32::UI::Controls::EM_SETSEL;
+use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VIRTUAL_KEY, VK_ESCAPE, VK_RETURN};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, RegisterClassExW,
+    SendMessageW, SetForegroundWindow, ShowWindow, ES_AUTOHSCROLL, SW_SHOW, WM_CHAR, WM_GETTEXT,
+    WM_GETTEXTLENGTH, WM_KEYDOWN, WM_KILLFOCUS, WM_SETFONT, WM_SETTEXT, WNDCLASSEXW, WS_CHILD,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+};
+
+use crate::window::{push_event, Event};
+
+const POPUP_CLASS: PCWSTR = w!("SeeProtoD2DEditor");
+const SUBCLASS_ID: usize = 1;
+const MAX_CHARS: isize = 256;
+
+const fn rgb(hex: u32) -> COLORREF {
+    let (r, g, b) = ((hex >> 16) & 0xFF, (hex >> 8) & 0xFF, hex & 0xFF);
+    COLORREF((b << 16) | (g << 8) | r)
+}
+
+const BG: COLORREF = rgb(0x1B1D24);
+const FG: COLORREF = rgb(0xF4F4F5);
+
+struct State {
+    owner: HWND,
+    done: Cell<bool>,
+}
+
+pub struct Editor {
+    popup: HWND,
+    edit: HWND,
+    font: HFONT,
+    prev_fg: HWND,
+    state: Box<State>,
+}
+
+impl Editor {
+    /// `rect` is in screen pixels. Takes keyboard focus, text preselected.
+    /// Enter / losing activation -> Event::EditDone { commit: true }, Esc -> false,
+    /// queued with crate::window::push_event(owner, ..).
+    pub fn open(owner: HWND, rect: RECT, scale: f32, text: &str) -> Result<Editor> {
+        static INIT: Once = Once::new();
+        INIT.call_once(|| {
+            // SAFETY: loads system RichEdit library once for the process lifetime.
+            let _ = unsafe { LoadLibraryW(w!("Msftedit.dll")) };
+        });
+
+        // SAFETY: None returns the current executable module handle.
+        let hinstance: HINSTANCE = unsafe { GetModuleHandleW(None)? }.into();
+        ensure_popup_class(hinstance)?;
+
+        // SAFETY: reads the current foreground window handle before we activate the popup.
+        let prev_fg = unsafe { GetForegroundWindow() };
+
+        let w = (rect.right - rect.left).max(1);
+        let h = (rect.bottom - rect.top).max(1);
+        // SAFETY: popup class is registered; owner is a valid window handle on this thread.
+        let popup = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                POPUP_CLASS,
+                PCWSTR::null(),
+                WS_POPUP,
+                rect.left,
+                rect.top,
+                w,
+                h,
+                Some(owner),
+                None,
+                Some(hinstance),
+                None,
+            )?
+        };
+
+        let mut lf = LOGFONTW::default();
+        lf.lfHeight = -(12.0 * scale).round() as i32;
+        lf.lfWeight = FW_NORMAL.0 as i32;
+        lf.lfCharSet = DEFAULT_CHARSET;
+        lf.lfQuality = CLEARTYPE_QUALITY;
+        for (dst, src) in lf.lfFaceName.iter_mut().zip("Segoe UI".encode_utf16()) {
+            *dst = src;
+        }
+        // SAFETY: lf is fully initialized on the stack; font is destroyed on error or in Drop.
+        let font = unsafe { CreateFontIndirectW(&lf) };
+        let line_h = measure_line_height(popup, font, h);
+        let top = ((h - line_h) / 2).max(0);
+        let edit_h = line_h.min(h).max(1);
+
+        let edit_style = WS_CHILD | WS_VISIBLE | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(ES_AUTOHSCROLL as u32);
+        // SAFETY: Msftedit.dll was loaded; popup is a valid parent window on this thread.
+        let edit = match unsafe {
+            CreateWindowExW(
+                Default::default(),
+                w!("RICHEDIT50W"),
+                PCWSTR::null(),
+                edit_style,
+                0,
+                top,
+                w,
+                edit_h,
+                Some(popup),
+                None,
+                Some(hinstance),
+                None,
+            )
+        } {
+            Ok(hwnd) => hwnd,
+            Err(e) => {
+                // SAFETY: cleans up popup and font created above when child creation fails.
+                unsafe {
+                    let _ = DestroyWindow(popup);
+                    if !font.is_invalid() {
+                        let _ = DeleteObject(font.into());
+                    }
+                }
+                return Err(e);
+            }
+        };
+
+        let cf = CHARFORMATW {
+            cbSize: std::mem::size_of::<CHARFORMATW>() as u32,
+            dwMask: CFM_COLOR,
+            crTextColor: FG,
+            ..Default::default()
+        };
+        let initial = HSTRING::from(text);
+        // SAFETY: edit is a valid RICHEDIT50W control on this thread; pointers stay alive for each SendMessageW.
+        unsafe {
+            SendMessageW(edit, EM_SETTEXTMODE, Some(WPARAM(TM_PLAINTEXT.0 as usize)), Some(LPARAM(0)));
+            SendMessageW(edit, EM_EXLIMITTEXT, Some(WPARAM(0)), Some(LPARAM(MAX_CHARS)));
+            SendMessageW(edit, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+            SendMessageW(edit, EM_SETBKGNDCOLOR, Some(WPARAM(0)), Some(LPARAM(BG.0 as isize)));
+            SendMessageW(
+                edit,
+                EM_SETCHARFORMAT,
+                Some(WPARAM(SCF_DEFAULT as usize)),
+                Some(LPARAM((&cf as *const CHARFORMATW) as isize)),
+            );
+            SendMessageW(edit, WM_SETTEXT, Some(WPARAM(0)), Some(LPARAM(initial.as_ptr() as isize)));
+            SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+            let _ = ShowWindow(popup, SW_SHOW);
+            let _ = SetForegroundWindow(popup);
+            let _ = SetFocus(Some(edit));
+        }
+
+        let mut state = Box::new(State { owner, done: Cell::new(false) });
+        let ref_data = (&mut *state as *mut State) as usize;
+        // SAFETY: edit is valid on this thread; state stays heap-allocated until after RemoveWindowSubclass in Drop.
+        if !unsafe { SetWindowSubclass(edit, Some(subclass_proc), SUBCLASS_ID, ref_data) }.as_bool() {
+            // SAFETY: cleans up handles if subclassing fails before Editor is constructed.
+            unsafe {
+                let _ = DestroyWindow(popup);
+                if !font.is_invalid() {
+                    let _ = DeleteObject(font.into());
+                }
+            }
+            return Err(Error::from_thread());
+        }
+
+        Ok(Editor { popup, edit, font, prev_fg, state })
+    }
+
+    pub fn text(&self) -> String {
+        // SAFETY: self.edit is a valid child window on this thread.
+        let len = unsafe { SendMessageW(self.edit, WM_GETTEXTLENGTH, Some(WPARAM(0)), Some(LPARAM(0))) }.0;
+        if len <= 0 {
+            return String::new();
+        }
+        let mut buf = vec![0u16; len as usize + 1];
+        // SAFETY: buf has space for len UTF-16 code units plus the null terminator.
+        let copied = unsafe {
+            SendMessageW(
+                self.edit,
+                WM_GETTEXT,
+                Some(WPARAM(buf.len())),
+                Some(LPARAM(buf.as_mut_ptr() as isize)),
+            )
+        }
+        .0;
+        let n = (copied.max(0) as usize).min(buf.len());
+        String::from_utf16_lossy(&buf[..n])
+    }
+}
+
+impl Drop for Editor {
+    fn drop(&mut self) {
+        // Guard against reentrant WM_KILLFOCUS / subclass callbacks during teardown.
+        self.state.done.set(true);
+        // SAFETY: reads foreground state, removes subclass before destroying window, frees font,
+        // and restores previous foreground window only if our popup still owns it.
+        unsafe {
+            let was_fg = GetForegroundWindow() == self.popup;
+            let _ = RemoveWindowSubclass(self.edit, Some(subclass_proc), SUBCLASS_ID);
+            let _ = DestroyWindow(self.popup);
+            if !self.font.is_invalid() {
+                let _ = DeleteObject(self.font.into());
+            }
+            if was_fg && !self.prev_fg.is_invalid() && self.prev_fg != self.popup {
+                let _ = SetForegroundWindow(self.prev_fg);
+            }
+        }
+    }
+}
+
+fn ensure_popup_class(hinstance: HINSTANCE) -> Result<()> {
+    static REGISTERED: Once = Once::new();
+    let mut err = None;
+    REGISTERED.call_once(|| {
+        // SAFETY: creates a process-lifetime dark background brush for the popup class.
+        let brush = unsafe { CreateSolidBrush(BG) };
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(popup_proc),
+            hInstance: hinstance,
+            hbrBackground: brush,
+            lpszClassName: POPUP_CLASS,
+            ..Default::default()
+        };
+        // SAFETY: wc is properly initialized and POPUP_CLASS is a static wide string.
+        if unsafe { RegisterClassExW(&wc) } == 0 {
+            err = Some(Error::from_thread());
+        }
+    });
+    err.map_or(Ok(()), Err)
+}
+
+unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // SAFETY: plain forward to the default window procedure.
+    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
+fn measure_line_height(hwnd: HWND, font: HFONT, fallback: i32) -> i32 {
+    if font.is_invalid() {
+        return fallback;
+    }
+    // SAFETY: gets popup DC, temporarily selects font, reads metrics, restores and releases DC.
+    unsafe {
+        let hdc = GetDC(Some(hwnd));
+        if hdc.is_invalid() {
+            return fallback;
+        }
+        let old = SelectObject(hdc, font.into());
+        let mut tm = TEXTMETRICW::default();
+        let ok = GetTextMetricsW(hdc, &mut tm).as_bool();
+        SelectObject(hdc, old);
+        ReleaseDC(Some(hwnd), hdc);
+        if ok && tm.tmHeight > 0 { tm.tmHeight } else { fallback }
+    }
+}
+
+fn finish(ref_data: usize, commit: bool) {
+    // SAFETY: ref_data points to Editor::state, alive until after RemoveWindowSubclass in Drop.
+    let state = unsafe { &*(ref_data as *const State) };
+    if !state.done.replace(true) {
+        push_event(state.owner, Event::EditDone { commit });
+    }
+}
+
+unsafe extern "system" fn subclass_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _uid: usize,
+    ref_data: usize,
+) -> LRESULT {
+    match msg {
+        WM_KEYDOWN => match VIRTUAL_KEY(wparam.0 as u16) {
+            VK_RETURN => {
+                finish(ref_data, true);
+                LRESULT(0)
+            }
+            VK_ESCAPE => {
+                finish(ref_data, false);
+                LRESULT(0)
+            }
+            // SAFETY: forwards unhandled key events to the original RichEdit proc.
+            _ => unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) },
+        },
+        // Swallow Enter/Esc chars so RichEdit does not emit a system beep.
+        WM_CHAR if wparam.0 == '\r' as usize || wparam.0 == '\x1b' as usize => LRESULT(0),
+        WM_KILLFOCUS => {
+            finish(ref_data, true);
+            // SAFETY: lets RichEdit complete its own focus-loss cleanup.
+            unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+        }
+        // SAFETY: forwards all other messages to the original RichEdit proc.
+        _ => unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) },
+    }
+}

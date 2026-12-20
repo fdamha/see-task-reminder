@@ -44,6 +44,8 @@ pub enum Event {
     /// WM_APP + 1, posted by the measurement script.
     Toggle,
     Paint,
+    /// The inline editor finished.
+    EditDone { commit: bool },
     Quit,
 }
 
@@ -51,7 +53,7 @@ thread_local! {
     static EVENTS: RefCell<Vec<Event>> = const { RefCell::new(Vec::new()) };
 }
 
-fn push_event(hwnd: HWND, event: Event) {
+pub fn push_event(hwnd: HWND, event: Event) {
     EVENTS.with(|q| q.borrow_mut().push(event));
     // Wake GetMessageW if this message arrived via SendMessage instead of the queue.
     // SAFETY: hwnd is a valid window handle on this thread; WM_NULL is a no-op wake message.

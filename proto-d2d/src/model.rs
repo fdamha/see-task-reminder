@@ -9,13 +9,14 @@ pub const GAP: f32 = 10.0;
 pub const GRID_TOP: f32 = 62.0;
 pub const CARD_H: f32 = 148.0;
 
-pub struct Task { pub title: &'static str, pub done: bool }
+pub struct Task { pub title: String, pub done: bool }
 pub struct Card { pub title: &'static str, pub accent: u32, pub tasks: Vec<Task> }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hit {
     Card(usize),
     Check { card: usize, task: usize },
+    Title { card: usize, task: usize },
 }
 
 pub struct Model {
@@ -39,7 +40,21 @@ pub fn check_center(i: usize, t: usize, scroll: f32) -> (f32, f32) {
     (left + 19.0, top + 76.0 + t as f32 * 36.0)
 }
 
+/// Where the title of task `t` in card `i` is drawn (and edited).
+pub fn title_rect(i: usize, t: usize, scroll: f32) -> [f32; 4] {
+    let (cx, cy) = check_center(i, t, scroll);
+    [cx + 13.0, cy - 14.0, card_rect(i, scroll)[2] - 10.0, cy + 14.0]
+}
+
 impl Model {
+    /// Blank input keeps the old title.
+    pub fn rename(&mut self, card: usize, task: usize, title: &str) {
+        let title = title.trim();
+        if !title.is_empty() {
+            self.cards[card].tasks[task].title = title.to_owned();
+        }
+    }
+
     /// 20 dummy cards (Indonesian titles), 2 tasks each, distinct-ish accents.
     pub fn new() -> Self {
         const DATA: [(&str, u32, &str, &str); 20] = [
@@ -70,8 +85,8 @@ impl Model {
                 title,
                 accent,
                 tasks: vec![
-                    Task { title: t0, done: false },
-                    Task { title: t1, done: false },
+                    Task { title: t0.into(), done: false },
+                    Task { title: t1.into(), done: false },
                 ],
             })
             .collect();
@@ -95,9 +110,13 @@ impl Model {
             let [l, t, r, b] = card_rect(i, self.scroll);
             if x >= l && x <= r && y >= t && y <= b {
                 for ti in 0..card.tasks.len() {
-                    let (_, cy) = check_center(i, ti, self.scroll);
+                    let (cx, cy) = check_center(i, ti, self.scroll);
                     if (y - cy).abs() <= 16.0 {
-                        return Some(Hit::Check { card: i, task: ti });
+                        return Some(if x <= cx + 13.0 {
+                            Hit::Check { card: i, task: ti }
+                        } else {
+                            Hit::Title { card: i, task: ti }
+                        });
                     }
                 }
                 return Some(Hit::Card(i));
@@ -160,9 +179,18 @@ mod tests {
         assert!(m.click(cx, cy));
         assert!(m.cards[0].tasks[1].done);
         assert_eq!(m.remaining(), before - 1);
-        assert!(m.click(cx + 80.0, cy + 15.0));
+        assert_eq!(m.hit(cx + 80.0, cy), Some(Hit::Title { card: 0, task: 1 }));
+        assert!(m.click(cx, cy + 15.0));
         assert!(!m.cards[0].tasks[1].done);
         assert_eq!(m.remaining(), before);
+    }
+
+    #[test]
+    fn rename_trims_and_ignores_blank() {
+        let mut m = Model::new();
+        m.rename(0, 0, "  Baru  ");
+        m.rename(0, 0, "   ");
+        assert_eq!(m.cards[0].tasks[0].title, "Baru");
     }
 
     #[test]
