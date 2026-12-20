@@ -1,16 +1,39 @@
 //! Card data, scroll, hover and hit testing. Coordinates are panel-local DIPs
 //! (origin = panel top-left). No Win32 here.
 
+use std::collections::HashSet;
+
 use crate::ui::{PANEL_H, PANEL_W};
 
 pub const PAD: f32 = 16.0;
 pub const GAP: f32 = 10.0;
 /// Cards scroll below this line; the header above it stays put.
 pub const GRID_TOP: f32 = 62.0;
-pub const CARD_H: f32 = 148.0;
 
-pub struct Task { pub title: String, pub done: bool }
-pub struct Card { pub title: &'static str, pub accent: u32, pub tasks: Vec<Task> }
+const CARD_HEADER_H: f32 = 48.0;
+const ROW_H: f32 = 36.0;
+const CARD_PAD_B: f32 = 10.0;
+const CARD_MIN_H: f32 = 84.0;
+
+pub struct Task {
+    pub id: String,
+    pub title: String,
+    pub done: bool,
+}
+
+pub struct Card {
+    pub project_id: String,
+    pub title: String,
+    pub accent: u32,
+    pub tasks: Vec<Task>,
+}
+
+pub struct InTask {
+    pub id: String,
+    pub project_id: String,
+    pub title: String,
+    pub done: bool,
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hit {
@@ -24,81 +47,115 @@ pub struct Model {
     /// 0..=max_scroll()
     pub scroll: f32,
     pub hover: Option<Hit>,
+    pub status: String,
 }
 
-/// [left, top, right, bottom] of card `i` in a 2-column grid, after scrolling.
-pub fn card_rect(i: usize, scroll: f32) -> [f32; 4] {
-    let w = (PANEL_W - 2.0 * PAD - GAP) * 0.5;
-    let left = PAD + (i % 2) as f32 * (w + GAP);
-    let top = GRID_TOP + (i / 2) as f32 * (CARD_H + GAP) - scroll;
-    [left, top, left + w, top + CARD_H]
-}
-
-/// Center of the check circle of task `t` (0 or 1) in card `i`, after scrolling.
-pub fn check_center(i: usize, t: usize, scroll: f32) -> (f32, f32) {
-    let [left, top, _, _] = card_rect(i, scroll);
-    (left + 19.0, top + 76.0 + t as f32 * 36.0)
-}
-
-/// Where the title of task `t` in card `i` is drawn (and edited).
-pub fn title_rect(i: usize, t: usize, scroll: f32) -> [f32; 4] {
-    let (cx, cy) = check_center(i, t, scroll);
-    [cx + 13.0, cy - 14.0, card_rect(i, scroll)[2] - 10.0, cy + 14.0]
+fn card_height(tasks: usize) -> f32 {
+    (CARD_HEADER_H + tasks as f32 * ROW_H + CARD_PAD_B).max(CARD_MIN_H)
 }
 
 impl Model {
-    /// Blank input keeps the old title.
-    pub fn rename(&mut self, card: usize, task: usize, title: &str) {
-        let title = title.trim();
-        if !title.is_empty() {
-            self.cards[card].tasks[task].title = title.to_owned();
+    pub fn new() -> Self {
+        Self {
+            cards: Vec::new(),
+            scroll: 0.0,
+            hover: None,
+            status: String::new(),
         }
     }
 
-    /// 20 dummy cards (Indonesian titles), 2 tasks each, distinct-ish accents.
-    pub fn new() -> Self {
-        const DATA: [(&str, u32, &str, &str); 20] = [
-            ("Desain UI", 0x60A5FA, "Wireframe popup", "Skala tipografi"),
-            ("Backend API", 0x34D399, "Endpoint auth", "Cache respons"),
-            ("Rilis v2", 0xFBBF24, "Catatan rilis", "Uji regresi"),
-            ("Pemasaran", 0xF472B6, "Draf pengumuman", "Materi visual"),
-            ("Dokumentasi", 0xA78BFA, "Panduan singkat", "Contoh setelan"),
-            ("Keamanan", 0xFB7185, "Audit izin", "Rotasi kunci"),
-            ("Basis Data", 0x38BDF8, "Indeks kueri", "Skema migrasi"),
-            ("Notifikasi", 0x4ADE80, "Suara pengingat", "Jadwal tunda"),
-            ("Sinkronisasi", 0xFACC15, "Cek konflik", "Antrean offline"),
-            ("Aksesibilitas", 0xE879F9, "Fokus keyboard", "Kontras teks"),
-            ("Performa", 0x2DD4BF, "Kurangi alokasi", "Profil render"),
-            ("Lokalisasi", 0xFB923C, "String menu", "Format tanggal"),
-            ("Analitik", 0x818CF8, "Pelacakan galat", "Laporan mingguan"),
-            ("Pengujian", 0xA3E635, "Uji unit model", "Skenario scroll"),
-            ("Onboarding", 0xF43F5E, "Tur singkat", "Daftar contoh"),
-            ("Integrasi", 0x22D3EE, "OAuth token", "Refresh otomatis"),
-            ("Cadangan", 0xC084FC, "Ekspor JSON", "Uji pemulihan"),
-            ("Tema Warna", 0xF59E0B, "Mode gelap", "Aksen kartu"),
-            ("Instalasi", 0x10B981, "Paket MSI", "Auto-start"),
-            ("Umpan Balik", 0xEC4899, "Form laporan", "Tinjau isu"),
-        ];
-        let cards = DATA
-            .into_iter()
-            .map(|(title, accent, t0, t1)| Card {
-                title,
-                accent,
-                tasks: vec![
-                    Task { title: t0.into(), done: false },
-                    Task { title: t1.into(), done: false },
-                ],
+    /// Replaces cards from synced data: one card per project in order (empty included).
+    /// Keeps not-done tasks, and done tasks only if their id was already visible.
+    pub fn set_data(&mut self, projects: &[(String, String, u32)], tasks: &[InTask]) {
+        let visible: HashSet<&str> = self
+            .cards
+            .iter()
+            .flat_map(|c| c.tasks.iter().map(|t| t.id.as_str()))
+            .collect();
+
+        let cards = projects
+            .iter()
+            .map(|(pid, title, accent)| {
+                let card_tasks = tasks
+                    .iter()
+                    .filter(|t| t.project_id == *pid && (!t.done || visible.contains(t.id.as_str())))
+                    .map(|t| Task {
+                        id: t.id.clone(),
+                        title: t.title.clone(),
+                        done: t.done,
+                    })
+                    .collect();
+                Card {
+                    project_id: pid.clone(),
+                    title: title.clone(),
+                    accent: *accent,
+                    tasks: card_tasks,
+                }
             })
             .collect();
-        Self { cards, scroll: 0.0, hover: None }
+
+        self.cards = cards;
+        self.hover = None;
+        self.scroll = self.scroll.clamp(0.0, self.max_scroll());
+    }
+
+    /// Unscrolled [left, top, right, bottom] per card (shortest column first) and content bottom.
+    fn layout(&self) -> (Vec<[f32; 4]>, f32) {
+        let w = (PANEL_W - 2.0 * PAD - GAP) * 0.5;
+        let mut col_y = [GRID_TOP, GRID_TOP];
+        let mut rects = Vec::with_capacity(self.cards.len());
+        for card in &self.cards {
+            let col = if col_y[1] < col_y[0] { 1 } else { 0 };
+            let h = card_height(card.tasks.len());
+            let left = PAD + col as f32 * (w + GAP);
+            let top = col_y[col];
+            rects.push([left, top, left + w, top + h]);
+            col_y[col] = top + h + GAP;
+        }
+        let bottom = if self.cards.is_empty() {
+            GRID_TOP
+        } else {
+            col_y[0].max(col_y[1]) - GAP
+        };
+        (rects, bottom)
+    }
+
+    /// [left, top, right, bottom] of card `i` in the 2-column layout, after scrolling.
+    pub fn card_rect(&self, i: usize) -> [f32; 4] {
+        let [l, t, r, b] = self.layout().0[i];
+        [l, t - self.scroll, r, b - self.scroll]
+    }
+
+    /// Center of the check circle of task `t` in card `i`, after scrolling.
+    pub fn check_center(&self, i: usize, t: usize) -> (f32, f32) {
+        let [left, top, _, _] = self.card_rect(i);
+        (left + 19.0, top + CARD_HEADER_H + t as f32 * ROW_H + ROW_H * 0.5)
+    }
+
+    /// Where the title of task `t` in card `i` is drawn (and edited).
+    pub fn title_rect(&self, i: usize, t: usize) -> [f32; 4] {
+        let [_, _, right, _] = self.card_rect(i);
+        let (cx, cy) = self.check_center(i, t);
+        [cx + 13.0, cy - 14.0, right - 10.0, cy + 14.0]
+    }
+
+    /// Trims input; ignores blank or unchanged titles.
+    pub fn rename(&mut self, card: usize, task: usize, title: &str) -> Option<(String, String, String)> {
+        let title = title.trim();
+        let c = self.cards.get_mut(card)?;
+        let t = c.tasks.get_mut(task)?;
+        if title.is_empty() || title == t.title {
+            return None;
+        }
+        t.title = title.to_owned();
+        Some((c.project_id.clone(), t.id.clone(), t.title.clone()))
     }
 
     pub fn max_scroll(&self) -> f32 {
-        let rows = self.cards.len().div_ceil(2);
-        if rows == 0 {
+        if self.cards.is_empty() {
             return 0.0;
         }
-        let bottom = GRID_TOP + rows as f32 * CARD_H + (rows - 1) as f32 * GAP;
+        let (_, bottom) = self.layout();
         (bottom + PAD - PANEL_H).max(0.0)
     }
 
@@ -106,11 +163,15 @@ impl Model {
         if y < GRID_TOP || y > PANEL_H {
             return None;
         }
+        let (rects, _) = self.layout();
         for (i, card) in self.cards.iter().enumerate() {
-            let [l, t, r, b] = card_rect(i, self.scroll);
+            let [l, raw_t, r, raw_b] = rects[i];
+            let t = raw_t - self.scroll;
+            let b = raw_b - self.scroll;
             if x >= l && x <= r && y >= t && y <= b {
                 for ti in 0..card.tasks.len() {
-                    let (cx, cy) = check_center(i, ti, self.scroll);
+                    let cx = l + 19.0;
+                    let cy = t + CARD_HEADER_H + ti as f32 * ROW_H + ROW_H * 0.5;
                     if (y - cy).abs() <= 16.0 {
                         return Some(if x <= cx + 13.0 {
                             Hit::Check { card: i, task: ti }
@@ -133,14 +194,15 @@ impl Model {
         changed
     }
 
-    /// Toggles a task when its check circle is hit. Returns true if changed.
-    pub fn click(&mut self, x: f32, y: f32) -> bool {
+    /// Toggles a task when its check circle is hit.
+    pub fn click(&mut self, x: f32, y: f32) -> Option<(String, String, bool)> {
         if let Some(Hit::Check { card, task }) = self.hit(x, y) {
-            let t = &mut self.cards[card].tasks[task];
+            let c = &mut self.cards[card];
+            let t = &mut c.tasks[task];
             t.done = !t.done;
-            return true;
+            return Some((c.project_id.clone(), t.id.clone(), t.done));
         }
-        false
+        None
     }
 
     /// Positive = content moves up. Clamped. Returns true if changed.
@@ -160,45 +222,149 @@ impl Model {
 mod tests {
     use super::*;
 
+    fn sample_model() -> Model {
+        let mut m = Model::new();
+        let projects: Vec<(String, String, u32)> = (0..12)
+            .map(|i| (format!("p{i}"), format!("Proyek {i}"), 0x60A5FA))
+            .collect();
+        let mut tasks = Vec::new();
+        for i in 0..12 {
+            let count = if i % 3 == 0 { 0 } else { (i % 4) + 1 };
+            for t in 0..count {
+                tasks.push(InTask {
+                    id: format!("p{i}-t{t}"),
+                    project_id: format!("p{i}"),
+                    title: format!("Tugas {i}.{t}"),
+                    done: false,
+                });
+            }
+        }
+        m.set_data(&projects, &tasks);
+        m
+    }
+
+    #[test]
+    fn new_model_is_empty() {
+        let m = Model::new();
+        assert!(m.cards.is_empty());
+        assert_eq!(m.scroll, 0.0);
+        assert_eq!(m.max_scroll(), 0.0);
+        assert_eq!(m.remaining(), 0);
+        assert_eq!(m.status, "");
+    }
+
+    #[test]
+    fn set_data_keeps_visible_done_and_empty_projects() {
+        let mut m = Model::new();
+        let projects = vec![
+            ("p0".into(), "Satu".into(), 0x60A5FA),
+            ("p1".into(), "Kosong".into(), 0x34D399),
+        ];
+        let tasks = vec![
+            InTask { id: "t1".into(), project_id: "p0".into(), title: "Aktif".into(), done: false },
+            InTask { id: "t2".into(), project_id: "p0".into(), title: "Selesai lama".into(), done: true },
+        ];
+        m.set_data(&projects, &tasks);
+        assert_eq!(m.cards.len(), 2);
+        assert_eq!(m.cards[0].tasks.len(), 1);
+        assert_eq!(m.cards[0].tasks[0].id, "t1");
+        assert!(m.cards[1].tasks.is_empty());
+
+        let (cx, cy) = m.check_center(0, 0);
+        assert_eq!(
+            m.click(cx, cy),
+            Some(("p0".into(), "t1".into(), true))
+        );
+        m.set_hover(Some((cx, cy)));
+        assert!(m.hover.is_some());
+
+        let updated = vec![
+            InTask { id: "t1".into(), project_id: "p0".into(), title: "Aktif".into(), done: true },
+            InTask { id: "t2".into(), project_id: "p0".into(), title: "Selesai lama".into(), done: true },
+            InTask { id: "t3".into(), project_id: "p0".into(), title: "Baru".into(), done: false },
+        ];
+        m.set_data(&projects, &updated);
+        assert_eq!(m.hover, None);
+        let ids: Vec<&str> = m.cards[0].tasks.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, vec!["t1", "t3"]);
+    }
+
+    #[test]
+    fn shortest_column_placement() {
+        let mut m = Model::new();
+        let projects = vec![
+            ("p0".into(), "Tinggi".into(), 0x60A5FA),
+            ("p1".into(), "Pendek".into(), 0x34D399),
+            ("p2".into(), "Berikutnya".into(), 0xFBBF24),
+        ];
+        let tasks = vec![
+            InTask { id: "a".into(), project_id: "p0".into(), title: "1".into(), done: false },
+            InTask { id: "b".into(), project_id: "p0".into(), title: "2".into(), done: false },
+            InTask { id: "c".into(), project_id: "p0".into(), title: "3".into(), done: false },
+        ];
+        m.set_data(&projects, &tasks);
+        let r0 = m.card_rect(0);
+        let r1 = m.card_rect(1);
+        let r2 = m.card_rect(2);
+        assert_eq!(r0[3] - r0[1], 48.0 + 3.0 * 36.0 + 10.0);
+        assert_eq!(r1[3] - r1[1], 84.0);
+        // Card 2 goes under the shorter column (col 1).
+        assert_eq!(r2[0], r1[0]);
+        assert_eq!(r2[1], r1[3] + GAP);
+    }
+
     #[test]
     fn scroll_is_clamped() {
-        let mut m = Model::new();
+        let mut m = sample_model();
         assert!(!m.scroll_by(-10.0));
         assert_eq!(m.scroll, 0.0);
+        assert!(m.max_scroll() > 0.0);
         assert!(m.scroll_by(10_000.0));
         assert_eq!(m.scroll, m.max_scroll());
-        let last_bottom = card_rect(m.cards.len() - 1, m.scroll)[3];
-        assert_eq!(last_bottom, PANEL_H - PAD);
+        let max_bottom = (0..m.cards.len())
+            .map(|i| m.card_rect(i)[3])
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert_eq!(max_bottom, PANEL_H - PAD);
     }
 
     #[test]
     fn check_click_toggles_task() {
-        let mut m = Model::new();
+        let mut m = sample_model();
         let before = m.remaining();
-        let (cx, cy) = check_center(0, 1, m.scroll);
-        assert!(m.click(cx, cy));
-        assert!(m.cards[0].tasks[1].done);
+        let (cx, cy) = m.check_center(1, 1);
+        assert_eq!(
+            m.click(cx, cy),
+            Some(("p1".into(), "p1-t1".into(), true))
+        );
+        assert!(m.cards[1].tasks[1].done);
         assert_eq!(m.remaining(), before - 1);
-        assert_eq!(m.hit(cx + 80.0, cy), Some(Hit::Title { card: 0, task: 1 }));
-        assert!(m.click(cx, cy + 15.0));
-        assert!(!m.cards[0].tasks[1].done);
+        assert_eq!(m.hit(cx + 80.0, cy), Some(Hit::Title { card: 1, task: 1 }));
+        assert_eq!(
+            m.click(cx, cy + 15.0),
+            Some(("p1".into(), "p1-t1".into(), false))
+        );
+        assert!(!m.cards[1].tasks[1].done);
         assert_eq!(m.remaining(), before);
     }
 
     #[test]
-    fn rename_trims_and_ignores_blank() {
-        let mut m = Model::new();
-        m.rename(0, 0, "  Baru  ");
-        m.rename(0, 0, "   ");
-        assert_eq!(m.cards[0].tasks[0].title, "Baru");
+    fn rename_trims_and_ignores_blank_or_unchanged() {
+        let mut m = sample_model();
+        assert_eq!(
+            m.rename(1, 0, "  Baru  "),
+            Some(("p1".into(), "p1-t0".into(), "Baru".into()))
+        );
+        assert_eq!(m.rename(1, 0, "   "), None);
+        assert_eq!(m.rename(1, 0, "Baru"), None);
+        assert_eq!(m.cards[1].tasks[0].title, "Baru");
     }
 
     #[test]
     fn header_click_is_ignored() {
-        let mut m = Model::new();
+        let mut m = sample_model();
         m.scroll_by(50.0);
-        let (cx, cy) = check_center(0, 0, m.scroll);
+        let (cx, cy) = m.check_center(1, 0);
         assert_eq!(m.hit(cx, GRID_TOP - 1.0), None);
-        assert!(!m.click(cx, cy.min(GRID_TOP - 1.0)));
+        assert_eq!(m.click(cx, cy.min(GRID_TOP - 1.0)), None);
     }
 }

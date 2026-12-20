@@ -14,7 +14,6 @@ use rand::RngCore;
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
 use crate::storage;
@@ -35,7 +34,7 @@ const MAX_CALLBACK_REQUEST_BYTES: usize = 8192;
 
 static TOKENS_WRITE_LOCK: Mutex<()> = Mutex::new(());
 static LOGIN_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
-static REFRESH_LOCK: OnceLock<tauri::async_runtime::Mutex<()>> = OnceLock::new();
+static REFRESH_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthError {
@@ -575,7 +574,7 @@ async fn refresh_locked(
     failed_token: Option<&str>,
 ) -> Result<String, AuthError> {
     // Serialize refreshes so concurrent API calls do not race Google's token endpoint.
-    let lock = REFRESH_LOCK.get_or_init(|| tauri::async_runtime::Mutex::new(()));
+    let lock = REFRESH_LOCK.get_or_init(|| tokio::sync::Mutex::new(()));
     let _guard = lock.lock().await;
 
     let tokens = match load_tokens_from_dir(dir) {
@@ -634,8 +633,9 @@ pub async fn force_refresh_access_token(failed_token: &str) -> Result<String, Au
     refresh_locked(&dir, Some(failed_token)).await
 }
 
-#[tauri::command]
-pub async fn google_login(app: tauri::AppHandle) -> Result<AuthStatus, String> {
+pub async fn google_login(
+    open_url: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<AuthStatus, String> {
     let _login_guard = LoginGuard::acquire().map_err(|e| e.to_string())?;
     let dir = storage::app_data_dir()?;
     let creds = load_credentials_from_dir(&dir).map_err(|e| e.to_string())?;
@@ -655,12 +655,10 @@ pub async fn google_login(app: tauri::AppHandle) -> Result<AuthStatus, String> {
     let auth_url = build_auth_url(&creds, &redirect_uri, &code_challenge, &state)
         .map_err(|e| e.to_string())?;
 
-    app.opener()
-        .open_url(&auth_url, None::<&str>)
-        .map_err(|e| format!("Gagal membuka browser untuk login Google: {e}"))?;
+    open_url(&auth_url).map_err(|e| format!("Gagal membuka browser untuk login Google: {e}"))?;
 
     let expected_state = state.clone();
-    let code = tauri::async_runtime::spawn_blocking(move || {
+    let code = tokio::task::spawn_blocking(move || {
         wait_for_oauth_callback(
             listener,
             &expected_state,
@@ -676,7 +674,7 @@ pub async fn google_login(app: tauri::AppHandle) -> Result<AuthStatus, String> {
         .map_err(|e| e.to_string())?;
 
     // Hold REFRESH_LOCK while committing fresh tokens so an in-flight refresh cannot overwrite them.
-    let lock = REFRESH_LOCK.get_or_init(|| tauri::async_runtime::Mutex::new(()));
+    let lock = REFRESH_LOCK.get_or_init(|| tokio::sync::Mutex::new(()));
     let _refresh_guard = lock.lock().await;
     save_tokens_to_dir(&dir, &tokens).map_err(|e| e.to_string())?;
     storage::update_cache_auth_expired_in_dir(&dir, false)?;
@@ -687,7 +685,6 @@ pub async fn google_login(app: tauri::AppHandle) -> Result<AuthStatus, String> {
     })
 }
 
-#[tauri::command]
 pub fn get_auth_status() -> Result<AuthStatus, String> {
     let dir = storage::app_data_dir()?;
     let has_tokens = matches!(
@@ -706,6 +703,14 @@ mod tests {
     use super::*;
     use crate::models::{AppCache, OfflineOp, Project, TaskItem};
     use std::path::PathBuf;
+
+    fn block_on<F: std::future::Future>(fut: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("build tokio runtime")
+            .block_on(fut)
+    }
 
     fn make_temp_dir(label: &str) -> PathBuf {
         let nanos = SystemTime::now()
@@ -890,7 +895,7 @@ mod tests {
         };
         storage::save_cache_to_dir(&dir, &cache).expect("save cache");
 
-        let err = tauri::async_runtime::block_on(get_valid_access_token_in_dir(&dir));
+        let err = block_on(get_valid_access_token_in_dir(&dir));
         assert!(matches!(err, Err(AuthError::AuthExpired(_))));
 
         let after = storage::load_cache_from_dir(&dir).expect("reload cache");

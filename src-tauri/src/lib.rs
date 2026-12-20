@@ -1,9 +1,8 @@
-mod google_api;
-mod google_auth;
-mod models;
+mod commands;
 mod power_watch;
-mod storage;
 mod window_ctrl;
+
+use see_core::{models, storage};
 
 #[tauri::command]
 fn ping() -> &'static str {
@@ -57,26 +56,26 @@ pub fn run() {
             window_ctrl::check_for_update,
             window_ctrl::download_update,
             window_ctrl::install_update,
-            storage::get_data_dir,
-            storage::load_cache,
-            storage::save_cache,
-            storage::set_project_color,
-            storage::set_starred_task_ids,
-            storage::set_card_layout,
-            storage::set_bento_layout_state,
-            google_auth::google_login,
-            google_auth::get_auth_status,
-            google_api::sync_google_data,
-            google_api::create_task,
-            google_api::update_task,
-            google_api::move_task,
-            google_api::complete_task,
-            google_api::uncomplete_task,
-            google_api::delete_task,
-            google_api::create_project,
-            google_api::delete_project,
-            google_api::retry_failed_ops,
-            google_api::discard_failed_ops,
+            commands::get_data_dir,
+            commands::load_cache,
+            commands::save_cache,
+            commands::set_project_color,
+            commands::set_starred_task_ids,
+            commands::set_card_layout,
+            commands::set_bento_layout_state,
+            commands::google_login,
+            commands::get_auth_status,
+            commands::sync_google_data,
+            commands::create_task,
+            commands::update_task,
+            commands::move_task,
+            commands::complete_task,
+            commands::uncomplete_task,
+            commands::delete_task,
+            commands::create_project,
+            commands::delete_project,
+            commands::retry_failed_ops,
+            commands::discard_failed_ops,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

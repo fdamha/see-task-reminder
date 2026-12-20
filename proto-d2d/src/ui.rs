@@ -2,22 +2,22 @@
 //! (NOTCH_W + PANEL_W) x PANEL_H; `scale` converts DIPs to physical pixels.
 use windows::core::{w, Result};
 use windows::Win32::Foundation::RECT;
-use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_COLOR_F, D2D_RECT_F,
-};
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1DeviceContext, ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_ALIASED,
-    D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_ROUNDED_RECT,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
-    DWRITE_TEXT_RANGE,
+    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL,
+    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL,
+    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER,
+    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_RANGE,
+    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 use windows_numerics::Vector2;
 
-use crate::model::{card_rect, check_center, Hit, Model, GRID_TOP, PAD};
+use crate::model::{Hit, Model, GRID_TOP, PAD};
 
 pub const NOTCH_W: f32 = 22.0;
 pub const NOTCH_H: f32 = 144.0;
@@ -27,6 +27,10 @@ pub const PANEL_H: f32 = 700.0;
 const NOTCH_R: f32 = 10.0;
 const PANEL_R: f32 = 18.0;
 const CARD_R: f32 = 12.0;
+
+const STATUS_LEFT: f32 = 130.0;
+const STATUS_TOP: f32 = 16.0;
+const STATUS_BOTTOM: f32 = 50.0;
 
 const fn rgba(hex: u32, a: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
@@ -86,11 +90,17 @@ pub fn hit_notch(x: i32, y: i32, value: f32, scale: f32) -> bool {
     dx >= nx && dx <= nx + NOTCH_W && dy >= ny && dy <= ny + NOTCH_H
 }
 
+/// True when panel-local (px, py) DIPs fall inside the clickable header status area.
+pub fn hit_status(px: f32, py: f32) -> bool {
+    px >= STATUS_LEFT && px <= PANEL_W - PAD && py >= STATUS_TOP && py <= STATUS_BOTTOM
+}
+
 fn make_format(
     dw: &IDWriteFactory,
-    weight: windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT,
+    weight: DWRITE_FONT_WEIGHT,
     size: f32,
-    center: bool,
+    align: DWRITE_TEXT_ALIGNMENT,
+    ellipsis: bool,
 ) -> Result<IDWriteTextFormat> {
     // SAFETY: static font/locale strings outlive the call; dw is a valid factory.
     let fmt = unsafe {
@@ -104,16 +114,19 @@ fn make_format(
             w!("id-ID"),
         )?
     };
-    if center {
-        // SAFETY: fmt is a valid newly created text format.
-        unsafe {
-            fmt.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
-            fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-        }
-    } else {
-        // SAFETY: fmt is a valid newly created text format.
-        unsafe {
-            fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+    // SAFETY: fmt is a valid newly created text format.
+    unsafe {
+        fmt.SetTextAlignment(align)?;
+        fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        if ellipsis {
+            fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            let sign = dw.CreateEllipsisTrimmingSign(&fmt)?;
+            let trimming = DWRITE_TRIMMING {
+                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                delimiter: 0,
+                delimiterCount: 0,
+            };
+            fmt.SetTrimming(&trimming, Some(&sign))?;
         }
     }
     Ok(fmt)
@@ -136,7 +149,7 @@ fn draw_text(
             fmt,
             &rect,
             brush,
-            D2D1_DRAW_TEXT_OPTIONS_NONE,
+            D2D1_DRAW_TEXT_OPTIONS_CLIP,
             DWRITE_MEASURING_MODE_NATURAL,
         );
     }
@@ -154,7 +167,8 @@ fn draw_strikethrough(
     let utf16: Vec<u16> = text.encode_utf16().collect();
     // SAFETY: dc, dw, brush, fmt are valid and utf16 lives for CreateTextLayout.
     unsafe {
-        let layout = dw.CreateTextLayout(&utf16, fmt, rect.right - rect.left, rect.bottom - rect.top)?;
+        let layout =
+            dw.CreateTextLayout(&utf16, fmt, rect.right - rect.left, rect.bottom - rect.top)?;
         layout.SetStrikethrough(
             true,
             DWRITE_TEXT_RANGE {
@@ -170,7 +184,7 @@ fn draw_strikethrough(
             },
             &layout,
             brush,
-            D2D1_DRAW_TEXT_OPTIONS_NONE,
+            D2D1_DRAW_TEXT_OPTIONS_CLIP,
         );
     }
     Ok(())
@@ -191,12 +205,19 @@ pub fn draw(dc: &ID2D1DeviceContext, dw: &IDWriteFactory, value: f32, model: &Mo
     let border_hover = rgba(0x414656, 1.0);
     let text_hi = rgba(0xF4F4F5, 1.0);
     let text_dim = rgba(0xCBD0DB, 1.0);
+    let text_muted = rgba(0x8A909E, 1.0);
     let text_done = rgba(0x717684, 1.0);
 
     // SAFETY: dc is an active D2D1 device context between BeginDraw and EndDraw.
     let brush = unsafe { dc.CreateSolidColorBrush(&bg_notch, None)? };
 
-    let notch_fmt = make_format(dw, DWRITE_FONT_WEIGHT_BOLD, 13.0, true)?;
+    let notch_fmt = make_format(
+        dw,
+        DWRITE_FONT_WEIGHT_BOLD,
+        13.0,
+        DWRITE_TEXT_ALIGNMENT_CENTER,
+        false,
+    )?;
 
     // Extend the right side by NOTCH_R so only the left corners stay rounded;
     // the right side is hidden behind the panel or clipped at the window edge.
@@ -226,9 +247,34 @@ pub fn draw(dc: &ID2D1DeviceContext, dw: &IDWriteFactory, value: f32, model: &Mo
         return Ok(());
     }
 
-    let title_fmt = make_format(dw, DWRITE_FONT_WEIGHT_BOLD, 20.0, false)?;
-    let card_fmt = make_format(dw, DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.5, false)?;
-    let task_fmt = make_format(dw, DWRITE_FONT_WEIGHT_NORMAL, 12.0, false)?;
+    let title_fmt = make_format(
+        dw,
+        DWRITE_FONT_WEIGHT_BOLD,
+        20.0,
+        DWRITE_TEXT_ALIGNMENT_LEADING,
+        false,
+    )?;
+    let status_fmt = make_format(
+        dw,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        11.5,
+        DWRITE_TEXT_ALIGNMENT_TRAILING,
+        true,
+    )?;
+    let card_fmt = make_format(
+        dw,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        13.5,
+        DWRITE_TEXT_ALIGNMENT_LEADING,
+        true,
+    )?;
+    let task_fmt = make_format(
+        dw,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        12.0,
+        DWRITE_TEXT_ALIGNMENT_LEADING,
+        true,
+    )?;
 
     // Same trick for the panel: only left corners rounded, right edge sits flush at the screen.
     let panel_rr = D2D1_ROUNDED_RECT {
@@ -249,9 +295,20 @@ pub fn draw(dc: &ID2D1DeviceContext, dw: &IDWriteFactory, value: f32, model: &Mo
         &brush,
         &title_fmt,
         "Proyek",
-        dip_rect(px + PAD, 16.0, px + PANEL_W - PAD, 50.0),
+        dip_rect(px + PAD, STATUS_TOP, px + STATUS_LEFT - 4.0, STATUS_BOTTOM),
         text_hi,
     );
+
+    if !model.status.is_empty() {
+        draw_text(
+            dc,
+            &brush,
+            &status_fmt,
+            &model.status,
+            dip_rect(px + STATUS_LEFT, STATUS_TOP, px + PANEL_W - PAD, STATUS_BOTTOM),
+            text_muted,
+        );
+    }
 
     let clip = dip_rect(px, GRID_TOP, px + PANEL_W, PANEL_H);
     // SAFETY: dc is valid inside BeginDraw/EndDraw; PopAxisAlignedClip balances this push.
@@ -260,8 +317,20 @@ pub fn draw(dc: &ID2D1DeviceContext, dw: &IDWriteFactory, value: f32, model: &Mo
     }
 
     let draw_res = (|| -> Result<()> {
+        if model.cards.is_empty() {
+            draw_text(
+                dc,
+                &brush,
+                &task_fmt,
+                "Belum ada data",
+                dip_rect(px + PAD, GRID_TOP + 24.0, px + PANEL_W - PAD, GRID_TOP + 52.0),
+                text_muted,
+            );
+            return Ok(());
+        }
+
         for (i, card) in model.cards.iter().enumerate() {
-            let [l, t, r, b] = card_rect(i, model.scroll);
+            let [l, t, r, b] = model.card_rect(i);
             if b <= GRID_TOP || t >= PANEL_H {
                 continue;
             }
@@ -299,13 +368,25 @@ pub fn draw(dc: &ID2D1DeviceContext, dw: &IDWriteFactory, value: f32, model: &Mo
                 dc,
                 &brush,
                 &card_fmt,
-                card.title,
+                &card.title,
                 dip_rect(cx + 12.0, cy + 24.0, cr - 12.0, cy + 48.0),
                 text_hi,
             );
 
+            if card.tasks.is_empty() {
+                draw_text(
+                    dc,
+                    &brush,
+                    &task_fmt,
+                    "Kosong",
+                    dip_rect(cx + 12.0, cy + 48.0, cr - 12.0, b - 10.0),
+                    text_muted,
+                );
+                continue;
+            }
+
             for (ti, task) in card.tasks.iter().enumerate() {
-                let (chx, chy) = check_center(i, ti, model.scroll);
+                let (chx, chy) = model.check_center(i, ti);
                 let ox = px + chx;
                 let check_hovered = model.hover == Some(Hit::Check { card: i, task: ti });
                 let ellipse = D2D1_ELLIPSE {

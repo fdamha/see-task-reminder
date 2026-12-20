@@ -9,8 +9,23 @@ use crate::models::{AppCache, CardLayout, FailedOp, OfflineOp, Project, TaskItem
 const APP_DIR_NAME: &str = "SeeTaskReminder";
 const CACHE_FILE_NAME: &str = "cache.json";
 const CACHE_TMP_FILE_NAME: &str = "cache.json.tmp";
+const CACHE_LOCK_FILE_NAME: &str = "cache.lock";
 
 static CACHE_WRITE_LOCK: Mutex<()> = Mutex::new(());
+
+pub(crate) fn acquire_file_lock(dir: &Path, name: &str) -> Result<fs::File, String> {
+    fs::create_dir_all(dir).map_err(|e| format!("Failed to create lock dir: {e}"))?;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join(name))
+        .map_err(|e| format!("Failed to open {name}: {e}"))?;
+    file.lock()
+        .map_err(|e| format!("Failed to lock {name}: {e}"))?;
+    Ok(file)
+}
 
 pub fn app_data_dir() -> Result<PathBuf, String> {
     let base = std::env::var_os("APPDATA")
@@ -61,6 +76,7 @@ pub fn save_cache_to_dir(dir: &Path, cache: &AppCache) -> Result<(), String> {
     let _guard = CACHE_WRITE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _file_lock = acquire_file_lock(dir, CACHE_LOCK_FILE_NAME)?;
     write_cache_unlocked(dir, cache)
 }
 
@@ -71,6 +87,7 @@ where
     let _guard = CACHE_WRITE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _file_lock = acquire_file_lock(dir, CACHE_LOCK_FILE_NAME)?;
     let mut cache = load_cache_from_dir(dir)?;
     mutate(&mut cache)?;
     write_cache_unlocked(dir, &cache)?;
@@ -1136,7 +1153,6 @@ pub fn resolve_data_dir_reveal_path(dir: &Path) -> PathBuf {
     }
 }
 
-#[tauri::command]
 pub fn get_data_dir() -> Result<String, String> {
     let dir = app_data_dir()?;
     Ok(resolve_data_dir_reveal_path(&dir)
@@ -1144,31 +1160,26 @@ pub fn get_data_dir() -> Result<String, String> {
         .into_owned())
 }
 
-#[tauri::command]
 pub fn load_cache() -> Result<AppCache, String> {
     let dir = app_data_dir()?;
     load_cache_from_dir(&dir)
 }
 
-#[tauri::command]
 pub fn save_cache(cache: AppCache) -> Result<(), String> {
     let dir = app_data_dir()?;
     save_cache_to_dir(&dir, &cache)
 }
 
-#[tauri::command]
 pub fn set_project_color(project_id: String, color: Option<String>) -> Result<AppCache, String> {
     let dir = app_data_dir()?;
     set_project_color_in_dir(&dir, project_id, color)
 }
 
-#[tauri::command]
 pub fn set_starred_task_ids(task_ids: Vec<String>) -> Result<AppCache, String> {
     let dir = app_data_dir()?;
     set_starred_task_ids_in_dir(&dir, task_ids)
 }
 
-#[tauri::command]
 pub fn set_card_layout(
     tab_key: String,
     task_id: String,
@@ -1178,7 +1189,6 @@ pub fn set_card_layout(
     set_card_layout_in_dir(&dir, tab_key, task_id, layout)
 }
 
-#[tauri::command]
 pub fn set_bento_layout_state(
     tab_key: Option<String>,
     card_layouts: Option<HashMap<String, CardLayout>>,

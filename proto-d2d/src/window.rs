@@ -28,6 +28,8 @@ use crate::ui;
 pub const CLASS: &str = "SeeProtoD2D";
 
 const WM_TOGGLE: u32 = WM_APP + 1;
+/// Posted by the sync worker: new data is waiting.
+const WM_DATA: u32 = WM_APP + 2;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
 /// Physical pixels.
@@ -44,6 +46,8 @@ pub enum Event {
     /// WM_APP + 1, posted by the measurement script.
     Toggle,
     Paint,
+    /// The sync worker sent an update.
+    Data,
     /// The inline editor finished.
     EditDone { commit: bool },
     Quit,
@@ -178,6 +182,14 @@ pub fn set_region(hwnd: HWND, rects: &[RECT]) {
     }
 }
 
+/// Wake the UI thread from another thread. `hwnd` is HWND.0 as isize.
+pub fn post_data(hwnd: isize) {
+    // SAFETY: posting to a stale handle only fails.
+    unsafe {
+        let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_DATA, WPARAM(0), LPARAM(0));
+    }
+}
+
 /// Drain events queued by the window procedure.
 pub fn take_events() -> Vec<Event> {
     EVENTS.with(|q| std::mem::take(&mut *q.borrow_mut()))
@@ -224,6 +236,10 @@ unsafe extern "system" fn wndproc(
         }
         WM_RBUTTONUP => {
             push_event(hwnd, Event::Quit);
+            LRESULT(0)
+        }
+        WM_DATA => {
+            push_event(hwnd, Event::Data);
             LRESULT(0)
         }
         WM_TOGGLE => {
