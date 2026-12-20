@@ -317,8 +317,15 @@ src/
 * **15.2** Data Google asli + antrean offline pada UI sederhana.
 * **15.3** Tampilan meniru app: notch + fillet, bento, ikon, warna kartu, tema gelap/terang.
 * **15.4** Perilaku jendela: hover-peek, pin, auto-close, hotkey, tray, single instance, fokus CAD, sleep/unlock, Mode Fokus, DPI dan multi-monitor.
+* **15.4a** Struktur per fitur (wajib sebelum 15.5, setelah 15.3 selesai; lihat di bawah). Tidak mengubah perilaku.
 * **15.5** Interaksi: Quick-Add, Quick Capture, subtask, keterangan, snooze, hapus/Undo, menu konteks, atur tata letak, animasi.
 * **15.6** Installer dan jalur update dari v0.5.0 (auto-updater Tauri).
+
+**Struktur per fitur (diputuskan 2026-12-20):** tujuannya menambah atau mengubah satu fitur tanpa menyentuh fitur lain.
+* **Induk:** jendela, render, data bersama (`core/`), dan daftar fitur.
+* **Satu fitur satu folder** di `proto-d2d/src/features/<nama>/`: keadaan, gambar, klik, dan logikanya sendiri. Fitur yang sudah ada dipindahkan ke pola ini.
+* Fitur tidak memanggil isi fitur lain; hubungannya lewat induk dan data bersama.
+* Fitur baru = satu folder baru + satu baris pendaftaran di induk. Perubahan data bersama tetap bisa memengaruhi fitur lain dan dijaga dengan test.
 
 **Selesai bila:** fitur setara dengan app Tauri, commit idle < 60 MB pada build release, dan pengguna v0.5.0 bisa pindah tanpa kehilangan data.
 
