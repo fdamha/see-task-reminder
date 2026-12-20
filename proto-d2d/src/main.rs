@@ -2,11 +2,13 @@
 
 mod anim;
 mod behavior;
+mod data;
 mod editor;
+mod features;
 mod fonts;
 mod gfx;
 mod icons;
-mod model;
+mod paint;
 mod sync;
 mod system;
 mod theme;
@@ -18,7 +20,8 @@ use std::sync::mpsc::Sender;
 use std::time::Instant;
 
 use behavior::{Behavior, ManualFocus, OpenReason};
-use model::Hit;
+use data::{Shared, TaskChange};
+use features::{Action, Feature, Hit};
 use sync::Cmd;
 use windows::core::{w, Result};
 use windows::Win32::Foundation::{HWND, RECT};
@@ -28,34 +31,38 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetMessageW, PeekMessageW, TranslateMessage, MSG, PM_REMOVE, WM_QUIT,
 };
 
-/// DIPs scrolled per wheel notch.
-const WHEEL_STEP: f32 = 56.0;
-
 /// Topmost hit under the client pixel; only while the panel is fully open.
-fn hit_at(layout: &ui::Layout, (x, y): (i32, i32), value: f32, scale: f32) -> Option<(Hit, [f32; 4])> {
+fn hit_at(hits: &[(Hit, [f32; 4])], (x, y): (i32, i32), value: f32, scale: f32) -> Option<(Hit, [f32; 4])> {
     if value < 1.0 {
         return None;
     }
     let (x, y) = (x as f32 / scale, y as f32 / scale);
-    let inside = |r: &[f32; 4]| x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3];
-    layout.hits.iter().rev().find(|(hit, r)| {
-        // cards scroll under the header and tabs: ignore them outside the feed
-        inside(r) && (matches!(hit, Hit::Sync | Hit::Pin | Hit::Close | Hit::Tab(_) | Hit::FocusCheck(_)) || inside(&layout.feed))
-    }).copied()
+    hits.iter().rev().find(|(_, r)| x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]).copied()
 }
 
 struct Editing {
     editor: editor::Editor,
-    hit: Hit,
+    project_id: String,
+    task_id: String,
+    old: String,
+}
+
+/// Apply a local edit to the shared data and let every feature update its view.
+fn apply(data: &mut Shared, list: &mut [Box<dyn Feature>], change: TaskChange) {
+    data.apply(&change);
+    for f in list {
+        f.task_changed(&change);
+    }
 }
 
 /// Close the editor, if open. Returns true when a redraw is needed.
-fn finish_edit(editing: &mut Option<Editing>, model: &mut model::Model, commit: bool, tx: &Sender<Cmd>) -> bool {
+fn finish_edit(editing: &mut Option<Editing>, data: &mut Shared, list: &mut [Box<dyn Feature>], commit: bool, tx: &Sender<Cmd>) -> bool {
     let Some(e) = editing.take() else { return false };
-    if commit {
-        if let Some((project_id, task_id, title)) = model.rename(e.hit, &e.editor.text()) {
-            let _ = tx.send(Cmd::Rename { project_id, task_id, title });
-        }
+    let text = e.editor.text();
+    let title = text.trim();
+    if commit && !title.is_empty() && title != e.old {
+        apply(data, list, TaskChange { task_id: e.task_id.clone(), done: None, title: Some(title.to_owned()) });
+        let _ = tx.send(Cmd::Rename { project_id: e.project_id, task_id: e.task_id, title: title.to_owned() });
     }
     true
 }
@@ -75,14 +82,14 @@ impl Panel {
         self.anim.target_open()
     }
 
-    fn open(&mut self, reason: OpenReason, model: &model::Model, scale: f32) {
+    fn open(&mut self, reason: OpenReason, panel_h: f32, scale: f32) {
         if self.is_open() {
             return;
         }
         let now = Instant::now();
         self.anim.toggle(now);
         self.behavior.opened(reason, now);
-        window::set_region(self.hwnd, &ui::region_rects(true, scale, model.panel_h));
+        window::set_region(self.hwnd, &ui::region_rects(true, scale, panel_h));
         window::watch(self.hwnd, true);
         // only the keyboard/tray paths take focus: peek, wake and clicks leave CAD alone
         if reason == OpenReason::Keyboard {
@@ -106,11 +113,11 @@ impl Panel {
         }
     }
 
-    fn toggle(&mut self, model: &model::Model, scale: f32) {
+    fn toggle(&mut self, panel_h: f32, scale: f32) {
         if self.is_open() {
             self.close(true);
         } else {
-            self.open(OpenReason::Keyboard, model, scale);
+            self.open(OpenReason::Keyboard, panel_h, scale);
         }
     }
 }
@@ -156,12 +163,13 @@ fn main() -> Result<()> {
     let hwnd = window::create(&place)?;
     let mut gfx = gfx::Gfx::new(hwnd, place.w, place.h, place.scale)?;
     let mut value = 0.0;
-    let mut model = model::Model::new();
+    let mut data = Shared::new(place.panel_h);
+    let mut list = features::all();
+    let mut hover: Option<Hit> = None;
     let mut theme_mode = String::from("system");
-    model.dark = is_dark(&theme_mode);
-    model.panel_h = place.panel_h;
+    data.dark = is_dark(&theme_mode);
     let fonts = fonts::Fonts::load(&gfx.dw_factory());
-    let mut layout = ui::Layout { content_max_scroll: 0.0, hits: Vec::new(), feed: [0.0; 4], nav: [0.0; 4], tab_scroll: 0.0, max_tab_scroll: 0.0 };
+    let mut hits: Vec<(Hit, [f32; 4])> = Vec::new();
     let mut pointer: Option<(i32, i32)> = None;
     // open editor and the row it edits
     let mut editing: Option<Editing> = None;
@@ -169,7 +177,7 @@ fn main() -> Result<()> {
     let (tx, rx) = sync::start(move || window::post_data(raw));
     let mut needs_login = false;
     let mut dirty = true;
-    window::set_region(hwnd, &ui::region_rects(false, place.scale, model.panel_h));
+    window::set_region(hwnd, &ui::region_rects(false, place.scale, data.panel_h));
     window::show(hwnd);
     let mut panel = Panel { hwnd, anim: anim::Anim::new(), behavior: Behavior::new(), prev_focus: None, tx: tx.clone() };
     // a taken hotkey is not fatal: notch and tray still work
@@ -184,59 +192,62 @@ fn main() -> Result<()> {
         for event in window::take_events() {
             // anything that moves or re-targets the panel ends the edit first
             if matches!(event, window::Event::Click { .. } | window::Event::Toggle | window::Event::Wheel { .. }) {
-                dirty |= finish_edit(&mut editing, &mut model, true, &tx);
+                dirty |= finish_edit(&mut editing, &mut data, &mut list, true, &tx);
             }
             match event {
                 window::Event::Click { x, y } if !panel.is_open() => {
-                    if value <= 0.0 && ui::hit_notch(x, y, place.scale, model.panel_h) {
-                        panel.open(OpenReason::Click, &model, place.scale);
+                    if value <= 0.0 && ui::hit_notch(x, y, place.scale, data.panel_h) {
+                        panel.open(OpenReason::Click, data.panel_h, place.scale);
                     }
                 }
                 window::Event::Click { x, y } => {
-                    let Some((hit, r)) = hit_at(&layout, (x, y), value, place.scale) else { continue };
-                    match hit {
-                        Hit::Sync => {
+                    let Some((hit, r)) = hit_at(&hits, (x, y), value, place.scale) else { continue };
+                    let Some(action) = list[hit.owner].click(hit, r, &data) else { continue };
+                    match action {
+                        Action::Sync => {
                             let _ = tx.send(if needs_login { Cmd::Login } else { Cmd::Sync });
                         }
-                        Hit::Pin => {
+                        Action::TogglePin => {
                             panel.behavior.toggle_pin();
                             dirty = true;
                         }
-                        Hit::Close => {
+                        Action::Close => {
                             panel.close(true);
                             dirty = true;
                         }
-                        Hit::Tab(i) => dirty |= model.set_tab(i),
-                        Hit::Check(_) | Hit::SubCheck(..) | Hit::FocusCheck(_) => {
-                            if let Some((project_id, task_id, done)) = model.toggle(hit) {
+                        Action::SelectTab(id) => {
+                            if data.select_tab(&id) {
+                                for f in &mut list {
+                                    f.tab_changed(&data);
+                                }
+                                hover = None;
                                 dirty = true;
-                                let _ = tx.send(Cmd::SetDone { project_id, task_id, done });
                             }
                         }
-                        Hit::Title(i) | Hit::SubTitle(i, _) => {
-                            let Some(text) = model.text_of(hit).map(str::to_owned) else { continue };
-                            // keep the editor inside the feed
-                            let (t, b) = (r[1].max(layout.feed[1]), r[3].min(layout.feed[3]));
+                        Action::SetDone { project_id, task_id, done } => {
+                            apply(&mut data, &mut list, TaskChange { task_id: task_id.clone(), done: Some(done), title: None });
+                            dirty = true;
+                            let _ = tx.send(Cmd::SetDone { project_id, task_id, done });
+                        }
+                        Action::Edit(e) => {
                             let to_px = |v: f32| (v * place.scale).round() as i32;
                             let rect = RECT {
-                                left: place.x + to_px(r[0]),
-                                top: place.y + to_px(t),
-                                right: place.x + to_px(r[2]),
-                                bottom: place.y + to_px(b),
+                                left: place.x + to_px(e.rect[0]),
+                                top: place.y + to_px(e.rect[1]),
+                                right: place.x + to_px(e.rect[2]),
+                                bottom: place.y + to_px(e.rect[3]),
                             };
-                            let colors = (model.cards[i].color, theme::DARK.on_card);
-                            let editor = editor::Editor::open(hwnd, rect, place.scale, &text, colors)?;
-                            editing = Some(Editing { editor, hit });
+                            let editor = editor::Editor::open(hwnd, rect, place.scale, &e.text, (e.color, theme::DARK.on_card))?;
+                            editing = Some(Editing { editor, project_id: e.project_id, task_id: e.task_id, old: e.text });
                         }
-                        Hit::Card(_) => {}
                     }
                 }
                 window::Event::Toggle | window::Event::Hotkey => {
-                    panel.toggle(&model, place.scale);
+                    panel.toggle(data.panel_h, place.scale);
                     dirty = true;
                 }
                 window::Event::Open => {
-                    panel.open(OpenReason::Keyboard, &model, place.scale);
+                    panel.open(OpenReason::Keyboard, data.panel_h, place.scale);
                     dirty = true;
                 }
                 window::Event::Escape if panel.behavior.close_on_escape() => {
@@ -256,14 +267,14 @@ fn main() -> Result<()> {
                     let (inside, down) = window::pointer_state(hwnd);
                     let down = down && !system::taskbar_under_cursor();
                     if panel.behavior.tick(Instant::now(), inside, down, editing.is_some()) {
-                        finish_edit(&mut editing, &mut model, true, &tx);
+                        finish_edit(&mut editing, &mut data, &mut list, true, &tx);
                         panel.close(inside || !down);
                         dirty = true;
                     }
                 }
                 window::Event::Tick => {
                     if panel.behavior.peek_due(Instant::now()) {
-                        panel.open(OpenReason::Peek, &model, place.scale);
+                        panel.open(OpenReason::Peek, data.panel_h, place.scale);
                         dirty = true;
                     }
                 }
@@ -278,21 +289,21 @@ fn main() -> Result<()> {
                     if panel.behavior.resume(Instant::now()) {
                         let _ = tx.send(Cmd::Resume);
                         if !panel.behavior.focus_active(Instant::now()) {
-                            panel.open(OpenReason::Wake, &model, place.scale);
+                            panel.open(OpenReason::Wake, data.panel_h, place.scale);
                             dirty = true;
                         }
                     }
                 }
                 window::Event::Display => {
-                    finish_edit(&mut editing, &mut model, true, &tx);
+                    finish_edit(&mut editing, &mut data, &mut list, true, &tx);
                     place = window::placement();
-                    model.panel_h = place.panel_h;
+                    data.panel_h = place.panel_h;
                     window::place(hwnd, &place);
                     // one composition target per window: drop the old chain first
                     drop(gfx);
                     gfx = gfx::Gfx::new(hwnd, place.w, place.h, place.scale)?;
                     let open = panel.is_open() || panel.anim.is_running();
-                    window::set_region(hwnd, &ui::region_rects(open, place.scale, model.panel_h));
+                    window::set_region(hwnd, &ui::region_rects(open, place.scale, data.panel_h));
                     dirty = true;
                 }
                 window::Event::TaskbarCreated => {
@@ -301,7 +312,7 @@ fn main() -> Result<()> {
                     }
                 }
                 window::Event::Tray(tray::TrayClick::Left) => {
-                    panel.toggle(&model, place.scale);
+                    panel.toggle(data.panel_h, place.scale);
                     dirty = true;
                 }
                 window::Event::Tray(tray::TrayClick::Menu) => {
@@ -312,7 +323,7 @@ fn main() -> Result<()> {
                     system::restore_focus(hwnd, system::last_app());
                     match choice {
                         Some(tray::TrayCmd::Toggle) => {
-                            panel.toggle(&model, place.scale);
+                            panel.toggle(data.panel_h, place.scale);
                             dirty = true;
                         }
                         Some(tray::TrayCmd::Focus1h) => panel.behavior.toggle_manual_focus(true, Instant::now()),
@@ -328,9 +339,7 @@ fn main() -> Result<()> {
                     }
                 }
                 window::Event::HWheel { notches } => {
-                    let next = (model.tab_scroll + notches * WHEEL_STEP).clamp(0.0, layout.max_tab_scroll);
-                    dirty |= next != model.tab_scroll;
-                    model.tab_scroll = next;
+                    dirty |= list.iter_mut().find_map(|f| f.wheel(0.0, notches, true)).unwrap_or(false);
                 }
                 window::Event::Move { x, y } => {
                     if !panel.is_open() && value <= 0.0 {
@@ -338,9 +347,9 @@ fn main() -> Result<()> {
                         window::watch(hwnd, true);
                     }
                     pointer = Some((x, y));
-                    let hover = hit_at(&layout, (x, y), value, place.scale).map(|h| h.0);
-                    dirty |= hover != model.hover;
-                    model.hover = hover;
+                    let now = hit_at(&hits, (x, y), value, place.scale).map(|h| h.0);
+                    dirty |= now != hover;
+                    hover = now;
                 }
                 window::Event::Leave => {
                     if !panel.is_open() {
@@ -348,42 +357,37 @@ fn main() -> Result<()> {
                         window::watch(hwnd, false);
                     }
                     pointer = None;
-                    dirty |= model.hover.take().is_some();
+                    dirty |= hover.take().is_some();
                 }
-                window::Event::Wheel { notches, y } if {
+                window::Event::Wheel { notches, y } => {
                     let y = y as f32 / place.scale;
-                    y >= layout.nav[1] && y <= layout.nav[3]
-                } => {
-                    let next = (model.tab_scroll - notches * WHEEL_STEP).clamp(0.0, layout.max_tab_scroll);
-                    dirty |= next != model.tab_scroll;
-                    model.tab_scroll = next;
-                }
-                window::Event::Wheel { notches, .. } => {
-                    let next = (model.scroll - notches * WHEEL_STEP).clamp(0.0, layout.content_max_scroll);
-                    dirty |= next != model.scroll;
-                    model.scroll = next;
+                    dirty |= list.iter_mut().find_map(|f| f.wheel(y, notches, false)).unwrap_or(false);
                 }
                 window::Event::Paint => {
-                    model.dark = is_dark(&theme_mode);
+                    data.dark = is_dark(&theme_mode);
                     dirty = true;
                 }
                 // handled below
                 window::Event::Data => {}
                 window::Event::EditDone { commit } => {
-                    dirty |= finish_edit(&mut editing, &mut model, commit, &tx);
+                    dirty |= finish_edit(&mut editing, &mut data, &mut list, commit, &tx);
                 }
             }
         }
 
-        // Card indices move when data changes, so updates wait while the editor is open.
+        // Data updates wait while the editor is open.
         if editing.is_none() {
             for update in rx.try_iter() {
                 if let Some(cache) = update.cache {
                     theme_mode = cache.theme_mode.clone();
-                    model.dark = is_dark(&theme_mode);
-                    model.set_data(&cache, &today());
+                    data.dark = is_dark(&theme_mode);
+                    data.set_data(&cache, &today());
+                    for f in &mut list {
+                        f.data_changed(&data);
+                    }
+                    hover = None;
                 }
-                model.status = update.status;
+                data.status = update.status;
                 needs_login = update.needs_login;
                 dirty = true;
             }
@@ -392,8 +396,8 @@ fn main() -> Result<()> {
         // state the drawing depends on, whatever changed it
         let dim = panel.behavior.focus_active(Instant::now());
         let pinned = panel.behavior.pinned();
-        dirty |= dim != model.dim || pinned != model.pinned;
-        (model.dim, model.pinned) = (dim, pinned);
+        dirty |= dim != data.dim || pinned != data.pinned;
+        (data.dim, data.pinned) = (dim, pinned);
 
         let animating = panel.anim.is_running();
         if animating || dirty {
@@ -401,7 +405,7 @@ fn main() -> Result<()> {
             let (v, finished) = panel.anim.tick(Instant::now());
             value = v;
             let drawn = gfx.draw(|dc, dw| {
-                layout = ui::draw(dc, dw, &fonts, v, &model)?;
+                hits = ui::draw(dc, dw, &fonts, v, &data, hover, &mut list)?;
                 Ok(())
             });
             if drawn.is_err() {
@@ -412,20 +416,14 @@ fn main() -> Result<()> {
                 continue;
             }
             dirty = false;
-            model.tab_scroll = layout.tab_scroll;
-            model.tab_reveal = false;
-            if model.scroll > layout.content_max_scroll {
-                model.scroll = layout.content_max_scroll;
-                dirty = true;
-            }
             if finished {
                 // what sits under a resting pointer may have changed
-                let hover = pointer.and_then(|p| hit_at(&layout, p, value, place.scale)).map(|h| h.0);
-                dirty |= hover != model.hover;
-                model.hover = hover;
+                let now = pointer.and_then(|p| hit_at(&hits, p, value, place.scale)).map(|h| h.0);
+                dirty |= now != hover;
+                hover = now;
             }
             if finished && !panel.is_open() {
-                window::set_region(hwnd, &ui::region_rects(false, place.scale, model.panel_h));
+                window::set_region(hwnd, &ui::region_rects(false, place.scale, data.panel_h));
                 gfx.trim();
             }
         }
