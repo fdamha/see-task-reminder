@@ -45,6 +45,9 @@ pub struct EditRequest {
     pub text: String,
     pub rect: [f32; 4],
     pub color: u32,
+    /// Font the text is drawn with: display (Poppins semibold) or body (Inter), size in DIPs.
+    pub display: bool,
+    pub size: f32,
 }
 
 /// What a click asks the parent to do.

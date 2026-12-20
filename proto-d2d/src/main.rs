@@ -55,10 +55,13 @@ fn apply(data: &mut Shared, list: &mut [Box<dyn Feature>], change: TaskChange) {
     }
 }
 
-/// Close the editor, if open. Returns true when a redraw is needed.
-fn finish_edit(editing: &mut Option<Editing>, data: &mut Shared, list: &mut [Box<dyn Feature>], commit: bool, tx: &Sender<Cmd>) -> bool {
+/// Close the editor, if open. Returns true when a redraw is needed. The editor window moves to
+/// `closing` and is destroyed after that redraw, so the old title never shows through.
+fn finish_edit(editing: &mut Option<Editing>, closing: &mut Option<editor::Editor>, data: &mut Shared, list: &mut [Box<dyn Feature>], commit: bool, tx: &Sender<Cmd>) -> bool {
     let Some(e) = editing.take() else { return false };
-    let text = e.editor.text();
+    // pasted line breaks: a task title is one line
+    let text = e.editor.text().replace(['\r', '\n'], " ");
+    *closing = Some(e.editor);
     let title = text.trim();
     if commit && !title.is_empty() && title != e.old {
         apply(data, list, TaskChange { task_id: e.task_id.clone(), done: None, title: Some(title.to_owned()) });
@@ -173,6 +176,7 @@ fn main() -> Result<()> {
     let mut pointer: Option<(i32, i32)> = None;
     // open editor and the row it edits
     let mut editing: Option<Editing> = None;
+    let mut closing: Option<editor::Editor> = None;
     let raw = hwnd.0 as isize;
     let (tx, rx) = sync::start(move || window::post_data(raw));
     let mut needs_login = false;
@@ -192,7 +196,7 @@ fn main() -> Result<()> {
         for event in window::take_events() {
             // anything that moves or re-targets the panel ends the edit first
             if matches!(event, window::Event::Click { .. } | window::Event::Toggle | window::Event::Wheel { .. }) {
-                dirty |= finish_edit(&mut editing, &mut data, &mut list, true, &tx);
+                dirty |= finish_edit(&mut editing, &mut closing, &mut data, &mut list, true, &tx);
             }
             match event {
                 window::Event::Click { x, y } if !panel.is_open() => {
@@ -237,7 +241,7 @@ fn main() -> Result<()> {
                                 right: place.x + to_px(e.rect[2]),
                                 bottom: place.y + to_px(e.rect[3]),
                             };
-                            let editor = editor::Editor::open(hwnd, rect, place.scale, &e.text, (e.color, theme::DARK.on_card))?;
+                            let editor = editor::Editor::open(hwnd, rect, place.scale, &e.text, (e.color, theme::DARK.on_card), e.display, e.size)?;
                             editing = Some(Editing { editor, project_id: e.project_id, task_id: e.task_id, old: e.text });
                         }
                     }
@@ -267,7 +271,7 @@ fn main() -> Result<()> {
                     let (inside, down) = window::pointer_state(hwnd);
                     let down = down && !system::taskbar_under_cursor();
                     if panel.behavior.tick(Instant::now(), inside, down, editing.is_some()) {
-                        finish_edit(&mut editing, &mut data, &mut list, true, &tx);
+                        finish_edit(&mut editing, &mut closing, &mut data, &mut list, true, &tx);
                         panel.close(inside || !down);
                         dirty = true;
                     }
@@ -295,7 +299,7 @@ fn main() -> Result<()> {
                     }
                 }
                 window::Event::Display => {
-                    finish_edit(&mut editing, &mut data, &mut list, true, &tx);
+                    finish_edit(&mut editing, &mut closing, &mut data, &mut list, true, &tx);
                     place = window::placement();
                     data.panel_h = place.panel_h;
                     window::place(hwnd, &place);
@@ -370,7 +374,7 @@ fn main() -> Result<()> {
                 // handled below
                 window::Event::Data => {}
                 window::Event::EditDone { commit } => {
-                    dirty |= finish_edit(&mut editing, &mut data, &mut list, commit, &tx);
+                    dirty |= finish_edit(&mut editing, &mut closing, &mut data, &mut list, commit, &tx);
                 }
             }
         }
@@ -416,6 +420,7 @@ fn main() -> Result<()> {
                 continue;
             }
             dirty = false;
+            closing = None;
             if finished {
                 // what sits under a resting pointer may have changed
                 let now = pointer.and_then(|p| hit_at(&hits, p, value, place.scale)).map(|h| h.0);

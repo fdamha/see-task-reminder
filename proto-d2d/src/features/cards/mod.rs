@@ -722,6 +722,8 @@ impl Feature for Cards {
                     text: c.title.clone(),
                     rect: clip_v(rect),
                     color: c.color,
+                    display: true,
+                    size: if c.is_note { 12.5 } else { 11.5 },
                 }))
             }
             HIT_SUB_TITLE => {
@@ -731,8 +733,11 @@ impl Feature for Cards {
                     project_id: c.project_id.clone(),
                     task_id: s.id.clone(),
                     text: s.title.clone(),
-                    rect: clip_v(rect),
+                    // sub titles are drawn 1 DIP below their row
+                    rect: clip_v([rect[0], rect[1] + 1.0, rect[2], rect[3]]),
                     color: c.color,
+                    display: false,
+                    size: 10.5,
                 }))
             }
             _ => None,
