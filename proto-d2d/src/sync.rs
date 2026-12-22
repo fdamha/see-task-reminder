@@ -218,12 +218,17 @@ fn worker_loop(
                 }
                 let res = rt.block_on(google_api::create_task(
                     project_id,
-                    title,
+                    title.clone(),
                     None,
                     None,
                     Some(parent_id),
                 ));
-                if !handle_write_result(res, &mut last_cache, &mut needs_login, &send) {
+                if res.is_err() {
+                    needs_login = compute_needs_login(last_cache.as_ref());
+                    if !send_update(last_cache.clone(), "Gagal tambah subtask".into(), needs_login, Some(title)) {
+                        return;
+                    }
+                } else if !handle_write_result(res, &mut last_cache, &mut needs_login, &send) {
                     return;
                 }
             }

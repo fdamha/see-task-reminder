@@ -59,6 +59,8 @@ const MAX_STARRED: usize = 3;
 const DRAG_SLOP: f32 = 6.0;
 const CONFIRM_SECS: f32 = 4.0;
 const RING_SECS: f32 = 1.8;
+// arrange mode can be left open for hours: a still picture costs nothing
+const WIGGLE_FOR_SECS: f32 = 3.0;
 const WIGGLE_SECS: f32 = 0.26;
 const WIGGLE_DEG: f32 = 0.6;
 const EMPTY_H: f32 = 136.0;
@@ -1273,7 +1275,7 @@ impl Feature for Cards {
         self.scroll.moving()
             || !self.rings.is_empty()
             || self.confirm_clear.is_some()
-            || (self.arranging && self.animate)
+            || (self.arranging && self.animate && self.arrange_since.is_some_and(|s| s.elapsed().as_secs_f32() < WIGGLE_FOR_SECS))
             || tab_active
             || enter_active
             || self
@@ -1526,7 +1528,7 @@ impl Feature for Cards {
         self.rings.retain(|_, s| s.is_some_and(|s| now.saturating_duration_since(s).as_secs_f32() < RING_SECS));
 
         let wiggle = match self.arrange_since {
-            Some(s) if arranging && data.animate => {
+            Some(s) if arranging && data.animate && s.elapsed().as_secs_f32() < WIGGLE_FOR_SECS => {
                 -WIGGLE_DEG * (PI * now.saturating_duration_since(s).as_secs_f32() / WIGGLE_SECS).cos()
             }
             _ => 0.0,

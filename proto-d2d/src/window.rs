@@ -319,6 +319,11 @@ pub fn cursor_ratio() -> Option<(i32, f64)> {
     Some((pt.y, ((pt.y - work.top) as f64 / (work.bottom - work.top).max(1) as f64).clamp(0.0, 1.0)))
 }
 
+pub fn left_down() -> bool {
+    // SAFETY: plain key state query.
+    unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 }
+}
+
 pub fn pointer_state(hwnd: HWND, panel: (i32, i32)) -> (bool, bool) {
     let mut pt = POINT::default();
     // SAFETY: out-pointer is valid; the other calls have no preconditions.

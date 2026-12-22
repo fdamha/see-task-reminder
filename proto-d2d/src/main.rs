@@ -94,8 +94,8 @@ enum Undoable {
 
 /// The undo window is over (or another action came): write what was held back.
 fn commit_pending(pending: &mut Option<Pending>, data: &mut Shared, hwnd: HWND, tx: &Sender<Cmd>) {
-    let Some(p) = pending.take() else { return };
     window::undo_timer(hwnd, None);
+    let Some(p) = pending.take() else { return };
     data.toast = None;
     if p.kind == Undoable::Delete {
         let _ = tx.send(Cmd::Delete { project_id: p.project_id, task_id: p.task_id });
@@ -375,7 +375,6 @@ fn main() -> Result<()> {
     let mut needs_login = false;
     let mut dirty = true;
     let mut settle = false;
-    let mut trim_after_draw = false;
     let mut hover_since = Instant::now();
     let mut faded: Option<(usize, usize)> = None;
     let mut height = anim::HeightAnim::default();
@@ -597,6 +596,9 @@ fn main() -> Result<()> {
                 window::Event::Deactivate if list.iter().any(|f| f.modal()) => {
                     list.iter_mut().for_each(|f| f.dismiss());
                     modal_prev = None;
+                    if panel.behavior.close_on_blur(editing.is_some()) && !system::taskbar_under_cursor() {
+                        panel.close(false);
+                    }
                     dirty = true;
                 }
                 window::Event::Deactivate
@@ -686,13 +688,11 @@ fn main() -> Result<()> {
                             let _ = tx.send(Cmd::Login);
                         }
                         Some(tray::TrayCmd::Quit) => {
-                            if pending.is_some() {
-                                // let the worker write the delete before the process ends
-                                commit_pending(&mut pending, &mut data, hwnd, &tx);
-                                drop(panel);
-                                drop(tx);
-                                let _ = worker.join();
-                            }
+                            // let the worker finish what is queued before the process ends
+                            commit_pending(&mut pending, &mut data, hwnd, &tx);
+                            drop(panel);
+                            drop(tx);
+                            let _ = worker.join();
                             return Ok(());
                         }
                         None => {}
@@ -702,6 +702,11 @@ fn main() -> Result<()> {
                     dirty |= list.iter_mut().rev().find_map(|f| f.wheel(0.0, notches, true)).unwrap_or(false);
                 }
                 window::Event::Move { x, y } => {
+                    if grab.is_some() && !window::left_down() {
+                        if grab.take().is_some_and(|g| g.2) {
+                            let _ = tx.send(Cmd::SetNotchY(notch_y));
+                        }
+                    }
                     if let Some(owner) = dragging {
                         dirty |= list[owner].drag(x as f32 / place.scale, y as f32 / place.scale);
                         if list[owner].carrying() {
@@ -1074,7 +1079,6 @@ fn main() -> Result<()> {
                 hover = None;
                 window::set_region(hwnd, &ui::region_rects(false, place.scale, 0.0, data.win_h));
                 system::restore_focus(hwnd, capture_prev);
-                trim_after_draw = true;
                 dirty = true;
             }
         }
@@ -1222,12 +1226,8 @@ fn main() -> Result<()> {
             }
             if finished && !panel.is_open() {
                 window::set_region(hwnd, &ui::region_rects(false, place.scale, 0.0, data.win_h));
-                paint::clear_cache();
-                icons::clear_cache();
-                gfx.trim();
             }
-            if trim_after_draw {
-                trim_after_draw = false;
+            if !panel.is_open() && !panel.anim.is_running() && !data.capture {
                 paint::clear_cache();
                 icons::clear_cache();
                 gfx.trim();
