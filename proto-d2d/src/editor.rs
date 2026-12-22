@@ -397,6 +397,7 @@ unsafe extern "system" fn subclass_proc(
         WM_KEYDOWN => match VIRTUAL_KEY(wparam.0 as u16) {
             // bit 30: auto-repeat. A held Enter that picked a suggestion must not also send.
             VK_RETURN if lparam.0 & (1 << 30) != 0 && !newline(ref_data) => LRESULT(0),
+            VK_ESCAPE if lparam.0 & (1 << 30) != 0 => LRESULT(0),
             key if to_list(ref_data, key) => LRESULT(0),
             VK_RETURN if !newline(ref_data) => {
                 finish(ref_data, true, true);

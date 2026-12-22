@@ -168,6 +168,12 @@ impl Shared {
         }
     }
 
+    /// A write failed or was refused: the worker's copy wins again.
+    pub fn forget_pending(&mut self) {
+        self.pending_done.clear();
+        self.pending_due.clear();
+    }
+
     pub fn set_data(&mut self, cache: &AppCache, today: &str) {
         // only the stand-ins replaced by this very update skip their entrance
         self.settled.clear();

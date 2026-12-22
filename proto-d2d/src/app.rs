@@ -430,7 +430,8 @@ impl App {
     fn on_click(&mut self, x: i32, y: i32, shown: f32) -> Option<Action> {
         let mut action = None;
         // a press on one thing released on another is not a click
-        let pressed = self.pressed.map(|p| p.0);
+        let taken = self.pressed.take();
+        let pressed = taken.map(|p| p.0);
         if self.data.capture {
             if let Some((hit, r)) = hit_at(&self.hits, (x, y), shown, self.place.scale).filter(|h| pressed == Some(h.0)) {
                 action = self.list[hit.owner].click(hit, r, &self.data);
@@ -441,7 +442,7 @@ impl App {
             self.dirty = true;
         } else if self.dragging.is_some() {
             if let Some(owner) = self.dragging.take() {
-                let click = self.list[owner].clicks_through().then_some(self.pressed).flatten();
+                let click = self.list[owner].clicks_through().then_some(taken).flatten();
                 action = self.list[owner].release(x as f32 / self.place.scale, y as f32 / self.place.scale, &self.data);
                 if let Some((hit, r)) = click {
                     action = self.list[owner].click(hit, r, &self.data);
@@ -753,6 +754,12 @@ impl App {
                 self.dirty = true;
             }
             Some(Action::Close) => {
+                // the closing box must not hand the keyboard back to the panel itself
+                if let (Some(c), Some(prev)) = (self.closing.as_mut(), self.panel.prev_focus) {
+                    if c.prev_fg() == self.hwnd {
+                        c.set_prev_fg(prev);
+                    }
+                }
                 self.panel.close(true);
                 self.dirty = true;
             }
@@ -889,6 +896,10 @@ impl App {
                 if let Some(cache) = update.cache {
                     self.data.theme_mode = cache.theme_mode.clone();
                     self.data.dark = is_dark(&self.data.theme_mode);
+                    let status = update.status.to_lowercase();
+                    if status.contains("gagal") || update.status == sync::OLD_APP_STATUS {
+                        self.data.forget_pending();
+                    }
                     self.data.set_data(&cache, &today());
                     for f in &mut self.list {
                         f.data_changed(&self.data);

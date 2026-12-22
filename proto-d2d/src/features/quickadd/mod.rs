@@ -312,9 +312,6 @@ impl QuickAdd {
         self.dismissed_project = None;
         self.dismissed_star = false;
         self.picked = None;
-        if let Some(next) = self.rejected.pop_front() {
-            self.draft = next;
-        }
     }
 
     /// Project indexes to offer while the draft ends with "#...".
@@ -789,11 +786,13 @@ mod tests {
         qa.draft_rejected("gagal 1");
         qa.draft_rejected("gagal 2");
         assert_eq!(qa.draft, "sedang ketik");
-        qa.clear_draft();
-        assert_eq!(qa.draft, "gagal 1");
-        qa.clear_draft();
-        assert_eq!(qa.draft, "gagal 2");
-        qa.clear_draft();
-        assert!(qa.draft.is_empty());
+        // sending keeps them queued; closing an empty box brings them back in order
+        let data = Shared::new(600.0);
+        for want in ["gagal 1", "gagal 2"] {
+            qa.clear_draft();
+            assert!(qa.draft.is_empty());
+            qa.draft("", false, &data);
+            assert_eq!(qa.draft, want);
+        }
     }
 }
