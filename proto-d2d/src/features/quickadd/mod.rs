@@ -348,7 +348,7 @@ impl Feature for QuickAdd {
     fn draw(&mut self, f: &mut Frame, data: &Shared) -> Result<()> {
         let t = f.theme;
         // room for the lines the draft editor has grown upward by
-        let extra = data.draft_extra.min(120.0); // a very long draft must not eat the feed
+        let extra = data.draft_extra;
         let top = f.bottom - BAR_H - extra;
         let bot = f.bottom;
         let (x0, x1) = (f.x0, f.x1);

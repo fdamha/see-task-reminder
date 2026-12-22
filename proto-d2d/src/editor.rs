@@ -4,14 +4,14 @@ use std::cell::Cell;
 use std::sync::Once;
 
 use windows::core::{w, Error, Result, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateFontIndirectW, DeleteObject, GetDC, GetTextMetricsW, ReleaseDC,
     SelectObject, CLEARTYPE_QUALITY, DEFAULT_CHARSET, FW_NORMAL, FW_SEMIBOLD, UpdateWindow, HFONT, LOGFONTW, TEXTMETRICW,
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, LoadLibraryW};
 use windows::Win32::UI::Controls::RichEdit::{
-    CFM_COLOR, CHARFORMATW, EM_EXLIMITTEXT, EM_SETBKGNDCOLOR, EM_SETCHARFORMAT, EM_SETTEXTMODE,
+    CFM_COLOR, CHARFORMATW, EM_EXLIMITTEXT, EM_SETBKGNDCOLOR, EM_SETCHARFORMAT, EM_SETSCROLLPOS, EM_SETTEXTMODE,
     SCF_DEFAULT, TM_PLAINTEXT,
 };
 use windows::Win32::UI::Controls::{EM_GETLINECOUNT, EM_SETMARGINS, EM_SETSEL};
@@ -19,7 +19,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VIRTUAL
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, RegisterClassExW,
-    SendMessageW, SetForegroundWindow, ShowWindow, ES_MULTILINE, WM_KEYUP, WM_PASTE, SW_SHOW, WM_CHAR, WM_GETTEXT,
+    SendMessageW, SetForegroundWindow, ShowWindow, ES_AUTOVSCROLL, ES_MULTILINE, WM_KEYUP, WM_PASTE, SW_SHOW, WM_CHAR, WM_GETTEXT,
     WM_GETTEXTLENGTH, WM_KEYDOWN, WM_KILLFOCUS, WM_SETFONT, WM_SETTEXT, WNDCLASSEXW, WS_CHILD,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
@@ -29,6 +29,8 @@ use crate::window::{push_event, Event};
 
 const POPUP_CLASS: PCWSTR = w!("SeeProtoD2DEditor");
 const SUBCLASS_ID: usize = 1;
+/// The draft box stops growing here and scrolls inside.
+const MAX_DRAFT_LINES: i32 = 8;
 const MAX_CHARS: isize = 256;
 /// Title (1024) plus notes (8192) typed into the quick-add draft.
 const MAX_DRAFT_CHARS: isize = 9216;
@@ -69,13 +71,19 @@ fn fit(edit: HWND, state: &State) {
     // SAFETY: edit and state.popup are live windows on this thread.
     unsafe {
         let lines = SendMessageW(edit, EM_GETLINECOUNT, None, None).0.max(1) as i32;
-        let h = (lines * state.line_h).max(state.min_h);
+        let shown = if state.mode == Mode::Draft { lines.min(MAX_DRAFT_LINES) } else { lines };
+        let h = (shown * state.line_h).max(state.min_h);
         let _ = if state.mode == Mode::Draft {
             SetWindowPos(state.popup, None, state.left, state.bottom - h, state.width, h, SWP_NOZORDER | SWP_NOACTIVATE)
         } else {
             SetWindowPos(state.popup, None, 0, 0, state.width, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
         };
         let _ = SetWindowPos(edit, None, 0, 0, state.width, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        // it may have scrolled before it grew
+        if state.mode == Mode::Draft && lines <= MAX_DRAFT_LINES {
+            let top = POINT::default();
+            SendMessageW(edit, EM_SETSCROLLPOS, None, Some(LPARAM((&top as *const POINT) as isize)));
+        }
     }
 }
 
@@ -140,7 +148,7 @@ impl Editor {
         let line_h = measure_line_height(popup, font, h);
         let edit_style = WS_CHILD
             | WS_VISIBLE
-            | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(ES_MULTILINE as u32);
+            | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE((ES_MULTILINE | if mode == Mode::Draft { ES_AUTOVSCROLL } else { 0 }) as u32);
         // SAFETY: Msftedit.dll was loaded; popup is a valid parent window on this thread.
         let edit = match unsafe {
             CreateWindowExW(
@@ -257,7 +265,7 @@ impl Editor {
     pub fn grown(&self) -> i32 {
         // SAFETY: self.edit is a valid child window on this thread.
         let lines = unsafe { SendMessageW(self.edit, EM_GETLINECOUNT, None, None) }.0.max(1) as i32;
-        (lines * self.state.line_h - self.state.min_h).max(0)
+        (lines.min(MAX_DRAFT_LINES) * self.state.line_h - self.state.min_h).max(0)
     }
 
     pub fn set_suggesting(&self, on: bool) {
