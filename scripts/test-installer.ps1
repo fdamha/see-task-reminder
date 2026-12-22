@@ -47,7 +47,8 @@ Assert (Test-Path $new) 'native exe installed in the same folder'
 Assert (-not (Test-Path $old)) 'Tauri exe removed'
 Assert ($null -eq (RunValue $oldName)) 'old autostart value removed'
 Assert ((RunValue $newName) -eq "`"$new`"") 'autostart moved to the new exe'
-Assert ((Get-ItemProperty $uninst).DisplayVersion -eq '0.6.0') 'uninstall entry says 0.6.0'
+$version = (Select-String -Path "$PSScriptRoot/../proto-d2d/Cargo.toml" -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+Assert ((Get-ItemProperty $uninst).DisplayVersion -eq $version) "uninstall entry says $version"
 Assert ((Get-Content "$data\sentinel.txt") -eq 'keep me') 'data folder kept'
 Start-Sleep 8
 Assert ($null -ne (Get-Process SeeTaskReminder -ErrorAction SilentlyContinue)) '/R started the app and it stayed up'
