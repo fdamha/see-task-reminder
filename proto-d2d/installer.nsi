@@ -7,21 +7,24 @@ Unicode true
 !include "LogicLib.nsh"
 !include "MUI2.nsh"
 
+; PRODUCT keys the install folder and the registry, so it keeps the old name; DISPLAY is what
+; the user reads.
 !define PRODUCT "See Task Reminder"
+!define DISPLAY "See"
 !define PUBLISHER "See? That's me"
 !define MAIN "SeeTaskReminder.exe"
 !define TAURI_MAIN "see-task-reminder.exe"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT}"
 !define DIRKEY "Software\${PUBLISHER}\${PRODUCT}"
 
-Name "${PRODUCT}"
+Name "${DISPLAY}"
 OutFile "${OUTFILE}"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 InstallDir "$LOCALAPPDATA\${PRODUCT}"
 InstallDirRegKey HKCU "${DIRKEY}" ""
-!define MUI_ICON "..\src-tauri\icons\icon.ico"
-!define MUI_UNICON "..\src-tauri\icons\icon.ico"
+!define MUI_ICON "see.ico"
+!define MUI_UNICON "see.ico"
 
 Var Passive
 Var Restart
@@ -35,6 +38,11 @@ Var Restart
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Indonesian"
+VIProductVersion "${VERSION}.0"
+VIAddVersionKey /LANG=1057 "ProductName" "${DISPLAY}"
+VIAddVersionKey /LANG=1057 "FileDescription" "${DISPLAY}"
+VIAddVersionKey /LANG=1057 "FileVersion" "${VERSION}"
+VIAddVersionKey /LANG=1057 "LegalCopyright" "${PUBLISHER}"
 
 Function .onInit
   ${GetParameters} $0
@@ -102,20 +110,26 @@ Section
   Call StopApps
   SetOutPath "$INSTDIR"
   File "/oname=${MAIN}" "${EXE}"
-  File "/oname=icon.ico" "..\src-tauri\icons\icon.ico"
+  File "/oname=icon.ico" "see.ico"
   Delete "$INSTDIR\${TAURI_MAIN}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   ; moves the old app's autostart to the new exe, so it does not start twice
   ExecWait '"$INSTDIR\${MAIN}" --migrate-autostart'
 
-  CreateShortcut "$SMPROGRAMS\${PRODUCT}.lnk" "$INSTDIR\${MAIN}" "" "$INSTDIR\icon.ico"
+  ; shortcuts carry the display name; the ones under the old name are replaced, not doubled
+  CreateShortcut "$SMPROGRAMS\${DISPLAY}.lnk" "$INSTDIR\${MAIN}" "" "$INSTDIR\icon.ico"
+  Delete "$SMPROGRAMS\${PRODUCT}.lnk"
   ${If} ${FileExists} "$DESKTOP\${PRODUCT}.lnk"
-    CreateShortcut "$DESKTOP\${PRODUCT}.lnk" "$INSTDIR\${MAIN}" "" "$INSTDIR\icon.ico"
+  ${OrIf} ${FileExists} "$DESKTOP\${DISPLAY}.lnk"
+    CreateShortcut "$DESKTOP\${DISPLAY}.lnk" "$INSTDIR\${MAIN}" "" "$INSTDIR\icon.ico"
+    Delete "$DESKTOP\${PRODUCT}.lnk"
   ${EndIf}
+  ; same icon path as before: tell Explorer to drop the cached picture
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 
   WriteRegStr HKCU "${DIRKEY}" "" "$INSTDIR"
-  WriteRegStr HKCU "${UNINSTKEY}" "DisplayName" "${PRODUCT}"
+  WriteRegStr HKCU "${UNINSTKEY}" "DisplayName" "${DISPLAY}"
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayIcon" "$INSTDIR\icon.ico"
   WriteRegStr HKCU "${UNINSTKEY}" "Publisher" "${PUBLISHER}"
@@ -133,6 +147,8 @@ Section Uninstall
   Delete "$INSTDIR\icon.ico"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
+  Delete "$SMPROGRAMS\${DISPLAY}.lnk"
+  Delete "$DESKTOP\${DISPLAY}.lnk"
   Delete "$SMPROGRAMS\${PRODUCT}.lnk"
   Delete "$DESKTOP\${PRODUCT}.lnk"
   DeleteRegKey HKCU "${UNINSTKEY}"

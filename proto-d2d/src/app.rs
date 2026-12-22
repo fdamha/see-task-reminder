@@ -354,7 +354,7 @@ impl App {
             }
             window::Event::Display => self.on_display()?,
             window::Event::TaskbarCreated => {
-                if let Some(t) = &self.tray {
+                if let Some(t) = &mut self.tray {
                     t.re_add();
                 }
             }

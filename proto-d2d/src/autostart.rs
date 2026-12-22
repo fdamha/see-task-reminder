@@ -229,7 +229,7 @@ fn message(hwnd: HWND, text: &str, icon: windows::Win32::UI::WindowsAndMessaging
     let body = HSTRING::from(text);
     // SAFETY: body and caption are valid null-terminated wide strings for the call.
     unsafe {
-        MessageBoxW(Some(hwnd), &body, w!("See Task Reminder"), MB_OK | icon);
+        MessageBoxW(Some(hwnd), &body, w!("See"), MB_OK | icon);
     }
 }
 

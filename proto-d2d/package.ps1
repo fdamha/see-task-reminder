@@ -22,7 +22,7 @@ if ($env:TAURI_SIGNING_PRIVATE_KEY) {
     }
     @{
         version   = $version
-        notes     = "See Task Reminder v$version"
+        notes     = "See v$version"
         pub_date  = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
         platforms = @{ 'windows-x86_64' = $asset; 'windows-x86_64-nsis' = $asset }
     } | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8NoBOM dist\latest.json

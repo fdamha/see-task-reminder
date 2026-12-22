@@ -142,7 +142,7 @@ fn install(release: &Release) -> Result<(), String> {
 fn ask(text: &str, style: MESSAGEBOX_STYLE) -> bool {
     let body = HSTRING::from(text);
     // SAFETY: body and caption are valid NUL-terminated wide strings for the call.
-    let res = unsafe { MessageBoxW(None, &body, w!("See Task Reminder"), style | MB_TOPMOST | MB_SETFOREGROUND) };
+    let res = unsafe { MessageBoxW(None, &body, w!("See"), style | MB_TOPMOST | MB_SETFOREGROUND) };
     res == IDYES
 }
 

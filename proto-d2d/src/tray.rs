@@ -2,22 +2,23 @@
 
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
     NOTIFYICONDATAW, NOTIFY_ICON_MESSAGE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos,
+    AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, DestroyIcon, DestroyMenu, FindWindowW, GetCursorPos,
     LoadIconW, PostMessageW, RegisterWindowMessageW, SetForegroundWindow, TrackPopupMenu, HICON,
     IDI_APPLICATION, LR_DEFAULTCOLOR, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, SM_CXSMICON,
 };
 
 pub const WM_TRAY: u32 = WM_APP + 3;
 
 const ICON_ID: u32 = 1;
-const TIP: &str = "See Task Reminder (native)";
-const ICON_BYTES: &[u8] = include_bytes!("../../src-tauri/icons/icon.ico");
+const TIP: &str = "See";
+const ICON_BYTES: &[u8] = include_bytes!("../see.ico");
 
 const ID_TOGGLE: usize = 1;
 const ID_FOCUS_1H: usize = 2;
@@ -62,30 +63,46 @@ pub fn taskbar_created_msg() -> u32 {
     unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) }
 }
 
-fn load_icon() -> (HICON, bool) {
-    if ICON_BYTES.len() >= 6 && ICON_BYTES[0..4] == [0, 0, 1, 0] {
-        let count = u16::from_le_bytes([ICON_BYTES[4], ICON_BYTES[5]]) as usize;
-        let mut best: Option<(u32, &[u8])> = None;
-        for i in 0..count {
-            let base = 6 + i * 16;
-            let Some(entry) = ICON_BYTES.get(base..base + 16) else { break };
+/// The image in an .ico for a wanted pixel size: the smallest one that is at least that big,
+/// else the biggest.
+fn pick_image(ico: &[u8], want: u32) -> Option<(u32, &[u8])> {
+    if ico.len() < 6 || ico[0..4] != [0, 0, 1, 0] {
+        return None;
+    }
+    let count = u16::from_le_bytes([ico[4], ico[5]]) as usize;
+    (0..count)
+        .filter_map(|i| {
+            let entry = ico.get(6 + i * 16..22 + i * 16)?;
             let w = if entry[0] == 0 { 256u32 } else { entry[0] as u32 };
             let size = u32::from_le_bytes([entry[8], entry[9], entry[10], entry[11]]) as usize;
             let off = u32::from_le_bytes([entry[12], entry[13], entry[14], entry[15]]) as usize;
-            let Some(end) = off.checked_add(size) else { continue };
-            let Some(slice) = ICON_BYTES.get(off..end) else { continue };
-            let dist = w.abs_diff(32);
-            if best.map_or(true, |(d, _)| dist < d) {
-                best = Some((dist, slice));
-            }
-        }
-        if let Some((_, slice)) = best {
-            // SAFETY: slice points to valid in-memory PNG/BMP icon bytes inside ICON_BYTES.
-            if let Ok(h) =
-                unsafe { CreateIconFromResourceEx(slice, true, 0x0003_0000, 32, 32, LR_DEFAULTCOLOR) }
-            {
-                return (h, true);
-            }
+            Some((w, ico.get(off..off.checked_add(size)?)?))
+        })
+        .min_by_key(|&(w, _)| (w < want, w.abs_diff(want)))
+}
+
+/// Small-icon size of the taskbar that shows the tray, at its current DPI.
+fn tray_icon_size() -> u32 {
+    // SAFETY: a literal class name; a missing window yields an error and the system DPI is used.
+    let taskbar = unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }.unwrap_or_default();
+    // SAFETY: an invalid window only makes GetDpiForWindow return 0.
+    let mut dpi = unsafe { GetDpiForWindow(taskbar) };
+    if dpi == 0 {
+        // SAFETY: no preconditions.
+        dpi = unsafe { GetDpiForSystem() };
+    }
+    // SAFETY: no preconditions.
+    let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) };
+    if size > 0 { size as u32 } else { 16 }
+}
+
+fn load_icon() -> (HICON, bool) {
+    let want = tray_icon_size();
+    if let Some((_, image)) = pick_image(ICON_BYTES, want) {
+        let px = want as i32;
+        // SAFETY: image points to valid in-memory PNG icon bytes inside ICON_BYTES.
+        if let Ok(h) = unsafe { CreateIconFromResourceEx(image, true, 0x0003_0000, px, px, LR_DEFAULTCOLOR) } {
+            return (h, true);
         }
     }
     // SAFETY: IDI_APPLICATION is a built-in system icon; None selects system resources.
@@ -136,7 +153,19 @@ impl Tray {
     }
 
     /// Re-register the tray icon after Explorer broadcasts TaskbarCreated.
-    pub fn re_add(&self) {
+    /// Explorer also sends it when the taskbar's DPI changes, so the icon is loaded again.
+    pub fn re_add(&mut self) {
+        let (icon, owns_icon) = load_icon();
+        if !icon.is_invalid() {
+            if self.owns_icon {
+                // SAFETY: the old icon was created by us; the new one replaces it below.
+                unsafe {
+                    let _ = DestroyIcon(self.icon);
+                }
+            }
+            (self.icon, self.owns_icon) = (icon, owns_icon);
+        }
+        notify(self.hwnd, self.icon, NIM_MODIFY);
         notify(self.hwnd, self.icon, NIM_ADD);
     }
 
@@ -236,5 +265,17 @@ pub fn menu(hwnd: HWND, hour_checked: bool, indefinite_checked: bool) -> Option<
         ID_UPDATE => Some(TrayCmd::CheckUpdate),
         ID_QUIT => Some(TrayCmd::Quit),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tray_picks_the_image_for_the_dpi() {
+        for (want, got) in [(16, 16), (20, 20), (24, 24), (28, 32), (32, 32), (40, 40), (512, 256)] {
+            assert_eq!(pick_image(ICON_BYTES, want).map(|(w, _)| w), Some(got), "{want} px");
+        }
     }
 }
