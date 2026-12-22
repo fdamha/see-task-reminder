@@ -243,9 +243,12 @@ impl Panel {
             return;
         }
         let now = Instant::now();
+        // reopened mid-close: the region still fits the panel, leave it
+        if !self.anim.is_running() {
+            window::set_region(self.hwnd, &ui::region_rects(true, scale, 0.0, panel_h));
+        }
         self.anim.toggle(now);
         self.behavior.opened(reason, now);
-        window::set_region(self.hwnd, &ui::region_rects(true, scale, 0.0, panel_h));
         window::watch(self.hwnd, true);
         // only the keyboard/tray paths take focus: peek, wake and clicks leave CAD alone
         if reason == OpenReason::Keyboard {
@@ -382,7 +385,7 @@ fn main() -> Result<()> {
     let mut cards_moved = false;
     // button held on the closed notch: (since, cursor y, now moving it)
     let mut grab: Option<(Instant, i32, bool)> = None;
-    window::set_region(hwnd, &ui::region_rects(false, place.scale, 0.0, data.panel_h));
+    window::set_region(hwnd, &ui::region_rects(false, place.scale, 0.0, data.win_h));
     window::show(hwnd);
     let mut panel = Panel { hwnd, anim: anim::Anim::new(), behavior: Behavior::new(), prev_focus: None, tx: tx.clone() };
     panel.anim.set_enabled(data.animate);
@@ -423,7 +426,7 @@ fn main() -> Result<()> {
                 finish_edit(&mut editing, &mut closing, &mut data, &mut list, false, false, hwnd, place.scale, &tx);
                 data.capture = false;
                 hover = None;
-                window::set_region(hwnd, &ui::region_rects(false, place.scale, 0.0, data.panel_h));
+                window::set_region(hwnd, &ui::region_rects(false, place.scale, 0.0, data.win_h));
                 dirty = true;
             }
             // the bar has no open animation: it is fully there
@@ -449,7 +452,7 @@ fn main() -> Result<()> {
             let mut action: Option<Action> = None;
             match event {
                 window::Event::Press { x, y } => {
-                    if !panel.is_open() && value <= 0.0 && ui::hit_notch(x, y, place.scale, data.panel_h) {
+                    if !panel.is_open() && value <= 0.0 && ui::hit_notch(x, y, place.scale, data.win_h) {
                         grab = window::cursor_ratio().map(|(cy, _)| (Instant::now(), cy, false));
                         panel.behavior.leave_notch();
                     }
@@ -487,8 +490,8 @@ fn main() -> Result<()> {
                 }
                 window::Event::Click { x, y } if !panel.is_open() => {
                     grab = None;
-                    if value <= 0.0 && ui::hit_notch(x, y, place.scale, data.panel_h) {
-                        panel.open(OpenReason::Click, data.panel_h, place.scale);
+                    if value <= 0.0 && ui::hit_notch(x, y, place.scale, data.win_h) {
+                        panel.open(OpenReason::Click, data.win_h, place.scale);
                     }
                 }
                 window::Event::Click { x, y } => {
@@ -509,7 +512,7 @@ fn main() -> Result<()> {
                         window::watch(hwnd, false);
                         data.capture = true;
                         hover = None;
-                        window::set_region(hwnd, &ui::capture_region(place.scale, data.panel_h));
+                        window::set_region(hwnd, &ui::capture_region(place.scale, data.win_h));
                         let prefill = menu::paste(hwnd);
                         capture_prev = system::take_focus(hwnd);
                         action = list.iter_mut().filter(|f| f.capture()).find_map(|f| f.open_capture(&prefill, &data));
@@ -570,11 +573,11 @@ fn main() -> Result<()> {
                     }
                 }
                 window::Event::Toggle | window::Event::Hotkey => {
-                    panel.toggle(data.panel_h, place.scale);
+                    panel.toggle(data.win_h, place.scale);
                     dirty = true;
                 }
                 window::Event::Open => {
-                    panel.open(OpenReason::Keyboard, data.panel_h, place.scale);
+                    panel.open(OpenReason::Keyboard, data.win_h, place.scale);
                     dirty = true;
                 }
                 window::Event::Escape if data.capture => close_capture = true,
@@ -615,7 +618,7 @@ fn main() -> Result<()> {
                 }
                 window::Event::Tick => {
                     if panel.behavior.peek_due(Instant::now()) {
-                        panel.open(OpenReason::Peek, data.panel_h, place.scale);
+                        panel.open(OpenReason::Peek, data.win_h, place.scale);
                         dirty = true;
                     }
                 }
@@ -630,7 +633,7 @@ fn main() -> Result<()> {
                     if panel.behavior.resume(Instant::now()) {
                         let _ = tx.send(Cmd::Resume);
                         if !panel.behavior.focus_active(Instant::now()) {
-                            panel.open(OpenReason::Wake, data.panel_h, place.scale);
+                            panel.open(OpenReason::Wake, data.win_h, place.scale);
                             dirty = true;
                         }
                     }
@@ -659,7 +662,7 @@ fn main() -> Result<()> {
                     }
                 }
                 window::Event::Tray(tray::TrayClick::Left) => {
-                    panel.toggle(data.panel_h, place.scale);
+                    panel.toggle(data.win_h, place.scale);
                     dirty = true;
                 }
                 window::Event::Tray(tray::TrayClick::Menu) => {
@@ -670,7 +673,7 @@ fn main() -> Result<()> {
                     system::restore_focus(hwnd, system::last_app());
                     match choice {
                         Some(tray::TrayCmd::Toggle) => {
-                            panel.toggle(data.panel_h, place.scale);
+                            panel.toggle(data.win_h, place.scale);
                             dirty = true;
                         }
                         Some(tray::TrayCmd::Focus1h) => panel.behavior.toggle_manual_focus(true, Instant::now()),
@@ -1069,7 +1072,7 @@ fn main() -> Result<()> {
                 data.capture = false;
                 capture_text.clear();
                 hover = None;
-                window::set_region(hwnd, &ui::region_rects(false, place.scale, 0.0, data.panel_h));
+                window::set_region(hwnd, &ui::region_rects(false, place.scale, 0.0, data.win_h));
                 system::restore_focus(hwnd, capture_prev);
                 trim_after_draw = true;
                 dirty = true;
@@ -1218,7 +1221,7 @@ fn main() -> Result<()> {
                 hover = now;
             }
             if finished && !panel.is_open() {
-                window::set_region(hwnd, &ui::region_rects(false, place.scale, 0.0, data.panel_h));
+                window::set_region(hwnd, &ui::region_rects(false, place.scale, 0.0, data.win_h));
                 paint::clear_cache();
                 icons::clear_cache();
                 gfx.trim();
