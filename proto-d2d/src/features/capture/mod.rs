@@ -182,7 +182,7 @@ impl Feature for Capture {
             f.brush.SetColor(&rgba(DEFAULT_FILL, 1.0));
             f.dc.FillRoundedRectangle(&in_rr, &f.brush);
             if hov == Some((HIT_INPUT, 0, 0)) {
-                f.brush.SetColor(&rgba(t.on_card, 0.28));
+                f.brush.SetColor(&rgba(t.on_card, 0.28 * f.hover_t));
                 f.dc.DrawRoundedRectangle(&in_rr, &f.brush, 1.0, None);
             }
         }
@@ -230,7 +230,7 @@ impl Feature for Capture {
             let (_, tw, _) = measure_text(f.dw, &pill_fmt, &proj.title, 200.0)?;
             let pw = (tw + PILL_PAD_X * 2.0).min(MAX_PROJECT_PILL_W);
             let x0 = right - pw;
-            let alpha = if hov == Some((HIT_PROJECT, 0, 0)) { 0.88 } else { 1.0 };
+            let alpha = if hov == Some((HIT_PROJECT, 0, 0)) { 1.0 - 0.12 * f.hover_t } else { 1.0 };
             // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
             unsafe {
                 f.brush.SetColor(&rgba(target_color, alpha));

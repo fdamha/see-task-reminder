@@ -1,11 +1,8 @@
 //! Time-based open/close progress. 0.0 = closed, 1.0 = open.
 use std::time::{Duration, Instant};
 
-const OPEN_DURATION_SECS: f32 = 0.25;
+const OPEN_DURATION_SECS: f32 = 0.23;
 const CLOSE_DURATION_SECS: f32 = 0.18;
-// Underdamped spring: zeta=0.8 (~1.5% overshoot), omega=32 rad/s (peak ~0.164 s, snap jump < 0.005).
-const SPRING_Z: f32 = 0.8;
-const SPRING_W: f32 = 32.0;
 
 pub struct Anim {
     open: bool,
@@ -107,16 +104,111 @@ impl Anim {
         if elapsed >= denom {
             return (target, true);
         }
-        if self.open {
-            let wd = SPRING_W * (1.0 - SPRING_Z * SPRING_Z).sqrt();
-            let decay = (-SPRING_Z * SPRING_W * elapsed).exp();
-            let x = 1.0 - decay * ((wd * elapsed).cos() + (SPRING_Z * SPRING_W / wd) * (wd * elapsed).sin());
-            (self.start_value + (1.0 - self.start_value) * x, false)
-        } else {
-            let t = (elapsed / denom).clamp(0.0, 1.0);
-            let eased = 1.0 - (1.0 - t).powi(3);
-            ((self.start_value + (target - self.start_value) * eased).max(0.0), false)
+        // ease in and out both ways: the notch leaves gently and lands gently
+        let t = (elapsed / denom).clamp(0.0, 1.0);
+        let eased = if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 };
+        ((self.start_value + (target - self.start_value) * eased).clamp(0.0, 1.0), false)
+    }
+}
+
+/// Scroll that eases toward its target, independent of the frame rate.
+#[derive(Default)]
+pub struct Smooth {
+    pub pos: f32,
+    target: f32,
+    last: Option<Instant>,
+}
+
+const SMOOTH_TAU: f32 = 0.055;
+
+impl Smooth {
+    /// Move the target by `delta` within 0..=max; repeated wheel notches add up.
+    pub fn add(&mut self, delta: f32, max: f32) {
+        self.to((self.target + delta).clamp(0.0, max.max(0.0)));
+    }
+
+    /// Ease toward `target`.
+    pub fn to(&mut self, target: f32) {
+        self.target = target;
+    }
+
+    /// Jump there at once.
+    pub fn snap(&mut self, v: f32) {
+        self.pos = v;
+        self.target = v;
+        self.last = None;
+    }
+
+    pub fn target(&self) -> f32 {
+        self.target
+    }
+
+    /// True while more frames are needed.
+    pub fn moving(&self) -> bool {
+        self.pos != self.target
+    }
+
+    /// Advance to `now` and return the position to draw.
+    pub fn step(&mut self, now: Instant) -> f32 {
+        if self.moving() {
+            let dt = self.last.map_or(0.016, |l| now.saturating_duration_since(l).as_secs_f32().min(0.032));
+            self.pos += (self.target - self.pos) * (1.0 - (-dt / SMOOTH_TAU).exp());
+            if (self.target - self.pos).abs() < 0.3 {
+                self.pos = self.target;
+            }
+            self.last = self.moving().then_some(now);
         }
+        self.pos
+    }
+}
+
+/// 1 - (1-t)^3, for t in 0..=1.
+pub fn ease_out(t: f32) -> f32 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
+}
+
+const HEIGHT_SECS: f32 = 0.18;
+
+/// Panel height that glides to a new value in 180 ms.
+#[derive(Default)]
+pub struct HeightAnim {
+    from: f32,
+    to: f32,
+    value: f32,
+    start: Option<Instant>,
+}
+
+impl HeightAnim {
+    pub fn reset(&mut self, v: f32) {
+        (self.from, self.to, self.value, self.start) = (v, v, v, None);
+    }
+
+    pub fn target(&self) -> f32 {
+        self.to
+    }
+
+    pub fn running(&self) -> bool {
+        self.start.is_some()
+    }
+
+    /// Changes below 4 DIPs are ignored.
+    pub fn set(&mut self, to: f32, now: Instant, instant: bool) {
+        if instant {
+            self.reset(to);
+        } else if (to - self.to).abs() >= 4.0 {
+            (self.from, self.to, self.start) = (self.value, to, Some(now));
+        }
+    }
+
+    pub fn tick(&mut self, now: Instant) -> f32 {
+        if let Some(start) = self.start {
+            let t = now.saturating_duration_since(start).as_secs_f32() / HEIGHT_SECS;
+            self.value = self.from + (self.to - self.from) * ease_out(t);
+            if t >= 1.0 {
+                self.reset(self.to);
+            }
+        }
+        self.value
     }
 }
 
@@ -125,22 +217,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn open_overshoots_within_bounds_and_snaps_to_one() {
+    fn open_is_monotonic_and_finishes_at_230ms() {
         let mut a = Anim::new();
         let t0 = Instant::now();
         a.toggle(t0);
-        let mut max_v = 0.0f32;
-        let mut last_v = 0.0f32;
-        for ms in 1..250 {
+        let mut last = 0.0f32;
+        for ms in 1..230 {
             let (v, done) = a.tick(t0 + Duration::from_millis(ms));
-            assert!(!done);
-            max_v = max_v.max(v);
-            last_v = v;
+            assert!(!done && v >= last && v <= 1.0);
+            last = v;
         }
-        assert!(max_v > 1.0 && max_v <= 1.02, "max_v={max_v}");
-        assert!((1.0 - last_v).abs() < 0.005, "snap jump={}", (1.0 - last_v).abs());
-        assert_eq!(a.tick(t0 + Duration::from_millis(250)), (1.0, true));
-        assert!(!a.is_running());
+        assert!(1.0 - last < 0.005);
+        assert_eq!(a.tick(t0 + Duration::from_millis(230)), (1.0, true));
     }
 
     #[test]
@@ -169,7 +257,7 @@ mod tests {
         let t0 = Instant::now();
         // open -> close
         a.toggle(t0);
-        let t1 = t0 + Duration::from_millis(100);
+        let t1 = t0 + Duration::from_millis(140);
         let (before_close, done) = a.tick(t1);
         assert!(!done && before_close > 0.0);
         a.toggle(t1);
@@ -204,5 +292,24 @@ mod tests {
         a.set_enabled(false);
         assert_eq!(a.tick(t1), (0.0, true));
         assert!(!a.is_running());
+    }
+
+    #[test]
+    fn smooth_and_height_reach_their_targets() {
+        let t0 = Instant::now();
+        let mut s = Smooth::default();
+        s.add(100.0, 60.0);
+        assert!(s.step(t0) > 0.0 && s.moving());
+        for i in 1..60 {
+            s.step(t0 + Duration::from_millis(16 * i));
+        }
+        assert_eq!((s.pos, s.moving()), (60.0, false));
+        let mut h = HeightAnim::default();
+        h.reset(700.0);
+        h.set(702.0, t0, false);
+        assert!(!h.running());
+        h.set(400.0, t0, false);
+        assert!(h.tick(t0 + Duration::from_millis(90)) < 700.0);
+        assert_eq!((h.tick(t0 + Duration::from_millis(200)), h.running()), (400.0, false));
     }
 }

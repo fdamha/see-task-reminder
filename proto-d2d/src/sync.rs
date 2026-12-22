@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use see_core::google_api::{self, UpdateTaskPatch};
 use see_core::google_auth;
-use see_core::models::{CardLayout, AppCache};
+use see_core::models::{AppCache, CardLayout, TaskItem, WriteResult};
 use see_core::storage;
 use windows::core::{w, PCWSTR};
 use crate::features::NewTask;
@@ -56,6 +56,20 @@ pub enum Cmd {
     /// Local UI state only (never sent to Google).
     SetLayout { tab: String, task_id: String, layout: Option<CardLayout> },
     SetOrder(Vec<String>),
+    SetTheme(String),
+    SetStarred(Vec<String>),
+    SetNotchY(f64),
+    ClearCompleted,
+    RetryFailed,
+    DiscardFailed,
+    Move {
+        project_id: String,
+        task_id: String,
+        to_project: String,
+    },
+    CreateProject(String),
+    DeleteProject(String),
+    SetProjectColor { project_id: String, color: String },
 }
 
 pub struct Update {
@@ -204,12 +218,17 @@ fn worker_loop(
                 }
                 let res = rt.block_on(google_api::create_task(
                     project_id,
-                    title,
+                    title.clone(),
                     None,
                     None,
                     Some(parent_id),
                 ));
-                if !handle_write_result(res, &mut last_cache, &mut needs_login, &send) {
+                if res.is_err() {
+                    needs_login = compute_needs_login(last_cache.as_ref());
+                    if !send_update(last_cache.clone(), "Gagal tambah subtask".into(), needs_login, Some(title)) {
+                        return;
+                    }
+                } else if !handle_write_result(res, &mut last_cache, &mut needs_login, &send) {
                     return;
                 }
             }
@@ -358,10 +377,98 @@ fn worker_loop(
                     }
                 }
             }
+            Ok(Cmd::SetNotchY(ratio)) => {
+                if guard_old_app(&mut last_cache, &mut needs_login, &send) && storage::save_notch_y_ratio(ratio).is_ok() {
+                    if let Some(c) = last_cache.as_mut() {
+                        c.notch_y_ratio = Some(ratio);
+                    }
+                }
+            }
+            Ok(Cmd::SetTheme(mode)) => {
+                if guard_old_app(&mut last_cache, &mut needs_login, &send) && storage::save_theme_mode(&mode).is_ok() {
+                    if let Some(c) = last_cache.as_mut() {
+                        c.theme_mode = mode;
+                    }
+                }
+            }
             Ok(Cmd::SetOrder(order)) => {
                 if guard_old_app(&mut last_cache, &mut needs_login, &send) {
                     if let Ok(c) = storage::set_bento_layout_state(None, None, Some(order)) {
                         last_cache = Some(c);
+                    }
+                }
+            }
+            Ok(Cmd::SetStarred(ids)) => {
+                if guard_old_app(&mut last_cache, &mut needs_login, &send) {
+                    let res = storage::set_starred_task_ids(ids).map(local);
+                    if !report(res, "Gagal simpan fokus", &mut last_cache, &mut needs_login, &send) {
+                        return;
+                    }
+                }
+            }
+            Ok(Cmd::SetProjectColor { project_id, color }) => {
+                if guard_old_app(&mut last_cache, &mut needs_login, &send) {
+                    let res = storage::set_project_color(project_id, Some(color)).map(local);
+                    if !report(res, "Gagal simpan warna", &mut last_cache, &mut needs_login, &send) {
+                        return;
+                    }
+                }
+            }
+            Ok(Cmd::ClearCompleted) => {
+                let cache = storage::load_cache().ok().or_else(|| last_cache.clone());
+                let targets = cache.map_or_else(Vec::new, |c| completed_to_clear(&c.tasks));
+                for (project_id, task_id) in targets {
+                    // the old app may be started while the batch runs
+                    if !guard_old_app(&mut last_cache, &mut needs_login, &send) {
+                        break;
+                    }
+                    let res = rt.block_on(google_api::delete_task(project_id, task_id));
+                    let failed = res.is_err();
+                    if !report(res, "Gagal bersihkan", &mut last_cache, &mut needs_login, &send) {
+                        return;
+                    }
+                    if failed {
+                        break;
+                    }
+                }
+            }
+            Ok(Cmd::RetryFailed) => {
+                if guard_old_app(&mut last_cache, &mut needs_login, &send) {
+                    let res = rt.block_on(google_api::retry_failed_ops()).map(local);
+                    if !report(res, "Gagal coba lagi", &mut last_cache, &mut needs_login, &send) {
+                        return;
+                    }
+                }
+            }
+            Ok(Cmd::DiscardFailed) => {
+                if guard_old_app(&mut last_cache, &mut needs_login, &send) {
+                    let res = rt.block_on(google_api::discard_failed_ops()).map(local);
+                    if !report(res, "Gagal buang antrean", &mut last_cache, &mut needs_login, &send) {
+                        return;
+                    }
+                }
+            }
+            Ok(Cmd::Move { project_id, task_id, to_project }) => {
+                if guard_old_app(&mut last_cache, &mut needs_login, &send) {
+                    let res = rt.block_on(google_api::move_task(project_id, task_id, Some(to_project), None));
+                    if !report(res, "Gagal pindah", &mut last_cache, &mut needs_login, &send) {
+                        return;
+                    }
+                }
+            }
+            Ok(Cmd::CreateProject(title)) => {
+                if guard_old_app(&mut last_cache, &mut needs_login, &send) {
+                    let res = rt.block_on(google_api::create_project(title)).map(local);
+                    if !report(res, "Gagal buat kategori", &mut last_cache, &mut needs_login, &send) {
+                        return;
+                    }
+                }
+            }
+            Ok(Cmd::DeleteProject(project_id)) => {
+                if guard_old_app(&mut last_cache, &mut needs_login, &send) {
+                    let res = rt.block_on(google_api::delete_project(project_id)).map(local);
+                    if !report(res, "Gagal hapus kategori", &mut last_cache, &mut needs_login, &send) {
+                        return;
                     }
                 }
             }
@@ -507,6 +614,97 @@ fn handle_write_result(
     }
 }
 
+/// Core calls that return only the cache never queue offline.
+fn local(cache: AppCache) -> WriteResult {
+    WriteResult { cache, queued_offline: false }
+}
+
+/// Like `handle_write_result`, but a failure names the action that failed.
+fn report(
+    res: Result<WriteResult, String>,
+    failed: &str,
+    last_cache: &mut Option<AppCache>,
+    needs_login: &mut bool,
+    send: &impl Fn(Option<AppCache>, String, bool) -> bool,
+) -> bool {
+    if res.is_ok() {
+        return handle_write_result(res, last_cache, needs_login, send);
+    }
+    // a failed call may still have changed the cache on disk
+    if let Ok(c) = storage::load_cache() {
+        *last_cache = Some(c);
+    }
+    *needs_login = compute_needs_login(last_cache.as_ref());
+    send(last_cache.clone(), failed.to_string(), *needs_login)
+}
+
+/// "Bersihkan Semua" as in the webview: completed top-level (or orphaned) tasks. Unlike it,
+/// a parent with an unfinished subtask is kept, because deleting it deletes the subtask too.
+fn completed_to_clear(tasks: &[TaskItem]) -> Vec<(String, String)> {
+    let ids: std::collections::HashSet<&str> = tasks.iter().map(|t| t.id.as_str()).collect();
+    tasks
+        .iter()
+        .filter(|t| t.completed && t.parent_id.as_deref().map_or(true, |p| !ids.contains(p)))
+        .filter(|t| !tasks.iter().any(|c| !c.completed && c.parent_id.as_ref() == Some(&t.id)))
+        .map(|t| (t.project_id.clone(), t.id.clone()))
+        .collect()
+}
+
+#[derive(Debug, PartialEq)]
+enum Target<'a> {
+    Web(&'a str),
+    File(String),
+}
+
+/// Note text can come from outside: only web links and existing, non-executable local files.
+fn open_target(url: &str) -> Option<Target<'_>> {
+    const BLOCKED: [&str; 10] = ["exe", "bat", "cmd", "ps1", "vbs", "js", "lnk", "msi", "scr", "com"];
+    if url.chars().any(char::is_control) {
+        return None;
+    }
+    let lower = url.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        return Some(Target::Web(url));
+    }
+    // drive letter only: a UNC path would contact a remote server just by being checked
+    let b = url.as_bytes();
+    if !(b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/'))
+        || url.contains('"')
+    {
+        return None;
+    }
+    // Windows ignores trailing dots and spaces, so "a.exe." is still an exe
+    let ext = lower.trim_end_matches(['.', ' ']).rsplit('.').next().unwrap_or("");
+    if BLOCKED.contains(&ext) || !std::path::Path::new(url).exists() {
+        return None;
+    }
+    Some(Target::File(url.replace('/', "\\")))
+}
+
+/// Web links open in the browser; files are only shown in Explorer (as the webview does).
+/// Show one of the app's own folders (never a path that came from note text).
+pub fn open_folder(dir: &std::path::Path) {
+    let path: Vec<u16> = dir.to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: the path is null-terminated and outlives the call.
+    unsafe {
+        ShellExecuteW(None, w!("explore"), PCWSTR(path.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+    }
+}
+
+pub fn open_url(url: &str) {
+    let _ = match open_target(url) {
+        Some(Target::Web(u)) => open_url_shell(u),
+        Some(Target::File(path)) => {
+            let args: Vec<u16> = format!("/select,\"{path}\"").encode_utf16().chain(std::iter::once(0)).collect();
+            unsafe {
+                ShellExecuteW(None, w!("open"), w!("explorer.exe"), PCWSTR(args.as_ptr()), PCWSTR::null(), SW_SHOWNORMAL);
+            }
+            Ok(())
+        }
+        None => Ok(()),
+    };
+}
+
 fn compute_needs_login(cache: Option<&AppCache>) -> bool {
     let cache_expired = cache.is_some_and(|c| c.auth_expired);
     match google_auth::get_auth_status() {
@@ -624,7 +822,55 @@ fn open_url_shell(url: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::format_status;
+    use super::{completed_to_clear, format_status, open_target, Target};
+    use see_core::models::TaskItem;
+
+    #[test]
+    fn open_target_filter() {
+        assert_eq!(open_target("https://a.id/x.exe"), Some(Target::Web("https://a.id/x.exe")));
+        assert_eq!(open_target("HTTP://a.id"), Some(Target::Web("HTTP://a.id")));
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "\\Cargo.toml");
+        assert_eq!(open_target(file), Some(Target::File(file.replace('/', "\\"))));
+        let exe = std::env::current_exe().unwrap().display().to_string();
+        for bad in [
+            exe.as_str(),
+            &format!("{exe}."),
+            "file:///C:/Windows/win.ini",
+            "javascript:alert(1)",
+            "ms-settings:display",
+            "\\\\server\\share\\a.txt",
+            "C:\\tidak\\ada.txt",
+            "Cargo.toml",
+            "",
+        ] {
+            assert_eq!(open_target(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn clear_completed_selection() {
+        let task = |id: &str, parent: Option<&str>, completed: bool| TaskItem {
+            id: id.into(),
+            project_id: "p".into(),
+            title: String::new(),
+            notes: None,
+            due_date: None,
+            parent_id: parent.map(Into::into),
+            completed,
+            completed_at: None,
+        };
+        let tasks = [
+            task("done", None, true),
+            task("done-child", Some("done"), true),
+            task("open", None, false),
+            task("done-under-open", Some("open"), true),
+            task("done-with-open-child", None, true),
+            task("open-child", Some("done-with-open-child"), false),
+            task("orphan", Some("gone"), true),
+        ];
+        let ids: Vec<String> = completed_to_clear(&tasks).into_iter().map(|(_, id)| id).collect();
+        assert_eq!(ids, ["done", "orphan"]);
+    }
 
     #[test]
     fn status_labels() {

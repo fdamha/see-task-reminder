@@ -10,15 +10,23 @@ use windows::Win32::Graphics::DirectWrite::{
 
 use crate::data::{Shared, TaskChange};
 use crate::paint;
+use crate::settings::Settings;
+use crate::snooze;
 use crate::theme::Theme;
 use see_core::models::CardLayout;
 
 mod capture;
 mod cards;
+mod category;
+mod ctxmenu;
+mod datepicker;
+mod palette;
 mod focus;
 mod header;
 mod notch;
+mod popover;
 mod quickadd;
+mod settings;
 mod tabs;
 mod toast;
 
@@ -35,6 +43,12 @@ pub fn all() -> Vec<Box<dyn Feature>> {
         Box::new(notch::Notch::default()),
         // drawn only while `Shared::capture`
         Box::new(capture::Capture::default()),
+        // overlays last: they draw on top, and get keys and clicks first
+        Box::new(settings::SettingsPage::default()),
+        Box::new(datepicker::DatePicker::default()),
+        Box::new(palette::Palette::default()),
+        Box::new(category::Category::default()),
+        Box::new(ctxmenu::CtxMenu::default()),
     ]
 }
 
@@ -86,14 +100,65 @@ pub enum Action {
     Delete { project_id: String, task_id: String },
     /// Bring the just-deleted task back.
     Undo,
-    /// Show the snooze menu for a top-level task.
-    Snooze { project_id: String, task_id: String },
     /// Show the context menu of a card.
     Menu(MenuRequest),
+    /// The user chose something in the card menu.
+    Picked(Box<MenuRequest>, Pick),
+    /// Show the settings page.
+    OpenSettings,
+    /// "system", "light" or "dark".
+    SetTheme(String),
+    SetSettings(Settings),
     /// Save the size of one card on one tab; `None` = back to automatic.
     SetLayout { tab: String, task_id: String, layout: Option<CardLayout> },
     /// Save the card order of the "Semua" tab (top-level task ids).
     SetOrder(Vec<String>),
+    /// New list of starred ("Fokus hari ini") task ids, at most 3.
+    SetStarred(Vec<String>),
+    /// Delete every completed task (the feature already asked for confirmation).
+    ClearCompleted,
+    RetryFailed,
+    DiscardFailed,
+    Login,
+    /// Switch to the task's category and scroll to its card.
+    ShowTask(String),
+    OpenUrl(String),
+    /// A card was released outside the list: `main` resolves the tab under the pointer.
+    DropCard { project_id: String, task_id: String },
+    CreateProject(String),
+    DeleteProject(String),
+    SetProjectColor { project_id: String, color: String },
+    SetDue { project_id: String, task_id: String, due: Option<String> },
+    /// Open the calendar for one task.
+    PickDate { project_id: String, task_id: String, current: Option<String> },
+    OpenPalette,
+    ArrangeLayout,
+    Focus(FocusPick),
+    OpenDataDir,
+    CheckUpdate,
+    /// Category popover: `None` = new category, else colour and delete for that project.
+    CategoryMenu(Option<String>),
+}
+
+/// An entry of the card menu.
+pub enum Pick {
+    ToggleDone,
+    Edit,
+    AddSubtask,
+    Snooze(snooze::Choice),
+    Copy,
+    Delete,
+    /// `None` = automatic.
+    Size(Option<(u8, u8)>),
+    Arrange,
+}
+
+/// Focus mode as picked in the palette.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum FocusPick {
+    Hour,
+    Always,
+    Off,
 }
 
 /// A right-clicked card: what its menu needs to act.
@@ -152,6 +217,8 @@ pub struct Frame<'a> {
     /// Solid brush; set the color before every use.
     pub brush: ID2D1SolidColorBrush,
     pub theme: &'static Theme,
+    /// Pixels per DIP, to snap moving content to whole pixels.
+    pub scale: f32,
     pub fonts: Option<IDWriteFontCollection>,
     /// Padded content edges (they slide while the panel opens).
     pub x0: f32,
@@ -161,11 +228,22 @@ pub struct Frame<'a> {
     /// Lowest free y; a feature pinned to the bottom moves it up.
     pub bottom: f32,
     pub hover: Option<Hit>,
+    /// 0 -> 1 during the 100 ms after `hover` changed: multiply hover highlights by it.
+    pub hover_t: f32,
     pub hits: Vec<(Hit, [f32; 4])>,
     pub owner: usize,
+    /// Tooltip text of hit areas; see `Frame::tip`.
+    pub tips: Vec<(Hit, &'static str)>,
 }
 
 impl Frame<'_> {
+    /// Give the hit registered last a tooltip.
+    pub fn tip(&mut self, text: &'static str) {
+        if let Some((hit, _)) = self.hits.last() {
+            self.tips.push((*hit, text));
+        }
+    }
+
     pub fn format(
         &self,
         face: Face,
@@ -229,8 +307,78 @@ pub trait Feature {
         false
     }
 
+    /// Panel height (DIPs) that would fit this feature's content, as of the last draw.
+    /// `None` = no opinion. Overlays win over the features below them.
+    fn desired_height(&self) -> Option<f32> {
+        None
+    }
+
+    /// The panel must not get shorter than this (an open menu).
+    fn min_height(&self) -> f32 {
+        0.0
+    }
+
+    /// The panel just started opening.
+    fn panel_opened(&mut self) {}
+
+    /// Scroll to and highlight one card (its tab is already selected).
+    fn show_task(&mut self, _task_id: &str, _data: &Shared) {}
+
+    /// Show the calendar near (x, y).
+    fn open_date(&mut self, _project_id: String, _task_id: String, _current: Option<String>, _x: f32, _y: f32) {}
+
+    fn open_palette(&mut self) {}
+
+    /// Show the category popover near (x, y); `None` = new category.
+    fn open_category(&mut self, _project_id: Option<String>, _x: f32, _y: f32) {}
+
+    /// Typed character while the panel has keyboard focus ('\u{8}' = Backspace).
+    /// `Some` consumes it.
+    fn char_input(&mut self, _c: char, _data: &Shared) -> Option<Option<Action>> {
+        None
+    }
+
+    /// The tab a hit of the tab strip stands for.
+    fn tab_of(&self, _hit: Hit, _data: &Shared) -> Option<String> {
+        None
+    }
+
+    /// The press-drag in progress is carrying a card.
+    fn carrying(&self) -> bool {
+        false
+    }
+
+    /// Start typing in the quick-add box.
+    fn focus_input(&mut self, _data: &Shared) -> Option<Action> {
+        None
+    }
+
+    /// Show the card menu with its top-left near (x, y), window DIPs.
+    fn open_menu(&mut self, _req: MenuRequest, _x: f32, _y: f32) {}
+
+    /// Show the settings page.
+    fn open_settings(&mut self) {}
+
+    /// The feature that shows the card and snooze menus.
+    fn modal_host(&self) -> bool {
+        false
+    }
+
+    /// An overlay that needs the keyboard is open (menu, settings).
+    fn modal(&self) -> bool {
+        false
+    }
+
+    /// Close any overlay (panel closing or window deactivated).
+    fn dismiss(&mut self) {}
+
     /// Enter "Atur Tata Letak" mode.
     fn start_arrange(&mut self) {}
+
+    /// True when the held press is still a plain click (the pointer never moved).
+    fn clicks_through(&self) -> bool {
+        false
+    }
 
     /// True while the panel must not auto-close (arrange mode).
     fn holds_open(&self) -> bool {

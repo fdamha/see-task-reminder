@@ -95,6 +95,7 @@ impl Feature for Focus {
         draw_text(f.dc, &f.brush, &label_fmt, "FOKUS HARI INI", rect_f(x0 + 22.0, sy + 6.0, x1 - 40.0, sy + 20.0), rgba(t.muted, 1.0));
         draw_text(f.dc, &f.brush, &chip_fmt, &format!("{}/3", self.items.len()), rect_f(x1 - 30.0, sy + 6.0, x1 - 8.0, sy + 20.0), rgba(t.muted_2, 1.0));
 
+        let hov = f.hovered();
         for (i, item) in self.items.iter().enumerate() {
             let ry = sy + 24.0 + i as f32 * 29.0;
             let cy = ry + 12.5;
@@ -103,25 +104,44 @@ impl Feature for Focus {
             unsafe {
                 f.brush.SetColor(&rgba(t.canvas, 1.0));
                 f.dc.FillRoundedRectangle(&rrect(x0 + 8.0, ry, x1 - 8.0, ry + 25.0, 8.0), &f.brush);
-                f.brush.SetColor(&rgba(t.ink, 0.15));
+                if hov == Some((0, i, 0)) {
+                    f.brush.SetColor(&rgba(data::COLOR_HEX[4], 1.0));
+                } else {
+                    f.brush.SetColor(&rgba(t.ink, 0.15));
+                }
                 f.dc.FillEllipse(&dot(x0 + 23.0, 7.0), &f.brush);
                 f.brush.SetColor(&rgba(item.swatch, 1.0));
                 f.dc.FillEllipse(&dot(x0 + 40.0, 4.0), &f.brush);
+                if hov == Some((2, i, 0)) {
+                    f.brush.SetColor(&rgba(t.ink, 0.10));
+                    f.dc.FillEllipse(&dot(x1 - 22.0, 8.0), &f.brush);
+                }
             }
-            draw_text(f.dc, &f.brush, &status_fmt, &item.title, rect_f(x0 + 50.0, ry, x1 - 32.0, ry + 25.0), rgba(t.ink, 1.0));
+            draw_text(f.dc, &f.brush, &status_fmt, &item.title, rect_f(x0 + 50.0, ry, x1 - 36.0, ry + 25.0), rgba(t.ink, if hov == Some((1, i, 0)) { 0.85 } else { 1.0 }));
             // SAFETY: f.brush is valid inside BeginDraw/EndDraw.
             unsafe { f.brush.SetColor(&rgba(t.st_warn, 1.0)) };
             icons::draw(f.dc, &f.brush, Icon::Star, x1 - 27.0, cy - 5.0, 10.0);
             f.hit(0, i, 0, min_hit_box(x0 + 23.0, cy, 14.0));
+            f.tip("Tandai selesai");
+            f.hit(1, i, 0, [x0 + 46.0, ry, x1 - 36.0, ry + 25.0]);
+            f.tip("Buka tugas");
+            f.hit(2, i, 0, min_hit_box(x1 - 22.0, cy, 10.0));
+            f.tip("Lepas dari Fokus hari ini");
         }
 
         f.top = sy + h + 9.0;
         Ok(())
     }
 
-    fn click(&mut self, hit: Hit, _rect: [f32; 4], _data: &Shared) -> Option<Action> {
-        if hit.a >= self.items.len() {
-            return None;
+    fn click(&mut self, hit: Hit, _rect: [f32; 4], data: &Shared) -> Option<Action> {
+        let id = &self.items.get(hit.a)?.id;
+        match hit.kind {
+            1 => return Some(Action::ShowTask(id.clone())),
+            2 => {
+                let rest = data.cache.starred_task_ids.iter().filter(|s| *s != id);
+                return Some(Action::SetStarred(rest.cloned().collect()));
+            }
+            _ => {}
         }
         let item = self.items.remove(hit.a);
         Some(Action::SetDone {

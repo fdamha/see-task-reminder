@@ -1,5 +1,7 @@
 //! Category tabs, pinned completed tab, edge fades, fillets and feed backdrop.
 
+use std::time::Instant;
+
 use windows::core::Result;
 use windows::Win32::Graphics::Direct2D::Common::D2D1_GRADIENT_STOP;
 use windows::Win32::Graphics::Direct2D::{
@@ -12,6 +14,7 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 use windows_numerics::{Matrix3x2, Vector2};
 
+use crate::anim::Smooth;
 use crate::data::Shared;
 use crate::features::{Action, Face, Feature, Frame, Hit};
 use crate::icons::{self, Icon};
@@ -24,39 +27,54 @@ const FEED_CORNER: f32 = 16.0;
 const TAB_BAR_H: f32 = 38.0;
 const TAB_INACTIVE_H: f32 = 32.0;
 const TAB_COMPLETED_W: f32 = 32.0;
-const WHEEL_STEP: f32 = 56.0;
+const ADD_W: f32 = 32.0;
+const WHEEL_STEP: f32 = 100.0;
+const REVEAL_MARGIN: f32 = 24.0;
+const DOCK_AT: f32 = TAB_FILLET + FEED_CORNER;
+const DOCK_HYSTERESIS: f32 = 4.0;
+const DRAG_START: f32 = 4.0;
+
+struct Drag {
+    tab: usize,
+    x: f32,
+    scroll: f32,
+    moved: bool,
+}
 
 #[derive(Default)]
 pub struct Tabs {
-    scroll: f32,
+    scroll: Smooth,
     reveal: bool,
+    /// The first reveal jumps; later ones glide.
+    settled: bool,
+    animate: bool,
+    /// The active tab sits at the left edge and is drawn as a pill.
+    docked: bool,
+    drag: Option<Drag>,
     max_scroll: f32,
     nav_top: f32,
     nav_bot: f32,
 }
 
 fn draw_fillet_right(dc: &ID2D1DeviceContext, brush: &ID2D1SolidColorBrush, x: f32, y: f32, size: f32) {
-    let flip = Matrix3x2 {
-        M11: -1.0,
-        M12: 0.0,
-        M21: 0.0,
-        M22: 1.0,
-        M31: 2.0 * x + size,
-        M32: 0.0,
-    };
-    let id = Matrix3x2 {
-        M11: 1.0,
-        M12: 0.0,
-        M21: 0.0,
-        M22: 1.0,
-        M31: 0.0,
-        M32: 0.0,
-    };
-    // SAFETY: dc is valid; transform is restored immediately.
-    unsafe { dc.SetTransform(&flip) };
+    // mirror around the icon's centre, on top of whatever transform is active
+    let c = 2.0 * x + size;
+    let mut prev = Matrix3x2::default();
+    // SAFETY: dc is valid; the previous transform is restored below.
+    unsafe {
+        dc.GetTransform(&mut prev);
+        dc.SetTransform(&Matrix3x2 {
+            M11: -prev.M11,
+            M12: -prev.M12,
+            M21: prev.M21,
+            M22: prev.M22,
+            M31: c * prev.M11 + prev.M31,
+            M32: c * prev.M12 + prev.M32,
+        });
+    }
     icons::draw(dc, brush, Icon::FilletTop, x, y, size);
-    // SAFETY: restores identity transform.
-    unsafe { dc.SetTransform(&id) };
+    // SAFETY: restores the caller's transform.
+    unsafe { dc.SetTransform(&prev) };
 }
 
 fn draw_feed_backdrop(
@@ -153,6 +171,8 @@ impl Feature for Tabs {
 
         let completed_idx = data.tabs.iter().position(|tab| tab.id == "completed");
         let scroll_area_w = inner_w - if completed_idx.is_some() { TAB_COMPLETED_W + GAP } else { 0.0 };
+        let add_x = x0 + scroll_area_w - ADD_W;
+        let scroll_area_w = scroll_area_w - ADD_W - GAP;
 
         let mut scroll_tabs: Vec<(usize, f32)> = Vec::new();
         for (i, tab) in data.tabs.iter().enumerate() {
@@ -174,27 +194,51 @@ impl Feature for Tabs {
 
         let mut tab_rects: Vec<(usize, f32, f32)> = Vec::with_capacity(scroll_tabs.len());
         let mut cur_x = 0.0;
-        let mut active_span = (0.0_f32, 0.0_f32);
+        let mut active_span = None;
         for (idx, w) in scroll_tabs {
             let tw = w + per_tab_extra;
             if data.tabs[idx].id == data.active {
-                active_span = (cur_x, cur_x + tw);
+                active_span = Some((cur_x, cur_x + tw));
             }
             tab_rects.push((idx, cur_x, cur_x + tw));
             cur_x += tw + GAP;
         }
         let total_tabs_w = (cur_x - GAP).max(0.0);
         let max_scroll = (total_tabs_w - scroll_area_w).max(0.0);
-        let mut tab_shift = self.scroll;
-        if self.reveal {
-            // bring the newly picked tab into view, with a small margin
-            tab_shift = tab_shift
-                .min(active_span.0 - 12.0)
-                .max(active_span.1 + 12.0 - scroll_area_w);
+        self.animate = data.animate;
+        // content or width shrank
+        if self.scroll.pos > max_scroll || self.scroll.target() > max_scroll {
+            self.scroll.snap(self.scroll.target().min(max_scroll));
         }
-        let tab_shift = tab_shift.clamp(0.0, max_scroll);
-        self.scroll = tab_shift;
+        if let Some((left, right)) = active_span {
+            if self.reveal || !self.settled {
+                // bring the newly picked tab into view, with a margin
+                let to = self
+                    .scroll
+                    .target()
+                    .min(left - REVEAL_MARGIN)
+                    .max(right + REVEAL_MARGIN - scroll_area_w)
+                    .clamp(0.0, max_scroll);
+                if self.settled && data.animate {
+                    self.scroll.to(to);
+                } else {
+                    self.scroll.snap(to);
+                }
+                self.settled = true;
+            }
+        }
         self.reveal = false;
+        if !data.animate {
+            self.scroll.snap(self.scroll.target());
+        }
+        let tab_shift = (self.scroll.step(Instant::now()) * f.scale).round() / f.scale;
+        self.docked = match active_span {
+            Some((left, _)) if data.active != "all" => {
+                let limit = if self.docked { DOCK_AT + DOCK_HYSTERESIS } else { DOCK_AT };
+                left - tab_shift < limit
+            }
+            _ => false,
+        };
         self.max_scroll = max_scroll;
         self.nav_top = nav_top;
         self.nav_bot = nav_bot;
@@ -228,15 +272,17 @@ impl Feature for Tabs {
             let tab = &data.tabs[idx];
             let is_active = tab.id == data.active;
             let is_hov = hov == Some((0, idx, 0));
-            let alpha = if is_active {
+            let is_drop = data.drop_hover.as_ref() == Some(&tab.id);
+            let alpha = if is_active || is_drop {
                 1.0
             } else if is_hov {
-                0.95
+                0.70 + 0.25 * f.hover_t
             } else {
                 0.70
             };
             let fill = rgba(tab.color, alpha);
-            if is_active {
+            // a drop target is always the pill, so the ring has a closed shape to follow
+            if is_active && !self.docked && !is_drop {
                 let rr = rrect(tx0, nav_top, tx1, nav_bot + TAB_FILLET, TAB_FILLET);
                 // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
                 unsafe {
@@ -273,9 +319,19 @@ impl Feature for Tabs {
                     &tab_fmt,
                     &tab.title,
                     rect_f(tx0 + 6.0, ty0, tx1 - 6.0, ty1),
-                    rgba(t.on_card, alpha),
+                    rgba(t.on_card, 1.0),
                 );
+                if is_drop {
+                    let ring = rrect(tx0 + 1.0, ty0 + 1.0, tx1 - 1.0, ty1 - 1.0, CARD_R - 1.0);
+                    // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
+                    unsafe {
+                        f.brush.SetColor(&rgba(t.on_card, 1.0));
+                        f.dc.DrawRoundedRectangle(&ring, &f.brush, 2.0, None);
+                    }
+                }
                 f.hit(0, idx, 0, [tx0.max(x0), ty0, tx1.min(x0 + scroll_area_w), ty1]);
+            }
+            if tab.id != "all" {
             }
         }
         let fade_res = (|| -> Result<()> {
@@ -293,6 +349,27 @@ impl Feature for Tabs {
         unsafe { f.dc.PopAxisAlignedClip() };
         fade_res?;
 
+        // "+" (new category), between the scrolling tabs and the pinned tab.
+        let add_y = nav_bot - 6.0 - TAB_INACTIVE_H;
+        let add_hov = hov == Some((1, 0, 0));
+        let add = rrect(add_x, add_y, add_x + ADD_W, add_y + TAB_INACTIVE_H, CARD_R);
+        let (bg, ink) = if add_hov {
+            (mix_hex(t.surface_hover, t.popover, f.hover_t), t.ink)
+        } else {
+            (t.popover, t.body)
+        };
+        // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
+        unsafe {
+            f.brush.SetColor(&rgba(bg, 1.0));
+            f.dc.FillRoundedRectangle(&add, &f.brush);
+            f.brush.SetColor(&rgba(t.hairline.0, t.hairline.1));
+            f.dc.DrawRoundedRectangle(&add, &f.brush, 1.0, None);
+            f.brush.SetColor(&rgba(ink, 1.0));
+        }
+        icons::draw(f.dc, &f.brush, Icon::Plus, add_x + (ADD_W - 14.0) * 0.5, add_y + (TAB_INACTIVE_H - 14.0) * 0.5, 14.0);
+        f.hit(1, 0, 0, [add_x, add_y, add_x + ADD_W, add_y + TAB_INACTIVE_H]);
+        f.tip("Buat kategori baru");
+
         // Completed tab pinned on the right (width 32).
         // SAFETY: balanced by PopAxisAlignedClip below.
         unsafe { f.dc.PushAxisAlignedClip(&rect_f(x0, nav_top - 2.0, x1, nav_bot), D2D1_ANTIALIAS_MODE_ALIASED) };
@@ -304,7 +381,7 @@ impl Feature for Tabs {
             let alpha = if is_active {
                 1.0
             } else if is_hov {
-                0.95
+                0.70 + 0.25 * f.hover_t
             } else {
                 0.70
             };
@@ -328,6 +405,7 @@ impl Feature for Tabs {
                     14.0,
                 );
                 f.hit(0, ci, 0, [cx0, nav_top, x1, nav_bot]);
+                f.tip("Selesai");
             } else {
                 let ty0 = nav_bot - 6.0 - TAB_INACTIVE_H;
                 let ty1 = nav_bot - 6.0;
@@ -336,7 +414,7 @@ impl Feature for Tabs {
                 unsafe {
                     f.brush.SetColor(&fill);
                     f.dc.FillRoundedRectangle(&rr, &f.brush);
-                    f.brush.SetColor(&rgba(t.on_card, alpha));
+                    f.brush.SetColor(&rgba(t.on_card, 1.0));
                 }
                 icons::draw(
                     f.dc,
@@ -347,6 +425,7 @@ impl Feature for Tabs {
                     14.0,
                 );
                 f.hit(0, ci, 0, [cx0, ty0, x1, ty1]);
+                f.tip("Selesai");
             }
         }
         // SAFETY: balances the completed-tab clip above.
@@ -357,20 +436,64 @@ impl Feature for Tabs {
     }
 
     fn click(&mut self, hit: Hit, _rect: [f32; 4], data: &Shared) -> Option<Action> {
+        if hit.kind == 1 {
+            return Some(Action::CategoryMenu(None));
+        }
         data.tabs.get(hit.a).map(|t| Action::SelectTab(t.id.clone()))
     }
 
+    fn context(&mut self, hit: Hit, data: &Shared) -> Option<Action> {
+        self.tab_of(hit, data).map(|id| Action::CategoryMenu(Some(id)))
+    }
+
+    fn tab_of(&self, hit: Hit, data: &Shared) -> Option<String> {
+        let tab = data.tabs.get(hit.a).filter(|_| hit.kind == 0)?;
+        (tab.id != "all" && tab.id != "completed").then(|| tab.id.clone())
+    }
+
+    fn animating(&self) -> bool {
+        self.scroll.moving()
+    }
+
+    fn press(&mut self, hit: Hit, x: f32, _y: f32, data: &Shared) -> bool {
+        // nothing to drag without overflow or on the pinned tab: leave it to `click`
+        if hit.kind != 0 || self.max_scroll <= 0.0 || data.tabs.get(hit.a).map_or(true, |t| t.id == "completed") {
+            return false;
+        }
+        self.scroll.snap(self.scroll.pos);
+        self.drag = Some(Drag { tab: hit.a, x, scroll: self.scroll.pos, moved: false });
+        true
+    }
+
+    fn drag(&mut self, x: f32, _y: f32) -> bool {
+        let Some(d) = self.drag.as_mut() else { return false };
+        d.moved |= (x - d.x).abs() >= DRAG_START;
+        if !d.moved {
+            return false;
+        }
+        let next = (d.scroll - (x - d.x)).clamp(0.0, self.max_scroll);
+        let changed = next != self.scroll.pos;
+        self.scroll.snap(next);
+        changed
+    }
+
+    fn release(&mut self, _x: f32, _y: f32, data: &Shared) -> Option<Action> {
+        let d = self.drag.take().filter(|d| !d.moved)?;
+        data.tabs.get(d.tab).map(|t| Action::SelectTab(t.id.clone()))
+    }
+
     fn wheel(&mut self, y: f32, notches: f32, horizontal: bool) -> Option<bool> {
-        let next = if horizontal {
-            self.scroll + notches * WHEEL_STEP
-        } else if y >= self.nav_top && y <= self.nav_bot {
-            self.scroll - notches * WHEEL_STEP
-        } else {
+        // horizontal wheels arrive without a pointer position
+        if self.max_scroll <= 0.0 || (!horizontal && (y < self.nav_top || y > self.nav_bot)) {
             return None;
-        };
-        let next = next.clamp(0.0, self.max_scroll);
-        let changed = next != self.scroll;
-        self.scroll = next;
-        Some(changed)
+        }
+        let delta = if horizontal { notches } else { -notches } * WHEEL_STEP;
+        let before = self.scroll.target();
+        if notches.abs() < 1.0 || !self.animate {
+            self.scroll.snap((before + delta).clamp(0.0, self.max_scroll));
+        } else {
+            self.scroll.add(delta, self.max_scroll);
+        }
+        Some(self.scroll.target() != before)
     }
 }

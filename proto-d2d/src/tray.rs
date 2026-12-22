@@ -25,6 +25,7 @@ const ID_FOCUS_INDEF: usize = 3;
 const ID_SYNC: usize = 4;
 const ID_LOGIN: usize = 5;
 const ID_QUIT: usize = 6;
+const ID_AUTOSTART: usize = 7;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TrayCmd {
@@ -33,6 +34,7 @@ pub enum TrayCmd {
     FocusIndefinite,
     Sync,
     Login,
+    Autostart,
     Quit,
 }
 
@@ -153,9 +155,12 @@ pub fn menu(hwnd: HWND, hour_checked: bool, indefinite_checked: bool) -> Option<
     // SAFETY: CreatePopupMenu has no preconditions.
     let sub = unsafe { CreatePopupMenu() }.ok();
 
+    // Centang dibaca dari registry setiap menu dibuka, bukan dari state app.
+    let fa = if crate::autostart::is_enabled() { MF_STRING | MF_CHECKED } else { MF_STRING };
+
     // SAFETY: menu handles and static wide string literals remain valid for the duration of these calls.
     unsafe {
-        let _ = AppendMenuW(hmenu, MF_STRING, ID_TOGGLE, w!("Buka/Tutup Sidebar\tAlt+Shift+Y"));
+        let _ = AppendMenuW(hmenu, MF_STRING, ID_TOGGLE, w!("Buka/Tutup Panel\tAlt+Shift+Y"));
         if let Some(sub) = sub {
             let f1 = if hour_checked { MF_STRING | MF_CHECKED } else { MF_STRING };
             let fi = if indefinite_checked { MF_STRING | MF_CHECKED } else { MF_STRING };
@@ -165,10 +170,11 @@ pub fn menu(hwnd: HWND, hour_checked: bool, indefinite_checked: bool) -> Option<
                 let _ = DestroyMenu(sub);
             }
         }
-        let _ = AppendMenuW(hmenu, MF_STRING, ID_SYNC, w!("Sync Sekarang"));
+        let _ = AppendMenuW(hmenu, MF_STRING, ID_SYNC, w!("Sinkron Sekarang"));
         let _ = AppendMenuW(hmenu, MF_STRING, ID_LOGIN, w!("Login Ulang Google"));
+        let _ = AppendMenuW(hmenu, fa, ID_AUTOSTART, w!("Jalankan saat Windows dimulai"));
         let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
-        let _ = AppendMenuW(hmenu, MF_STRING, ID_QUIT, w!("Quit"));
+        let _ = AppendMenuW(hmenu, MF_STRING, ID_QUIT, w!("Keluar"));
     }
 
     let mut pt = POINT::default();
@@ -197,6 +203,7 @@ pub fn menu(hwnd: HWND, hour_checked: bool, indefinite_checked: bool) -> Option<
         ID_FOCUS_INDEF => Some(TrayCmd::FocusIndefinite),
         ID_SYNC => Some(TrayCmd::Sync),
         ID_LOGIN => Some(TrayCmd::Login),
+        ID_AUTOSTART => Some(TrayCmd::Autostart),
         ID_QUIT => Some(TrayCmd::Quit),
         _ => None,
     }

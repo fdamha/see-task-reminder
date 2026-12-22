@@ -1,0 +1,62 @@
+//! Settings only the native app has, kept apart from `cache.json` (the old app rewrites that).
+
+use std::path::PathBuf;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Settings {
+    /// Resting on the notch opens the panel; off = click only.
+    pub hover_open: bool,
+    /// Animations (also needs the Windows "Animation effects" setting).
+    pub effects: bool,
+    /// Size of the whole panel in percent: one of `ZOOMS`.
+    pub zoom: u8,
+}
+
+pub const ZOOMS: [u8; 3] = [100, 115, 130];
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { hover_open: true, effects: true, zoom: 100 }
+    }
+}
+
+fn path() -> Option<PathBuf> {
+    see_core::storage::app_data_dir().ok().map(|d| d.join("native.txt"))
+}
+
+fn parse(text: &str) -> Settings {
+    let on = |key: &str| !text.lines().any(|l| l.trim() == format!("{key}=0"));
+    let zoom = text
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("zoom=")?.parse().ok())
+        .filter(|z| ZOOMS.contains(z))
+        .unwrap_or(100);
+    Settings { hover_open: on("hover_open"), effects: on("effects"), zoom }
+}
+
+fn serialize(s: Settings) -> String {
+    format!("hover_open={}\neffects={}\nzoom={}\n", s.hover_open as u8, s.effects as u8, s.zoom)
+}
+
+pub fn load() -> Settings {
+    path().and_then(|p| std::fs::read_to_string(p).ok()).map_or_else(Settings::default, |t| parse(&t))
+}
+
+pub fn save(s: Settings) {
+    if let Some(p) = path() {
+        let _ = std::fs::write(p, serialize(s));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roundtrip() {
+        for s in [Settings::default(), Settings { hover_open: false, effects: false, zoom: 130 }] {
+            assert_eq!(parse(&serialize(s)), s);
+        }
+        assert_eq!(parse(""), Settings::default());
+    }
+}

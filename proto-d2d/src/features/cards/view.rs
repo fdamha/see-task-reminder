@@ -132,8 +132,15 @@ pub fn rebuild_cards(data: &Shared, visible_done: &HashSet<String>) -> Vec<Card>
             .filter_map(|id| by_id.get(id).copied())
             .collect()
     } else {
-        top.into_iter()
+        let mine: Vec<&TaskItem> = top
+            .into_iter()
             .filter(|t| t.project_id == data.active && (!t.completed || visible_done.contains(&t.id)))
+            .collect();
+        // a category shows its cards in the same relative order as "Semua"
+        let ids: Vec<&str> = mine.iter().map(|t| t.id.as_str()).collect();
+        merge_all_tab_order(&cache.all_tab_order, &ids)
+            .into_iter()
+            .filter_map(|id| mine.iter().find(|t| t.id == id).copied())
             .collect()
     };
 
@@ -236,6 +243,51 @@ pub fn reorder_ids(ids: &[String], dragged_id: &str, target_id: &str) -> Vec<Str
     let moved = next.remove(from);
     next.insert(to, moved);
     next
+}
+
+pub const SUB_ROW_GAP: f32 = 4.0;
+pub const SUB_MORE_H: f32 = 14.0;
+
+/// Minimum unit height for 2-row cards (matches `computeRowUnit` in tauriApi.ts).
+pub fn row_unit(heights: &[f32]) -> f32 {
+    let mut min_h = f32::INFINITY;
+    for &h in heights {
+        if h.is_finite() && h > 0.0 && h < min_h {
+            min_h = h;
+        }
+    }
+    if min_h.is_finite() { min_h.clamp(48.0, 80.0) } else { 56.0 }
+}
+
+/// Returns `(shown, hidden)`: how many full subtask rows fit in `avail_h`,
+/// reserving one `more_h` line when not all fit.
+pub fn fit_subtasks(heights: &[f32], avail_h: f32, gap: f32, more_h: f32) -> (usize, usize) {
+    let total = heights.len();
+    if total == 0 {
+        return (0, 0);
+    }
+    let mut all_h = 0.0;
+    for (i, &h) in heights.iter().enumerate() {
+        if i > 0 {
+            all_h += gap;
+        }
+        all_h += h;
+    }
+    if all_h <= avail_h {
+        return (total, 0);
+    }
+    let mut used = 0.0;
+    let mut shown = 0;
+    for (i, &h) in heights.iter().enumerate() {
+        let row_end = if i == 0 { h } else { used + gap + h };
+        if row_end + gap + more_h <= avail_h {
+            used = row_end;
+            shown = i + 1;
+        } else {
+            break;
+        }
+    }
+    (shown, total - shown)
 }
 
 pub fn ease_out_cubic(t: f32) -> f32 {
@@ -550,5 +602,31 @@ mod tests {
         assert!((mid[0] - 87.5).abs() < 1e-4);
         assert!(!rect_moved(a, [0.4, 10.0, 100.0, 50.0]));
         assert!(rect_moved(a, [0.6, 10.0, 100.0, 50.0]));
+    }
+
+    #[test]
+    fn row_unit_clamps_and_defaults() {
+        assert_eq!(row_unit(&[]), 56.0);
+        assert_eq!(row_unit(&[0.0, -10.0, f32::NAN]), 56.0);
+        assert_eq!(row_unit(&[32.0, 60.0]), 48.0);
+        assert_eq!(row_unit(&[64.0, 72.0]), 64.0);
+        assert_eq!(row_unit(&[120.0, 95.0]), 80.0);
+    }
+
+    #[test]
+    fn fit_subtasks_cases() {
+        // 0 subtasks
+        assert_eq!(fit_subtasks(&[], 100.0, 4.0, 14.0), (0, 0));
+        assert_eq!(fit_subtasks(&[], 0.0, 4.0, 14.0), (0, 0));
+        // All fit (exact and generous)
+        assert_eq!(fit_subtasks(&[16.0, 16.0, 16.0], 56.0, 4.0, 14.0), (3, 0));
+        assert_eq!(fit_subtasks(&[16.0, 16.0], 80.0, 4.0, 14.0), (2, 0));
+        // Partial fit: reserves room for "+N lagi"
+        assert_eq!(fit_subtasks(&[16.0, 16.0, 16.0], 54.0, 4.0, 14.0), (2, 1));
+        assert_eq!(fit_subtasks(&[16.0, 16.0, 16.0], 40.0, 4.0, 14.0), (1, 2));
+        // None fit: room for only "+N lagi" or less
+        assert_eq!(fit_subtasks(&[16.0, 16.0], 14.0, 4.0, 14.0), (0, 2));
+        assert_eq!(fit_subtasks(&[16.0, 16.0], 30.0, 4.0, 14.0), (0, 2));
+        assert_eq!(fit_subtasks(&[16.0, 16.0], 10.0, 4.0, 14.0), (0, 2));
     }
 }

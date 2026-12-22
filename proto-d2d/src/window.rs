@@ -16,9 +16,10 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY, VK_CONTROL, VK_DELETE,
-    VK_DOWN, VK_ESCAPE, VK_LBUTTON, VK_LEFT, VK_MBUTTON, VK_RBUTTON, VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP, VK_Z,
+    VK_DOWN, VK_ESCAPE, VK_LBUTTON, VK_LEFT, VK_MBUTTON, VK_RBUTTON, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
+    WM_CHAR,
     GetCursorPos, GetWindowRect, GetWindowThreadProcessId, KillTimer, SetTimer, WindowFromPoint,
     WM_MOUSEHWHEEL, WM_TIMER, CreateWindowExW, DefWindowProcW, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassExW,
     ShowWindow, SystemParametersInfoW, IDC_ARROW, MA_NOACTIVATE, SPI_GETWORKAREA,
@@ -46,12 +47,14 @@ pub const WM_OPEN: u32 = WM_APP + 4;
 const WATCH_TIMER: usize = 1;
 const FOCUS_TIMER: usize = 2;
 const DELETE_TIMER: usize = 3;
+const TIP_TIMER: usize = 4;
+const TIP_DELAY_MS: u32 = 500;
 /// How long a delete / a check can be undone.
 pub const UNDO_DELETE_MS: u32 = 4000;
 pub const UNDO_DONE_MS: u32 = 3000;
 
 /// Physical pixels.
-pub struct Placement { pub x: i32, pub y: i32, pub w: i32, pub h: i32, pub scale: f32, pub panel_h: f32 }
+pub struct Placement { pub x: i32, pub y: i32, pub w: i32, pub h: i32, pub scale: f32, pub panel_h: f32, pub room: (f32, f32) }
 
 pub enum Event {
     Click { x: i32, y: i32 },
@@ -82,10 +85,13 @@ pub enum Event {
     Undo,
     /// The undo window of a delete ran out.
     DeleteDue,
+    /// The pointer rested on something long enough for its tooltip.
+    TipDue,
     /// Watch timer while the panel is open (auto-hide).
     Tick,
     /// Horizontal wheel/touchpad; positive = right.
     HWheel { notches: f32 },
+    Char(char),
     /// 2 s poll for fullscreen / manual focus-mode expiry.
     FocusPoll,
     Power(Power),
@@ -120,7 +126,9 @@ pub fn push_event(hwnd: HWND, event: Event) {
 /// Make the process per-monitor-v2 DPI aware, then place the window flush to the
 /// right edge of the primary work area, vertically centered.
 /// Size = ui::WIN_W x ui::PANEL_H scaled, height clamped to the work area.
-pub fn placement() -> Placement {
+/// `zoom` (1.0 = 100 %) enlarges the whole panel on top of the monitor DPI.
+/// `ratio` = where the notch centre sits, 0 (top) to 1 (bottom) of the work area.
+pub fn placement(zoom: f32, ratio: f64) -> Placement {
     // SAFETY: sets process-wide DPI awareness before any window is created.
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -132,7 +140,7 @@ pub fn placement() -> Placement {
         let hmon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
         let _ = GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
     }
-    let scale = if dpi_x > 0 { dpi_x as f32 / 96.0 } else { 1.0 };
+    let scale = if dpi_x > 0 { dpi_x as f32 / 96.0 } else { 1.0 } * zoom;
 
     let mut work = RECT::default();
     // SAFETY: SPI_GETWORKAREA writes a RECT into the provided pointer.
@@ -147,11 +155,16 @@ pub fn placement() -> Placement {
 
     let w = (ui::WIN_W * scale).round() as i32;
     let work_h = (work.bottom - work.top).max(1);
-    let h = ((ui::PANEL_H * scale).round() as i32).min(work_h);
+    // tall enough for the longest list; the panel itself is drawn shorter
+    let h = ((work_h as f32 * 0.8) as i32).max((ui::MIN_H * scale).round() as i32).min(work_h);
     let x = work.right - w;
-    let y = work.top + (work_h - h) / 2;
+    // the window is centred on the notch and may hang off the screen; the panel stays inside `room`
+    let half = ((ui::NOTCH_H * scale) as i32 / 2).min(work_h / 2);
+    let centre = (work.top + (work_h as f64 * ratio) as i32).clamp(work.top + half, work.bottom - half);
+    let y = centre - h / 2;
+    let dip = |px: i32| (px as f32 / scale).clamp(0.0, h as f32 / scale);
 
-    Placement { x, y, w, h, scale, panel_h: h as f32 / scale }
+    Placement { x, y, w, h, scale, panel_h: h as f32 / scale, room: (dip(work.top - y), dip(work.bottom - y)) }
 }
 
 pub fn create(p: &Placement) -> Result<HWND> {
@@ -269,6 +282,18 @@ pub fn undo_timer(hwnd: HWND, ms: Option<u32>) {
     }
 }
 
+/// (Re)start the tooltip delay, or cancel it.
+pub fn tip_timer(hwnd: HWND, on: bool) {
+    // SAFETY: hwnd is our window; timer id 4 is only used here.
+    unsafe {
+        if on {
+            SetTimer(Some(hwnd), TIP_TIMER, TIP_DELAY_MS, None);
+        } else {
+            let _ = KillTimer(Some(hwnd), TIP_TIMER);
+        }
+    }
+}
+
 /// Start or stop the 30 ms auto-hide watch (runs only while the panel is open).
 pub fn watch(hwnd: HWND, on: bool) {
     // SAFETY: hwnd is our window; timer id 1 is only used here.
@@ -282,7 +307,24 @@ pub fn watch(hwnd: HWND, on: bool) {
 }
 
 /// (cursor over the window, a mouse button held) right now.
-pub fn pointer_state(hwnd: HWND) -> (bool, bool) {
+/// Screen y of the cursor and the notch ratio it stands for.
+pub fn cursor_ratio() -> Option<(i32, f64)> {
+    let mut pt = POINT::default();
+    let mut work = RECT::default();
+    // SAFETY: both out-pointers are valid.
+    unsafe {
+        GetCursorPos(&mut pt).ok()?;
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, Some((&mut work as *mut RECT).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)).ok()?;
+    }
+    Some((pt.y, ((pt.y - work.top) as f64 / (work.bottom - work.top).max(1) as f64).clamp(0.0, 1.0)))
+}
+
+pub fn left_down() -> bool {
+    // SAFETY: plain key state query.
+    unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 }
+}
+
+pub fn pointer_state(hwnd: HWND, panel: (i32, i32)) -> (bool, bool) {
     let mut pt = POINT::default();
     // SAFETY: out-pointer is valid; the other calls have no preconditions.
     unsafe {
@@ -295,7 +337,7 @@ pub fn pointer_state(hwnd: HWND) -> (bool, bool) {
             pid == GetCurrentProcessId()
                 || (GetWindowRect(hwnd, &mut r).is_ok()
                     && pt.x >= r.right - (r.right - r.left) / 30 && pt.x < r.right
-                    && pt.y >= r.top && pt.y < r.bottom)
+                    && pt.y >= r.top + panel.0 && pt.y < r.top + panel.1)
         };
         let down = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
             .iter()
@@ -377,6 +419,7 @@ unsafe extern "system" fn wndproc(
             push_event(hwnd, match wparam.0 {
                 FOCUS_TIMER => Event::FocusPoll,
                 DELETE_TIMER => Event::DeleteDue,
+                TIP_TIMER => Event::TipDue,
                 _ => Event::Tick,
             });
             LRESULT(0)
@@ -436,6 +479,12 @@ unsafe extern "system" fn wndproc(
             push_event(hwnd, Event::Escape);
             LRESULT(0)
         }
+        WM_CHAR => {
+            if let Some(c) = char::from_u32(wparam.0 as u32) {
+                push_event(hwnd, Event::Char(c));
+            }
+            LRESULT(0)
+        }
         WM_KEYDOWN => {
             // bit 30: auto-repeat. Only the arrows may repeat.
             let repeat = lparam.0 & (1 << 30) != 0;
@@ -449,6 +498,7 @@ unsafe extern "system" fn wndproc(
                 VK_SPACE if !repeat => Some(Key::Space),
                 VK_RETURN if !repeat => Some(Key::Enter),
                 VK_DELETE if !repeat => Some(Key::Delete),
+                VK_TAB => Some(Key::Down),
                 VK_Z if ctrl && !repeat => {
                     push_event(hwnd, Event::Undo);
                     None

@@ -1,5 +1,6 @@
 //! Shared drawing primitives for the features (1 CSS px = 1 DIP).
-use windows::core::{w, Result};
+use std::{cell::RefCell, collections::HashMap};
+use windows::core::{w, Interface, Result};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1DeviceContext, ID2D1SolidColorBrush, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ROUNDED_RECT,
@@ -62,6 +63,18 @@ pub fn clip_rect(a: [f32; 4], c: [f32; 4]) -> Option<[f32; 4]> {
     (r[2] > r[0] && r[3] > r[1]).then_some(r)
 }
 
+type FormatKey = (usize, String, usize, i32, u32, i32, i32, bool, bool);
+
+thread_local! {
+    static FORMATS: RefCell<HashMap<FormatKey, IDWriteTextFormat>> = RefCell::default();
+}
+
+/// Drop cached formats (call after the graphics chain is rebuilt or the panel closes).
+pub fn clear_cache() {
+    FORMATS.with(|c| *c.borrow_mut() = HashMap::new());
+}
+
+/// Cached: the returned format is shared, callers must not call SetXxx on it.
 pub fn make_format(
     dw: &IDWriteFactory,
     family: &str,
@@ -73,6 +86,21 @@ pub fn make_format(
     wrap: bool,
     ellipsis: bool,
 ) -> Result<IDWriteTextFormat> {
+    // A cached format keeps its font collection alive, so the pointer is not reused.
+    let key: FormatKey = (
+        dw.as_raw() as usize,
+        family.to_owned(),
+        col.map_or(0, |c| c.as_raw() as usize),
+        weight.0,
+        size.to_bits(),
+        h_align.0,
+        v_align.0,
+        wrap,
+        ellipsis,
+    );
+    if let Some(fmt) = FORMATS.with(|c| c.borrow().get(&key).cloned()) {
+        return Ok(fmt);
+    }
     let fam: Vec<u16> = family.encode_utf16().chain(std::iter::once(0)).collect();
     // SAFETY: fam is null-terminated and lives for the call; dw/col are valid.
     let fmt = unsafe {
@@ -105,6 +133,7 @@ pub fn make_format(
             fmt.SetTrimming(&trimming, Some(&sign))?;
         }
     }
+    FORMATS.with(|c| c.borrow_mut().insert(key, fmt.clone()));
     Ok(fmt)
 }
 

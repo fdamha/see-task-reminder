@@ -4,6 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use see_core::models::{AppCache, CardLayout};
 
+use crate::settings::Settings;
+
 pub const COLOR_IDS: [&str; 6] = ["amber", "blue", "coral", "plum", "sage", "teal"];
 pub const COLOR_HEX: [u32; 6] = [0xf4d18c, 0xb7d4f6, 0xf3b9aa, 0xf4bdd3, 0xd9e3ac, 0xa7e3d6];
 const ALL_FILL: u32 = 0xd9e3ac;
@@ -43,10 +45,33 @@ pub struct Shared {
     pub pinned: bool,
     pub dim: bool,
     pub panel_h: f32,
+    /// Height of the window; the panel is centred in it, `panel_y` below its top.
+    pub win_h: f32,
+    pub panel_y: f32,
+    /// How long the current toast stays, for its countdown line.
+    pub toast_ms: u32,
+    /// The toast offers "Urungkan"; false for a plain notice.
+    pub toast_undo: bool,
+    pub needs_login: bool,
+    /// Tab under a card being dragged.
+    pub drop_hover: Option<String>,
+    /// Card open in the text editor: the others are dimmed.
+    pub editing_task: Option<String>,
+    /// Task ids the last sync changed or added from somewhere else.
+    pub changed: Vec<String>,
+    /// Vertical room for the panel inside the window (DIPs), when the notch was moved.
+    pub room: (f32, f32),
     /// The quick-capture bar is up instead of the panel.
     pub capture: bool,
-    /// Windows "Animation effects" is on.
+    /// Windows "Animation effects" is on (and not switched off in settings).
     pub animate: bool,
+    pub settings: Settings,
+    /// "system", "light" or "dark".
+    pub theme_mode: String,
+    /// The pointer rested long enough: draw the tooltip of the hovered hit.
+    pub tooltip: bool,
+    /// Progress of the hover fade-in, 0..1.
+    pub hover_t: f32,
     pub done_today: usize,
     pub open_count: usize,
     pub urgency: Urgency,
@@ -70,8 +95,21 @@ impl Shared {
             pinned: false,
             dim: false,
             panel_h,
+            win_h: panel_h,
+            panel_y: 0.0,
+            toast_ms: 0,
+            toast_undo: true,
+            needs_login: false,
+            drop_hover: None,
+            editing_task: None,
+            changed: Vec::new(),
+            room: (0.0, panel_h),
             capture: false,
             animate: true,
+            settings: Settings::default(),
+            theme_mode: "system".into(),
+            tooltip: false,
+            hover_t: 1.0,
             done_today: 0,
             open_count: 0,
             urgency: Urgency::None,
@@ -82,6 +120,22 @@ impl Shared {
     }
 
     pub fn set_data(&mut self, cache: &AppCache, today: &str) {
+        // local edits were already applied to `source`, so what differs came from outside
+        self.changed = if self.source.tasks.is_empty() {
+            Vec::new()
+        } else {
+            let old = &self.source.tasks;
+            cache
+                .tasks
+                .iter()
+                .filter(|t| {
+                    old.iter().find(|o| o.id == t.id).is_none_or(|o| {
+                        (&o.title, &o.notes, &o.due_date, o.completed) != (&t.title, &t.notes, &t.due_date, t.completed)
+                    })
+                })
+                .map(|t| t.id.clone())
+                .collect()
+        };
         self.source = cache.clone();
         self.hidden.retain(|id| cache.tasks.iter().any(|t| &t.id == id));
         self.today = today.to_owned();
@@ -96,6 +150,17 @@ impl Shared {
 
     pub fn unhide(&mut self, task_id: &str) {
         self.hidden.retain(|id| id != task_id);
+        self.refresh();
+    }
+
+    pub fn set_starred(&mut self, ids: &[String]) {
+        for c in [&mut self.source, &mut self.cache] {
+            c.starred_task_ids = ids.to_vec();
+        }
+    }
+
+    pub fn set_color(&mut self, project_id: &str, color: &str) {
+        self.source.project_colors.insert(project_id.to_owned(), color.to_owned());
         self.refresh();
     }
 
@@ -137,10 +202,32 @@ impl Shared {
         }
     }
 
-    pub fn set_order(&mut self, order: &[String]) {
-        for c in [&mut self.source, &mut self.cache] {
-            c.all_tab_order = order.to_vec();
+    /// `order` may be one category's cards: they trade places among themselves in the
+    /// global order. Returns the whole order, which is what gets saved.
+    pub fn set_order(&mut self, order: &[String]) -> Vec<String> {
+        let known = &self.cache.all_tab_order;
+        // unlisted cards are shown first, so that is where they sit
+        let mut full: Vec<String> = self
+            .cache
+            .tasks
+            .iter()
+            .filter(|t| t.parent_id.is_none() && !t.completed && !known.contains(&t.id))
+            .map(|t| t.id.clone())
+            .collect();
+        full.extend(known.iter().cloned());
+        let mut next = order.iter();
+        for slot in &mut full {
+            if order.contains(slot) {
+                if let Some(id) = next.next() {
+                    *slot = id.clone();
+                }
+            }
         }
+        full.extend(next.cloned());
+        for c in [&mut self.source, &mut self.cache] {
+            c.all_tab_order = full.clone();
+        }
+        full
     }
 
     /// The size to pin on the active tab when an edit would flip the card between

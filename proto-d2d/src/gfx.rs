@@ -31,12 +31,21 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
     DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
+use windows::Win32::System::Memory::{GetProcessHeap, HeapOptimizeResources, HeapSetInformation};
 use windows::Win32::System::Threading::WaitForSingleObjectEx;
+
+/// Same layout as the Win32 HEAP_OPTIMIZE_RESOURCES_INFORMATION (two u32).
+#[repr(C)]
+struct HeapOptimizeInfo {
+    version: u32,
+    flags: u32,
+}
 
 pub struct Gfx {
     d3d_ctx: ID3D11DeviceContext,
     dxgi_device3: IDXGIDevice3,
     dc: ID2D1DeviceContext,
+    d2d_device: ID2D1Device,
     dw_factory: IDWriteFactory,
     swap_chain: IDXGISwapChain2,
     waitable: HANDLE,
@@ -64,7 +73,7 @@ impl Gfx {
         drop(adapter);
 
         // SAFETY: single-threaded factory creation with no extra options; device and context are created on our live dxgi_device.
-        let (dc, dw_factory) = unsafe {
+        let (d2d_device, dc, dw_factory) = unsafe {
             let d2d_factory: ID2D1Factory1 =
                 D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let d2d_device: ID2D1Device = d2d_factory.CreateDevice(&dxgi_device)?;
@@ -72,7 +81,7 @@ impl Gfx {
             let dpi = 96.0 * scale;
             dc.SetDpi(dpi, dpi);
             let dw_factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            (dc, dw_factory)
+            (d2d_device, dc, dw_factory)
         };
 
         let desc = DXGI_SWAP_CHAIN_DESC1 {
@@ -114,6 +123,7 @@ impl Gfx {
             d3d_ctx,
             dxgi_device3,
             dc,
+            d2d_device,
             dw_factory,
             swap_chain,
             waitable,
@@ -176,14 +186,29 @@ impl Gfx {
         Ok(())
     }
 
-    /// Release driver-held memory (ClearState, Flush, IDXGIDevice3::Trim).
+    /// Release driver-held memory (ClearResources, ClearState, Flush, IDXGIDevice3::Trim).
     pub fn trim(&self) {
-        // SAFETY: dc, d3d_ctx, and dxgi_device3 are live COM interfaces.
+        // SAFETY: dc, d2d_device, d3d_ctx, and dxgi_device3 are live COM interfaces.
         unsafe {
             self.dc.SetTarget(None);
+            self.d2d_device.ClearResources(0);
             self.d3d_ctx.ClearState();
             self.d3d_ctx.Flush();
             self.dxgi_device3.Trim();
+        }
+        // Return free process-heap pages to the OS; the result is ignored on purpose.
+        let info = HeapOptimizeInfo { version: 1, flags: 0 };
+        // SAFETY: the process heap handle is valid for the process; info is a local #[repr(C)]
+        // struct that lives across the call, and the length passed is its exact size.
+        unsafe {
+            if let Ok(heap) = GetProcessHeap() {
+                let _ = HeapSetInformation(
+                    Some(heap),
+                    HeapOptimizeResources,
+                    Some(&info as *const HeapOptimizeInfo as *const _),
+                    std::mem::size_of::<HeapOptimizeInfo>(),
+                );
+            }
         }
     }
 }
