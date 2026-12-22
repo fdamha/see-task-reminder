@@ -35,12 +35,15 @@ const ROW_GAP: f32 = 8.0;
 const ROWS: usize = 4;
 const SHORTCUT_ROW_H: f32 = 17.0;
 
-const SHORTCUTS: [(&str, &str); 8] = [
+const SHORTCUTS: [(&str, &str); 11] = [
     ("Alt+Shift+Y", "Buka/tutup panel"),
     ("Alt+Shift+N", "Tambah cepat"),
     ("Panah, Spasi, Enter", "Pilih, centang, edit"),
     ("Del, Ctrl+Z", "Hapus, urungkan"),
     ("#nama", "Pilih kategori"),
+    ("1 sampai 9", "Pilih kategori"),
+    ("N", "Tambah tugas"),
+    ("Ctrl+K", "Cari"),
     ("besok, senin, tgl 5, +3", "Tanggal tugas"),
     ("!", "Fokus hari ini"),
     ("Klik kanan", "Menu kartu"),

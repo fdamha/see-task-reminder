@@ -19,6 +19,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_DOWN, VK_ESCAPE, VK_LBUTTON, VK_LEFT, VK_MBUTTON, VK_RBUTTON, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
+    WM_CHAR,
     GetCursorPos, GetWindowRect, GetWindowThreadProcessId, KillTimer, SetTimer, WindowFromPoint,
     WM_MOUSEHWHEEL, WM_TIMER, CreateWindowExW, DefWindowProcW, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassExW,
     ShowWindow, SystemParametersInfoW, IDC_ARROW, MA_NOACTIVATE, SPI_GETWORKAREA,
@@ -53,7 +54,7 @@ pub const UNDO_DELETE_MS: u32 = 4000;
 pub const UNDO_DONE_MS: u32 = 3000;
 
 /// Physical pixels.
-pub struct Placement { pub x: i32, pub y: i32, pub w: i32, pub h: i32, pub scale: f32, pub panel_h: f32 }
+pub struct Placement { pub x: i32, pub y: i32, pub w: i32, pub h: i32, pub scale: f32, pub panel_h: f32, pub room: (f32, f32) }
 
 pub enum Event {
     Click { x: i32, y: i32 },
@@ -90,6 +91,7 @@ pub enum Event {
     Tick,
     /// Horizontal wheel/touchpad; positive = right.
     HWheel { notches: f32 },
+    Char(char),
     /// 2 s poll for fullscreen / manual focus-mode expiry.
     FocusPoll,
     Power(Power),
@@ -125,7 +127,8 @@ pub fn push_event(hwnd: HWND, event: Event) {
 /// right edge of the primary work area, vertically centered.
 /// Size = ui::WIN_W x ui::PANEL_H scaled, height clamped to the work area.
 /// `zoom` (1.0 = 100 %) enlarges the whole panel on top of the monitor DPI.
-pub fn placement(zoom: f32) -> Placement {
+/// `ratio` = where the notch centre sits, 0 (top) to 1 (bottom) of the work area.
+pub fn placement(zoom: f32, ratio: f64) -> Placement {
     // SAFETY: sets process-wide DPI awareness before any window is created.
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -155,9 +158,13 @@ pub fn placement(zoom: f32) -> Placement {
     // tall enough for the longest list; the panel itself is drawn shorter
     let h = ((work_h as f32 * 0.8) as i32).max((ui::MIN_H * scale).round() as i32).min(work_h);
     let x = work.right - w;
-    let y = work.top + (work_h - h) / 2;
+    // the window is centred on the notch and may hang off the screen; the panel stays inside `room`
+    let half = ((ui::NOTCH_H * scale) as i32 / 2).min(work_h / 2);
+    let centre = (work.top + (work_h as f64 * ratio) as i32).clamp(work.top + half, work.bottom - half);
+    let y = centre - h / 2;
+    let dip = |px: i32| (px as f32 / scale).clamp(0.0, h as f32 / scale);
 
-    Placement { x, y, w, h, scale, panel_h: h as f32 / scale }
+    Placement { x, y, w, h, scale, panel_h: h as f32 / scale, room: (dip(work.top - y), dip(work.bottom - y)) }
 }
 
 pub fn create(p: &Placement) -> Result<HWND> {
@@ -300,6 +307,18 @@ pub fn watch(hwnd: HWND, on: bool) {
 }
 
 /// (cursor over the window, a mouse button held) right now.
+/// Screen y of the cursor and the notch ratio it stands for.
+pub fn cursor_ratio() -> Option<(i32, f64)> {
+    let mut pt = POINT::default();
+    let mut work = RECT::default();
+    // SAFETY: both out-pointers are valid.
+    unsafe {
+        GetCursorPos(&mut pt).ok()?;
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, Some((&mut work as *mut RECT).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)).ok()?;
+    }
+    Some((pt.y, ((pt.y - work.top) as f64 / (work.bottom - work.top).max(1) as f64).clamp(0.0, 1.0)))
+}
+
 pub fn pointer_state(hwnd: HWND, panel: (i32, i32)) -> (bool, bool) {
     let mut pt = POINT::default();
     // SAFETY: out-pointer is valid; the other calls have no preconditions.
@@ -453,6 +472,12 @@ unsafe extern "system" fn wndproc(
         }
         WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => {
             push_event(hwnd, Event::Escape);
+            LRESULT(0)
+        }
+        WM_CHAR => {
+            if let Some(c) = char::from_u32(wparam.0 as u32) {
+                push_event(hwnd, Event::Char(c));
+            }
             LRESULT(0)
         }
         WM_KEYDOWN => {

@@ -1,4 +1,5 @@
-//! Panel header (StatusBar): date badge, done-today chip, sync status, and pin/sync/settings/close buttons.
+//! Panel header (StatusBar): date badge, done-today chip, sync status, and pin/sync/settings/close buttons,
+//! plus the bars for an expired session and failed changes.
 
 use std::time::Instant;
 
@@ -18,13 +19,19 @@ use crate::theme::Theme;
 
 const HEADER_H: f32 = 36.0;
 const BTN_SIZE: f32 = 26.0;
-const BTN_GAP: f32 = 3.0;
+const BTN_GAP: f32 = 2.0;
 const BTN_R: f32 = BTN_SIZE * 0.5;
 const BTN_ICON: f32 = 13.0;
 const HIT_SYNC: u8 = 0;
 const HIT_PIN: u8 = 1;
 const HIT_CLOSE: u8 = 2;
 const HIT_SETTINGS: u8 = 3;
+const HIT_SEARCH: u8 = 4;
+const HIT_LOGIN: u8 = 5;
+const HIT_RETRY: u8 = 6;
+const HIT_DISCARD: u8 = 7;
+
+const BAR_H: f32 = 28.0;
 
 const SHORT_DAYS: [&str; 7] = ["MIN", "SEN", "SEL", "RAB", "KAM", "JUM", "SAB"];
 const SHORT_MONTHS: [&str; 12] = [
@@ -86,6 +93,35 @@ fn status_icon_color(status: &str, t: &Theme) -> (Icon, u32) {
     }
 }
 
+/// One alert bar; `buttons` are (hit, label, width, fill, text colour), right to left.
+fn draw_bar(f: &mut Frame, y: f32, text: &str, buttons: &[(u8, &str, f32, u32, u32)]) -> Result<()> {
+    let t = f.theme;
+    let mid = DWRITE_PARAGRAPH_ALIGNMENT_CENTER;
+    let fmt_text = f.format(Face::Body, DWRITE_FONT_WEIGHT_SEMI_BOLD, 10.5, DWRITE_TEXT_ALIGNMENT_LEADING, mid, false, true)?;
+    let fmt_btn = f.format(Face::Display, DWRITE_FONT_WEIGHT_SEMI_BOLD, 10.0, DWRITE_TEXT_ALIGNMENT_CENTER, mid, false, false)?;
+    // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
+    unsafe {
+        f.brush.SetColor(&rgba(mix_hex(t.st_stuck, t.surface, 0.16), 1.0));
+        f.dc.FillRoundedRectangle(&rrect(f.x0, y, f.x1, y + BAR_H, 12.0), &f.brush);
+    }
+    let hover = f.hovered().map(|h| h.0);
+    let mut right = f.x1 - 6.0;
+    for &(kind, label, w, bg, fg) in buttons {
+        let r = [right - w, y + 4.0, right, y + BAR_H - 4.0];
+        let bg = if hover == Some(kind) { mix_hex(t.ink, bg, 0.12 * f.hover_t) } else { bg };
+        // SAFETY: f.dc and f.brush are valid.
+        unsafe {
+            f.brush.SetColor(&rgba(bg, 1.0));
+            f.dc.FillRoundedRectangle(&rrect(r[0], r[1], r[2], r[3], 10.0), &f.brush);
+        }
+        draw_text(f.dc, &f.brush, &fmt_btn, label, rect_f(r[0], r[1], r[2], r[3]), rgba(fg, 1.0));
+        f.hit(kind, 0, 0, r);
+        right = r[0] - 4.0;
+    }
+    draw_text(f.dc, &f.brush, &fmt_text, text, rect_f(f.x0 + 10.0, y, right, y + BAR_H), rgba(t.st_stuck, 1.0));
+    Ok(())
+}
+
 #[derive(Default)]
 pub struct Header {
     /// When the sync icon started spinning; `None` while not syncing.
@@ -106,7 +142,7 @@ impl Feature for Header {
         let fmt_status = f.format(Face::Body, DWRITE_FONT_WEIGHT_SEMI_BOLD, 10.5, lead, mid, false, true)?;
         let fmt_chip = f.format(Face::Display, DWRITE_FONT_WEIGHT_SEMI_BOLD, 10.0, ctr, mid, false, false)?;
 
-        let right_w = 4.0 + 4.0 * (BTN_SIZE + BTN_GAP) + 1.0; // 121
+        let right_w = 4.0 + 5.0 * (BTN_SIZE + BTN_GAP) + 1.0; // 145
         let right_x = x1 - right_w;
         let left_w = right_x - GAP - x0;
 
@@ -136,7 +172,7 @@ impl Feature for Header {
         let chip_str = format!("✓ {}", data.done_today);
         let (_, chip_tw, _) = measure_text(f.dw, &fmt_chip, &chip_str, 64.0)?;
         let chip_w = chip_tw + 12.0;
-        let chip_x1 = x0 + left_w - 8.0;
+        let chip_x1 = x0 + left_w - 6.0;
         let chip_x0 = chip_x1 - chip_w;
         let chip_rr = rrect(chip_x0, hy + 8.0, chip_x1, hy + HEADER_H - 8.0, 10.0);
         // SAFETY: f.dc and f.brush are valid.
@@ -155,8 +191,8 @@ impl Feature for Header {
 
         // Status icon + data.status text (clickable Sync).
         let (st_icon, st_color) = status_icon_color(&data.status, t);
-        let st_x = date_x + date_w + 8.0;
-        let st_max_x = chip_x0 - 6.0;
+        let st_x = date_x + date_w + 6.0;
+        let st_max_x = chip_x0 - 4.0;
         let syncing = data.animate && data.status.contains("Menyinkron");
         self.spin_start = if syncing { self.spin_start.or_else(|| Some(Instant::now())) } else { None };
         if st_max_x > st_x + 14.0 {
@@ -178,22 +214,25 @@ impl Feature for Header {
                 // SAFETY: f.dc is valid.
                 unsafe { f.dc.SetTransform(&prev) };
             }
-            if !data.status.is_empty() && st_max_x > st_x + 22.0 {
+            // a cut-off word says less than the icon alone
+            let fits = measure_text(f.dw, &fmt_status, &data.status, 200.0)?.1 <= st_max_x - st_x - 16.0;
+            if !data.status.is_empty() && fits {
                 draw_text(
                     f.dc,
                     &f.brush,
                     &fmt_status,
                     &data.status,
-                    rect_f(st_x + 18.0, hy, st_max_x, hy + HEADER_H),
+                    rect_f(st_x + 16.0, hy, st_max_x, hy + HEADER_H),
                     rgba(st_color, 1.0),
                 );
             }
         }
 
-        // Right buttons: Pin, Refresh (Sync), Settings & Close.
+        // Right buttons: Search, Pin, Refresh (Sync), Settings & Close.
         let btn_y = hy + (HEADER_H - BTN_SIZE) * 0.5;
         let icon_off = (BTN_SIZE - BTN_ICON) * 0.5;
-        let pin_x = right_x + 4.0;
+        let search_x = right_x + 4.0;
+        let pin_x = search_x + BTN_SIZE + BTN_GAP;
         let sync_x = pin_x + BTN_SIZE + BTN_GAP;
         let set_x = sync_x + BTN_SIZE + BTN_GAP;
         let close_x = set_x + BTN_SIZE + BTN_GAP;
@@ -207,6 +246,11 @@ impl Feature for Header {
             t.surface_strong
         };
         let sync_bg = if hov == Some(HIT_SYNC) {
+            mix_hex(t.surface_hover, t.surface_strong, f.hover_t)
+        } else {
+            t.surface_strong
+        };
+        let search_bg = if hov == Some(HIT_SEARCH) {
             mix_hex(t.surface_hover, t.surface_strong, f.hover_t)
         } else {
             t.surface_strong
@@ -250,6 +294,17 @@ impl Feature for Header {
             icons::draw(dc, brush, icon, x + icon_off, btn_y + icon_off, BTN_ICON);
         };
 
+        // magnifier (no icon for it): circle plus handle
+        let (cx, cy) = (search_x + BTN_R, btn_y + BTN_R);
+        // SAFETY: f.dc and f.brush are valid.
+        unsafe {
+            f.brush.SetColor(&rgba(search_bg, 1.0));
+            f.dc.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: cx, Y: cy }, radiusX: BTN_R, radiusY: BTN_R }, &f.brush);
+            f.brush.SetColor(&rgba(t.ink, 1.0));
+            let lens = D2D1_ELLIPSE { point: Vector2 { X: cx - 1.0, Y: cy - 1.0 }, radiusX: 4.0, radiusY: 4.0 };
+            f.dc.DrawEllipse(&lens, &f.brush, 1.5, None);
+            f.dc.DrawLine(Vector2 { X: cx + 2.0, Y: cy + 2.0 }, Vector2 { X: cx + 5.0, Y: cy + 5.0 }, &f.brush, 1.5, None);
+        }
         draw_btn(f.dc, &f.brush, pin_x, pin_bg, if data.pinned { t.canvas } else { t.ink }, Icon::Pin);
         draw_btn(f.dc, &f.brush, sync_x, sync_bg, t.ink, Icon::Refresh);
         draw_btn(f.dc, &f.brush, set_x, set_bg, t.ink, Icon::Gear);
@@ -265,6 +320,8 @@ impl Feature for Header {
 
         f.hit(HIT_SYNC, 0, 0, [st_x, hy, st_max_x.max(st_x + 20.0), hy + HEADER_H]);
         f.tip("Sinkron sekarang");
+        f.hit(HIT_SEARCH, 0, 0, [search_x, btn_y, search_x + BTN_SIZE, btn_y + BTN_SIZE]);
+        f.tip("Cari (Ctrl+K)");
         f.hit(HIT_PIN, 0, 0, [pin_x, btn_y, pin_x + BTN_SIZE, btn_y + BTN_SIZE]);
         f.tip(if data.pinned { "Lepas sematan" } else { "Sematkan panel" });
         f.hit(HIT_SYNC, 0, 0, [sync_x, btn_y, sync_x + BTN_SIZE, btn_y + BTN_SIZE]);
@@ -274,6 +331,22 @@ impl Feature for Header {
         f.hit(HIT_CLOSE, 0, 0, [close_x, btn_y, close_x + BTN_SIZE, btn_y + BTN_SIZE]);
         f.tip("Tutup (Esc)");
         f.top = div_y;
+
+        if data.needs_login {
+            let y = f.top + 6.0;
+            draw_bar(f, y, "Sesi Google berakhir", &[(HIT_LOGIN, "Login ulang", 76.0, t.ink, t.canvas)])?;
+            f.top = y + BAR_H;
+        }
+        let failed = data.cache.failed_ops.len();
+        if failed > 0 {
+            let y = f.top + 6.0;
+            let buttons = [
+                (HIT_DISCARD, "Buang", 48.0, mix_hex(t.st_stuck, t.surface, 0.28), t.st_stuck),
+                (HIT_RETRY, "Coba lagi", 64.0, 0xf3b9aa, t.on_card),
+            ];
+            draw_bar(f, y, &format!("{failed} perubahan gagal"), &buttons)?;
+            f.top = y + BAR_H;
+        }
         Ok(())
     }
 
@@ -284,6 +357,10 @@ impl Feature for Header {
     fn click(&mut self, hit: Hit, _rect: [f32; 4], _data: &Shared) -> Option<Action> {
         match hit.kind {
             HIT_SYNC => Some(Action::Sync),
+            HIT_SEARCH => Some(Action::OpenPalette),
+            HIT_LOGIN => Some(Action::Login),
+            HIT_RETRY => Some(Action::RetryFailed),
+            HIT_DISCARD => Some(Action::DiscardFailed),
             HIT_PIN => Some(Action::TogglePin),
             HIT_SETTINGS => Some(Action::OpenSettings),
             HIT_CLOSE => Some(Action::Close),

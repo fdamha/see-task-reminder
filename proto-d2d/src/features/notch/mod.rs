@@ -30,12 +30,12 @@ impl Feature for Notch {
             false,
         )?;
         let nx = ui::WIN_W - ui::NOTCH_W;
-        let ny = ui::notch_top(data.panel_h);
+        let ny = ui::notch_top(data.win_h);
         let body_top = ny + ui::NOTCH_FILLET;
         let body_bot = body_top + ui::NOTCH_BODY_H;
         // Focus mode dims the whole notch.
         let a = if data.dim { 0.45 } else { 1.0 };
-        let bg = rgba(0x0a0a0a, a);
+        let bg = rgba(ui::NOTCH_BG, a);
         let fg = rgba(0xf5f1e8, a);
 
         // Extend right edge by radius so only left corners round.

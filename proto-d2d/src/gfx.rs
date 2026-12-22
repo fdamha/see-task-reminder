@@ -45,6 +45,7 @@ pub struct Gfx {
     d3d_ctx: ID3D11DeviceContext,
     dxgi_device3: IDXGIDevice3,
     dc: ID2D1DeviceContext,
+    d2d_device: ID2D1Device,
     dw_factory: IDWriteFactory,
     swap_chain: IDXGISwapChain2,
     waitable: HANDLE,
@@ -72,7 +73,7 @@ impl Gfx {
         drop(adapter);
 
         // SAFETY: single-threaded factory creation with no extra options; device and context are created on our live dxgi_device.
-        let (dc, dw_factory) = unsafe {
+        let (d2d_device, dc, dw_factory) = unsafe {
             let d2d_factory: ID2D1Factory1 =
                 D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let d2d_device: ID2D1Device = d2d_factory.CreateDevice(&dxgi_device)?;
@@ -80,7 +81,7 @@ impl Gfx {
             let dpi = 96.0 * scale;
             dc.SetDpi(dpi, dpi);
             let dw_factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            (dc, dw_factory)
+            (d2d_device, dc, dw_factory)
         };
 
         let desc = DXGI_SWAP_CHAIN_DESC1 {
@@ -122,6 +123,7 @@ impl Gfx {
             d3d_ctx,
             dxgi_device3,
             dc,
+            d2d_device,
             dw_factory,
             swap_chain,
             waitable,
@@ -184,11 +186,12 @@ impl Gfx {
         Ok(())
     }
 
-    /// Release driver-held memory (ClearState, Flush, IDXGIDevice3::Trim).
+    /// Release driver-held memory (ClearResources, ClearState, Flush, IDXGIDevice3::Trim).
     pub fn trim(&self) {
-        // SAFETY: dc, d3d_ctx, and dxgi_device3 are live COM interfaces.
+        // SAFETY: dc, d2d_device, d3d_ctx, and dxgi_device3 are live COM interfaces.
         unsafe {
             self.dc.SetTarget(None);
+            self.d2d_device.ClearResources(0);
             self.d3d_ctx.ClearState();
             self.d3d_ctx.Flush();
             self.dxgi_device3.Trim();

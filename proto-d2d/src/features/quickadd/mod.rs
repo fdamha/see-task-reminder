@@ -44,6 +44,10 @@ const HIT_DATE: u8 = 3;
 const HIT_PROJECT: u8 = 4;
 const HIT_TAG_PROJECT: u8 = 5;
 const HIT_STAR: u8 = 6;
+const HIT_SUGGEST: u8 = 7;
+const ROW_H: f32 = 22.0;
+/// shortcut: no scrolling in the category list; typing more narrows it.
+const MAX_SUGGEST: usize = 6;
 
 #[derive(Default)]
 pub struct QuickAdd {
@@ -53,6 +57,9 @@ pub struct QuickAdd {
     dismissed_date: Option<String>,
     dismissed_project: Option<String>,
     dismissed_star: bool,
+    /// Category chosen from the list: the typed "#..." word and the project id.
+    /// The editor keeps its text, so the word is removed when the line is parsed.
+    picked: Option<(String, String)>,
     text_rect: [f32; 4],
     /// The editor is open, so the placeholder must stay under it.
     editing: bool,
@@ -68,6 +75,30 @@ fn clamp_chars(s: &str, max: usize) -> String {
 
 fn date_key(tok: &parse::ParsedTodoDateToken) -> String {
     format!("{}|{}", tok.raw_token.to_lowercase(), tok.due_date)
+}
+
+/// The "#..." word the one-line draft ends with.
+fn hash_token(draft: &str) -> Option<&str> {
+    if draft.contains('\n') {
+        return None;
+    }
+    let word = draft.split(char::is_whitespace).next_back()?;
+    word.strip_prefix('#').filter(|q| !q.contains('#')).map(|_| word)
+}
+
+/// `line` without the last word equal to `token`; `None` when there is none.
+fn strip_word(line: &str, token: &str) -> Option<String> {
+    let mut words: Vec<&str> = line.split_whitespace().collect();
+    let at = words.iter().rposition(|w| *w == token)?;
+    words.remove(at);
+    Some(words.join(" "))
+}
+
+fn title_matches(title: &str, query: &str) -> bool {
+    let lower = title.to_lowercase();
+    let query = query.to_lowercase();
+    let compact: String = lower.split_whitespace().collect();
+    lower.contains(&query) || compact.contains(&query)
 }
 
 fn alloc_pill_widths(desired: &[f32], max_total: f32, gap: f32) -> Vec<f32> {
@@ -200,15 +231,31 @@ impl QuickAdd {
         data.tabs.iter().find(|t| t.id == project_id).map_or(DEFAULT_FILL, |t| t.color)
     }
 
+    /// The first line as parsed, and the project chosen from the list if its word is still there.
+    fn line_and_pick(&self, data: &Shared) -> (String, Option<usize>) {
+        let line = self.first_line();
+        if let Some((token, id)) = &self.picked {
+            if let Some(i) = data.cache.projects.iter().position(|p| &p.id == id) {
+                if let Some(stripped) = strip_word(line, token) {
+                    return (stripped, Some(i));
+                }
+            }
+        }
+        (line.to_owned(), None)
+    }
+
     fn parse_raw(&self, data: &Shared) -> parse::Tokens {
         let titles = Self::project_titles(data);
-        parse::parse_line(self.first_line(), &titles, &data.today, !self.note_mode, parse::Dismiss::default())
+        let (line, pick) = self.line_and_pick(data);
+        let mut tokens = parse::parse_line(&line, &titles, &data.today, !self.note_mode, parse::Dismiss::default());
+        tokens.project = pick.or(tokens.project);
+        tokens
     }
 
     fn parse_active(&self, data: &Shared) -> parse::Tokens {
         let titles = Self::project_titles(data);
-        let line = self.first_line();
-        let raw = parse::parse_line(line, &titles, &data.today, !self.note_mode, parse::Dismiss::default());
+        let (line, pick) = self.line_and_pick(data);
+        let raw = parse::parse_line(&line, &titles, &data.today, !self.note_mode, parse::Dismiss::default());
         let dismiss = parse::Dismiss {
             project: raw
                 .project
@@ -219,13 +266,19 @@ impl QuickAdd {
                 .is_some_and(|tok| self.dismissed_date.as_deref() == Some(date_key(tok).as_str())),
             star: raw.starred && self.dismissed_star,
         };
-        if !dismiss.project && !dismiss.date && !dismiss.star {
-            return raw;
-        }
-        parse::parse_line(line, &titles, &data.today, !self.note_mode, dismiss)
+        let mut tokens = if !dismiss.project && !dismiss.date && !dismiss.star {
+            raw
+        } else {
+            parse::parse_line(&line, &titles, &data.today, !self.note_mode, dismiss)
+        };
+        tokens.project = pick.or(tokens.project);
+        tokens
     }
 
     fn sync_dismissals(&mut self, data: &Shared) {
+        if self.picked.as_ref().is_some_and(|(token, _)| strip_word(self.first_line(), token).is_none()) {
+            self.picked = None;
+        }
         let raw = self.parse_raw(data);
         let cur_date = raw.date.as_ref().map(date_key);
         if self.dismissed_date.is_some() && self.dismissed_date != cur_date {
@@ -245,6 +298,35 @@ impl QuickAdd {
         self.dismissed_date = None;
         self.dismissed_project = None;
         self.dismissed_star = false;
+        self.picked = None;
+    }
+
+    /// Project indexes to offer while the draft ends with "#...".
+    fn suggestions(&self, data: &Shared) -> Vec<usize> {
+        let Some(token) = hash_token(&self.draft).filter(|_| self.editing) else {
+            return Vec::new();
+        };
+        if self.picked.as_ref().is_some_and(|(picked, _)| picked == token) {
+            return Vec::new();
+        }
+        let query = &token[1..];
+        let projects = data.cache.projects.iter().enumerate();
+        projects.filter(|(_, p)| title_matches(&p.title, query)).map(|(i, _)| i).take(MAX_SUGGEST).collect()
+    }
+
+    fn edit_request(&mut self, data: &Shared) -> Action {
+        self.editing = true;
+        let color = self
+            .target_project_index(data)
+            .map_or(DEFAULT_FILL, |i| Self::project_color(data, &data.cache.projects[i].id));
+        Action::Edit(EditRequest {
+            target: EditTarget::Draft,
+            text: self.draft.clone(),
+            rect: self.text_rect,
+            color,
+            display: false,
+            size: 11.0,
+        })
     }
 }
 
@@ -263,6 +345,45 @@ impl Feature for QuickAdd {
 
         // Reserve bottom row before cards draw.
         f.bottom = top - GAP;
+
+        // Category list above the bar. It takes its own room, so cards never cover it.
+        let matches = self.suggestions(data);
+        if !matches.is_empty() {
+            let list_bot = f.bottom;
+            let list_top = list_bot - matches.len() as f32 * ROW_H - INSET * 2.0;
+            f.bottom = list_top - GAP;
+            let fmt = f.format(
+                Face::Body,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                11.0,
+                DWRITE_TEXT_ALIGNMENT_LEADING,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+                false,
+                true,
+            )?;
+            // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
+            unsafe {
+                f.brush.SetColor(&rgba(t.surface, 1.0));
+                f.dc.FillRoundedRectangle(&rrect(x0, list_top, x1, list_bot, CARD_R), &f.brush);
+            }
+            for (row, &idx) in matches.iter().enumerate() {
+                let p = &data.cache.projects[idx];
+                let y0 = list_top + INSET + row as f32 * ROW_H;
+                let (rx0, rx1) = (x0 + INSET, x1 - INSET);
+                let cy = y0 + ROW_H * 0.5;
+                // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
+                unsafe {
+                    if hov == Some((HIT_SUGGEST, idx, 0)) {
+                        f.brush.SetColor(&rgba(t.surface_hover, 1.0));
+                        f.dc.FillRoundedRectangle(&rrect(rx0, y0, rx1, y0 + ROW_H, 8.0), &f.brush);
+                    }
+                    f.brush.SetColor(&rgba(Self::project_color(data, &p.id), 1.0));
+                    f.dc.FillRoundedRectangle(&rrect(rx0 + 8.0, cy - 4.0, rx0 + 16.0, cy + 4.0, 4.0), &f.brush);
+                }
+                draw_text(f.dc, &f.brush, &fmt, &p.title, rect_f(rx0 + 24.0, y0, rx1 - 8.0, y0 + ROW_H), rgba(t.ink, 1.0));
+                f.hit(HIT_SUGGEST, idx, 0, [rx0, y0, rx1, y0 + ROW_H]);
+            }
+        }
 
         // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
         unsafe {
@@ -455,6 +576,7 @@ impl Feature for QuickAdd {
                 None
             }
             HIT_TAG_PROJECT => {
+                self.picked = None;
                 if let Some(idx) = self.parse_raw(data).project {
                     self.dismissed_project = Some(Self::project_key(data, idx));
                 }
@@ -475,22 +597,21 @@ impl Feature for QuickAdd {
                 }
                 None
             }
-            HIT_INPUT => {
-                self.editing = true;
-                let color = self
-                    .target_project_index(data)
-                    .map_or(DEFAULT_FILL, |i| Self::project_color(data, &data.cache.projects[i].id));
-                Some(Action::Edit(EditRequest {
-                    target: EditTarget::Draft,
-                    text: self.draft.clone(),
-                    rect: self.text_rect,
-                    color,
-                    display: false,
-                    size: 11.0,
-                }))
+            HIT_SUGGEST => {
+                let token = hash_token(&self.draft).map(str::to_owned);
+                if let (Some(token), Some(p)) = (token, data.cache.projects.get(hit.a)) {
+                    self.picked = Some((token, p.id.clone()));
+                    self.dismissed_project = None;
+                }
+                None
             }
+            HIT_INPUT => Some(self.edit_request(data)),
             _ => None,
         }
+    }
+
+    fn focus_input(&mut self, data: &Shared) -> Option<Action> {
+        Some(self.edit_request(data))
     }
 
     fn draft(&mut self, text: &str, submit: bool, data: &Shared) -> Option<Action> {
@@ -574,6 +695,17 @@ mod tests {
         assert!(total <= 150.0);
         assert_eq!(shrunk, vec![48.0, 54.0, 36.0]);
         assert!(alloc_pill_widths(&[], 100.0, 6.0).is_empty());
+    }
+
+    #[test]
+    fn picked_category_word_is_found_and_removed() {
+        assert_eq!(hash_token("beli susu #ker"), Some("#ker"));
+        assert_eq!(hash_token("#"), Some("#"));
+        assert_eq!(hash_token("beli #ker "), None);
+        assert_eq!(hash_token("a\n#ker"), None);
+        assert_eq!(strip_word("beli #ker susu", "#ker").as_deref(), Some("beli susu"));
+        assert_eq!(strip_word("beli #kerja", "#ker"), None);
+        assert!(title_matches("Kerja Kantor", "jakan"));
     }
 
     #[test]

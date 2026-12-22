@@ -1,7 +1,7 @@
 //! Time-based open/close progress. 0.0 = closed, 1.0 = open.
 use std::time::{Duration, Instant};
 
-const OPEN_DURATION_SECS: f32 = 0.25;
+const OPEN_DURATION_SECS: f32 = 0.23;
 const CLOSE_DURATION_SECS: f32 = 0.18;
 // Underdamped spring: zeta=0.8 (~1.5% overshoot), omega=32 rad/s (peak ~0.164 s, snap jump < 0.005).
 const SPRING_Z: f32 = 0.8;
@@ -114,7 +114,8 @@ impl Anim {
             (self.start_value + (1.0 - self.start_value) * x, false)
         } else {
             let t = (elapsed / denom).clamp(0.0, 1.0);
-            let eased = 1.0 - (1.0 - t).powi(3);
+            // ease-in: the panel visibly starts to leave (ease-out looked like it just vanished)
+            let eased = t * t;
             ((self.start_value + (target - self.start_value) * eased).max(0.0), false)
         }
     }
@@ -232,7 +233,7 @@ mod tests {
         a.toggle(t0);
         let mut max_v = 0.0f32;
         let mut last_v = 0.0f32;
-        for ms in 1..250 {
+        for ms in 1..230 {
             let (v, done) = a.tick(t0 + Duration::from_millis(ms));
             assert!(!done);
             max_v = max_v.max(v);
@@ -240,7 +241,7 @@ mod tests {
         }
         assert!(max_v > 1.0 && max_v <= 1.02, "max_v={max_v}");
         assert!((1.0 - last_v).abs() < 0.005, "snap jump={}", (1.0 - last_v).abs());
-        assert_eq!(a.tick(t0 + Duration::from_millis(250)), (1.0, true));
+        assert_eq!(a.tick(t0 + Duration::from_millis(230)), (1.0, true));
         assert!(!a.is_running());
     }
 

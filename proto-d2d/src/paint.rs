@@ -69,9 +69,9 @@ thread_local! {
     static FORMATS: RefCell<HashMap<FormatKey, IDWriteTextFormat>> = RefCell::default();
 }
 
-/// Drop cached formats (call after the graphics chain is rebuilt).
+/// Drop cached formats (call after the graphics chain is rebuilt or the panel closes).
 pub fn clear_cache() {
-    FORMATS.with(|c| c.borrow_mut().clear());
+    FORMATS.with(|c| *c.borrow_mut() = HashMap::new());
 }
 
 /// Cached: the returned format is shared, callers must not call SetXxx on it.

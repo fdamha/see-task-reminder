@@ -50,6 +50,17 @@ pub struct Shared {
     pub panel_y: f32,
     /// How long the current toast stays, for its countdown line.
     pub toast_ms: u32,
+    /// The toast offers "Urungkan"; false for a plain notice.
+    pub toast_undo: bool,
+    pub needs_login: bool,
+    /// Tab under a card being dragged.
+    pub drop_hover: Option<String>,
+    /// Card open in the text editor: the others are dimmed.
+    pub editing_task: Option<String>,
+    /// Task ids the last sync changed or added from somewhere else.
+    pub changed: Vec<String>,
+    /// Vertical room for the panel inside the window (DIPs), when the notch was moved.
+    pub room: (f32, f32),
     /// The quick-capture bar is up instead of the panel.
     pub capture: bool,
     /// Windows "Animation effects" is on (and not switched off in settings).
@@ -87,6 +98,12 @@ impl Shared {
             win_h: panel_h,
             panel_y: 0.0,
             toast_ms: 0,
+            toast_undo: true,
+            needs_login: false,
+            drop_hover: None,
+            editing_task: None,
+            changed: Vec::new(),
+            room: (0.0, panel_h),
             capture: false,
             animate: true,
             settings: Settings::default(),
@@ -103,6 +120,22 @@ impl Shared {
     }
 
     pub fn set_data(&mut self, cache: &AppCache, today: &str) {
+        // local edits were already applied to `source`, so what differs came from outside
+        self.changed = if self.source.tasks.is_empty() {
+            Vec::new()
+        } else {
+            let old = &self.source.tasks;
+            cache
+                .tasks
+                .iter()
+                .filter(|t| {
+                    old.iter().find(|o| o.id == t.id).is_none_or(|o| {
+                        (&o.title, &o.notes, &o.due_date, o.completed) != (&t.title, &t.notes, &t.due_date, t.completed)
+                    })
+                })
+                .map(|t| t.id.clone())
+                .collect()
+        };
         self.source = cache.clone();
         self.hidden.retain(|id| cache.tasks.iter().any(|t| &t.id == id));
         self.today = today.to_owned();
@@ -117,6 +150,17 @@ impl Shared {
 
     pub fn unhide(&mut self, task_id: &str) {
         self.hidden.retain(|id| id != task_id);
+        self.refresh();
+    }
+
+    pub fn set_starred(&mut self, ids: &[String]) {
+        for c in [&mut self.source, &mut self.cache] {
+            c.starred_task_ids = ids.to_vec();
+        }
+    }
+
+    pub fn set_color(&mut self, project_id: &str, color: &str) {
+        self.source.project_colors.insert(project_id.to_owned(), color.to_owned());
         self.refresh();
     }
 

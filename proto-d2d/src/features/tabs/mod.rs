@@ -27,6 +27,7 @@ const FEED_CORNER: f32 = 16.0;
 const TAB_BAR_H: f32 = 38.0;
 const TAB_INACTIVE_H: f32 = 32.0;
 const TAB_COMPLETED_W: f32 = 32.0;
+const ADD_W: f32 = 32.0;
 const WHEEL_STEP: f32 = 100.0;
 const REVEAL_MARGIN: f32 = 24.0;
 const DOCK_AT: f32 = TAB_FILLET + FEED_CORNER;
@@ -170,6 +171,8 @@ impl Feature for Tabs {
 
         let completed_idx = data.tabs.iter().position(|tab| tab.id == "completed");
         let scroll_area_w = inner_w - if completed_idx.is_some() { TAB_COMPLETED_W + GAP } else { 0.0 };
+        let add_x = x0 + scroll_area_w - ADD_W;
+        let scroll_area_w = scroll_area_w - ADD_W - GAP;
 
         let mut scroll_tabs: Vec<(usize, f32)> = Vec::new();
         for (i, tab) in data.tabs.iter().enumerate() {
@@ -269,7 +272,8 @@ impl Feature for Tabs {
             let tab = &data.tabs[idx];
             let is_active = tab.id == data.active;
             let is_hov = hov == Some((0, idx, 0));
-            let alpha = if is_active {
+            let is_drop = data.drop_hover.as_ref() == Some(&tab.id);
+            let alpha = if is_active || is_drop {
                 1.0
             } else if is_hov {
                 0.70 + 0.25 * f.hover_t
@@ -277,7 +281,8 @@ impl Feature for Tabs {
                 0.70
             };
             let fill = rgba(tab.color, alpha);
-            if is_active && !self.docked {
+            // a drop target is always the pill, so the ring has a closed shape to follow
+            if is_active && !self.docked && !is_drop {
                 let rr = rrect(tx0, nav_top, tx1, nav_bot + TAB_FILLET, TAB_FILLET);
                 // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
                 unsafe {
@@ -316,7 +321,18 @@ impl Feature for Tabs {
                     rect_f(tx0 + 6.0, ty0, tx1 - 6.0, ty1),
                     rgba(t.on_card, 1.0),
                 );
+                if is_drop {
+                    let ring = rrect(tx0 + 1.0, ty0 + 1.0, tx1 - 1.0, ty1 - 1.0, CARD_R - 1.0);
+                    // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
+                    unsafe {
+                        f.brush.SetColor(&rgba(t.on_card, 1.0));
+                        f.dc.DrawRoundedRectangle(&ring, &f.brush, 2.0, None);
+                    }
+                }
                 f.hit(0, idx, 0, [tx0.max(x0), ty0, tx1.min(x0 + scroll_area_w), ty1]);
+            }
+            if tab.id != "all" {
+                f.tip("Klik kanan untuk warna dan hapus");
             }
         }
         let fade_res = (|| -> Result<()> {
@@ -333,6 +349,27 @@ impl Feature for Tabs {
         // SAFETY: balances PushAxisAlignedClip above even on error.
         unsafe { f.dc.PopAxisAlignedClip() };
         fade_res?;
+
+        // "+" (new category), between the scrolling tabs and the pinned tab.
+        let add_y = nav_bot - 6.0 - TAB_INACTIVE_H;
+        let add_hov = hov == Some((1, 0, 0));
+        let add = rrect(add_x, add_y, add_x + ADD_W, add_y + TAB_INACTIVE_H, CARD_R);
+        let (bg, ink) = if add_hov {
+            (mix_hex(t.surface_hover, t.popover, f.hover_t), t.ink)
+        } else {
+            (t.popover, t.body)
+        };
+        // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
+        unsafe {
+            f.brush.SetColor(&rgba(bg, 1.0));
+            f.dc.FillRoundedRectangle(&add, &f.brush);
+            f.brush.SetColor(&rgba(t.hairline.0, t.hairline.1));
+            f.dc.DrawRoundedRectangle(&add, &f.brush, 1.0, None);
+            f.brush.SetColor(&rgba(ink, 1.0));
+        }
+        icons::draw(f.dc, &f.brush, Icon::Plus, add_x + (ADD_W - 14.0) * 0.5, add_y + (TAB_INACTIVE_H - 14.0) * 0.5, 14.0);
+        f.hit(1, 0, 0, [add_x, add_y, add_x + ADD_W, add_y + TAB_INACTIVE_H]);
+        f.tip("Buat kategori baru");
 
         // Completed tab pinned on the right (width 32).
         // SAFETY: balanced by PopAxisAlignedClip below.
@@ -400,7 +437,19 @@ impl Feature for Tabs {
     }
 
     fn click(&mut self, hit: Hit, _rect: [f32; 4], data: &Shared) -> Option<Action> {
+        if hit.kind == 1 {
+            return Some(Action::CategoryMenu(None));
+        }
         data.tabs.get(hit.a).map(|t| Action::SelectTab(t.id.clone()))
+    }
+
+    fn context(&mut self, hit: Hit, data: &Shared) -> Option<Action> {
+        self.tab_of(hit, data).map(|id| Action::CategoryMenu(Some(id)))
+    }
+
+    fn tab_of(&self, hit: Hit, data: &Shared) -> Option<String> {
+        let tab = data.tabs.get(hit.a).filter(|_| hit.kind == 0)?;
+        (tab.id != "all" && tab.id != "completed").then(|| tab.id.clone())
     }
 
     fn animating(&self) -> bool {
@@ -409,7 +458,7 @@ impl Feature for Tabs {
 
     fn press(&mut self, hit: Hit, x: f32, _y: f32, data: &Shared) -> bool {
         // nothing to drag without overflow or on the pinned tab: leave it to `click`
-        if self.max_scroll <= 0.0 || data.tabs.get(hit.a).map_or(true, |t| t.id == "completed") {
+        if hit.kind != 0 || self.max_scroll <= 0.0 || data.tabs.get(hit.a).map_or(true, |t| t.id == "completed") {
             return false;
         }
         self.scroll.snap(self.scroll.pos);

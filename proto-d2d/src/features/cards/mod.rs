@@ -1,9 +1,10 @@
 //! Feed cards feature (2-column grid, scroll, fade mask, empty state).
 
+mod links;
 mod view;
 
 use std::collections::{HashMap, HashSet};
-use std::f32::consts::{FRAC_PI_2, TAU};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::mem::ManuallyDrop;
 use std::time::Instant;
 
@@ -18,9 +19,9 @@ use windows::Win32::Graphics::Direct2D::{
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_FONT_WEIGHT_BOLD,
     DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-    DWRITE_LINE_METRICS, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
-    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_METRICS,
-    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+    DWRITE_HIT_TEST_METRICS, DWRITE_LINE_METRICS, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
+    DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
 };
 use windows_numerics::{Matrix3x2, Vector2};
 
@@ -50,6 +51,17 @@ const HIT_SUB_DELETE: u8 = 7;
 const HIT_ARRANGE_DONE: u8 = 8;
 const HIT_SIZE: u8 = 9;
 const HIT_DRAG: u8 = 10;
+const HIT_STAR: u8 = 11;
+const HIT_DATE: u8 = 12;
+const HIT_LINK: u8 = 13;
+const HIT_CLEAR: u8 = 14;
+const MAX_STARRED: usize = 3;
+const DRAG_SLOP: f32 = 6.0;
+const CONFIRM_SECS: f32 = 4.0;
+const RING_SECS: f32 = 1.8;
+const WIGGLE_SECS: f32 = 0.26;
+const WIGGLE_DEG: f32 = 0.6;
+const EMPTY_H: f32 = 136.0;
 const SUB_EDIT_H: f32 = 20.0;
 const ARRANGE_BAR_H: f32 = 28.0;
 const ARRANGE_BAR_GAP: f32 = 6.0;
@@ -107,6 +119,14 @@ struct DragState {
     ptr_y: f32,
     preview_order: Vec<String>,
     start_order: Vec<String>,
+    press_x: f32,
+    press_y: f32,
+    /// Past the slop (at once in arrange mode); until then the press is still a click.
+    moved: bool,
+    /// Started outside arrange mode: may be dropped on a tab.
+    normal: bool,
+    /// Only the "all" tab keeps a custom order.
+    reorder: bool,
 }
 
 struct CardAnim {
@@ -145,6 +165,14 @@ pub struct Cards {
     skip_anim: bool,
     last_tab: Option<String>,
     tab_anim: Option<(Instant, f32)>,
+    /// When "Bersihkan Semua" was clicked once.
+    confirm_clear: Option<Instant>,
+    /// Highlight rings by task id; the clock starts at the first draw that sees them.
+    rings: HashMap<String, Option<Instant>>,
+    seen_changed: Vec<String>,
+    /// Task to scroll to once the next draw has laid the cards out.
+    pending_show: Option<String>,
+    arrange_since: Option<Instant>,
 }
 
 /// Clamp `rect` vertically inside `feed` without changing its height.
@@ -171,6 +199,103 @@ fn card_edit_request(card: &Card, rect: [f32; 4]) -> EditRequest {
 
 fn overlaps(a0: f32, a1: f32, b0: f32, b1: f32) -> bool {
     a0 < b1 - 0.5 && b0 < a1 - 0.5
+}
+
+/// New "Fokus hari ini" list after clicking the star of `id` (`toggleStarTaskIds` in tauriApi.ts):
+/// ids that are no longer open tasks drop out, and the oldest makes room beyond three.
+fn toggle_star(current: &[String], id: &str, open: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for s in current {
+        if open(s) && !ids.contains(s) {
+            ids.push(s.clone());
+        }
+    }
+    if let Some(i) = ids.iter().position(|s| s == id) {
+        ids.remove(i);
+    } else {
+        ids.push(id.to_owned());
+        ids.drain(..ids.len().saturating_sub(MAX_STARRED));
+    }
+    ids
+}
+
+/// Underline the links of a note layout drawn at (x, y); returns (link index, rect) per line.
+fn mark_links(
+    layout: &IDWriteTextLayout,
+    notes: &str,
+    x: f32,
+    y: f32,
+    h: f32,
+) -> Result<Vec<(usize, [f32; 4])>> {
+    let mut out = Vec::new();
+    for (k, (s, e, _)) in links::parse_links(notes).into_iter().enumerate() {
+        let start = notes[..s].encode_utf16().count() as u32;
+        let len = notes[s..e].encode_utf16().count() as u32;
+        let mut m = [DWRITE_HIT_TEST_METRICS::default(); 16];
+        let mut n = 0u32;
+        // SAFETY: layout is valid; m and n are writable for the call.
+        let ok = unsafe {
+            layout.SetUnderline(true, DWRITE_TEXT_RANGE { startPosition: start, length: len })?;
+            layout.HitTestTextRange(start, len, x, y, Some(&mut m), &mut n).is_ok()
+        };
+        if !ok {
+            continue;
+        }
+        // lines cut off by the two-line clamp are not clickable
+        for r in m.iter().take(n as usize).filter(|r| r.top < y + h - 1.0) {
+            out.push((k, [r.left, r.top, r.left + r.width, r.top + r.height]));
+        }
+    }
+    Ok(out)
+}
+
+/// `prev` preceded by a rotation of `deg` around (cx, cy).
+fn rotated(prev: Matrix3x2, deg: f32, cx: f32, cy: f32) -> Matrix3x2 {
+    let (s, c) = deg.to_radians().sin_cos();
+    let (dx, dy) = (cx - cx * c + cy * s, cy - cx * s - cy * c);
+    Matrix3x2 {
+        M11: c * prev.M11 + s * prev.M21,
+        M12: c * prev.M12 + s * prev.M22,
+        M21: -s * prev.M11 + c * prev.M21,
+        M22: -s * prev.M12 + c * prev.M22,
+        M31: dx * prev.M11 + dy * prev.M21 + prev.M31,
+        M32: dx * prev.M12 + dy * prev.M22 + prev.M32,
+    }
+}
+
+/// Clipboard with a check mark, 44 x 44 at (x, y), as in the webview's empty state.
+fn draw_empty_icon(dc: &ID2D1DeviceContext, brush: &ID2D1SolidColorBrush, t: &crate::theme::Theme, x: f32, y: f32) {
+    let line = |x0: f32, y0: f32, x1: f32, y1: f32| {
+        // SAFETY: dc and brush valid.
+        unsafe { dc.DrawLine(Vector2 { X: x + x0, Y: y + y0 }, Vector2 { X: x + x1, Y: y + y1 }, brush, 2.4, None) };
+    };
+    // SAFETY: dc and brush valid.
+    unsafe {
+        brush.SetColor(&rgba(t.ink, 0.28));
+        dc.DrawRoundedRectangle(&rrect(x + 8.0, y + 9.0, x + 36.0, y + 37.0, 7.0), brush, 1.75, None);
+        let clip = rrect(x + 16.0, y + 5.5, x + 28.0, y + 11.5, 3.0);
+        brush.SetColor(&rgba(t.surface, 1.0));
+        dc.FillRoundedRectangle(&clip, brush);
+        brush.SetColor(&rgba(t.ink, 0.45));
+        dc.DrawRoundedRectangle(&clip, brush, 1.75, None);
+        brush.SetColor(&rgba(t.st_ok, 1.0));
+    }
+    line(16.5, 23.5, 20.5, 27.5);
+    line(20.5, 27.5, 28.0, 19.0);
+}
+
+/// 16 DIP "add a date" button: a small calendar with a plus.
+fn draw_add_date(dc: &ID2D1DeviceContext, brush: &ID2D1SolidColorBrush, on_card: u32, cx: f32, cy: f32, hot: bool, a: f32) {
+    // SAFETY: dc and brush valid.
+    unsafe {
+        brush.SetColor(&rgba(on_card, if hot { 0.24 } else { 0.14 } * a));
+        dc.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: cx, Y: cy }, radiusX: 8.0, radiusY: 8.0 }, brush);
+        brush.SetColor(&rgba(on_card, a));
+        dc.DrawRoundedRectangle(&rrect(cx - 4.5, cy - 3.5, cx + 4.5, cy + 4.5, 1.5), brush, 1.0, None);
+        for (x0, y0, x1, y1) in [(-4.5, -1.5, 4.5, -1.5), (-2.0, -5.0, -2.0, -2.5), (2.0, -5.0, 2.0, -2.5), (-2.0, 1.5, 2.0, 1.5), (0.0, -0.5, 0.0, 3.5)] {
+            dc.DrawLine(Vector2 { X: cx + x0, Y: cy + y0 }, Vector2 { X: cx + x1, Y: cy + y1 }, brush, 1.0, None);
+        }
+    }
 }
 
 /// Closest card in the given arrow direction (content coords).
@@ -472,6 +597,7 @@ struct DrawCtx<'a> {
     is_floating: bool,
     selected: Option<&'a str>,
     enter_alpha: f32,
+    editing: Option<&'a str>,
 }
 
 fn draw_card_body(
@@ -500,7 +626,8 @@ fn draw_card_body(
         0.75
     } else {
         1.0
-    }) * ctx.enter_alpha;
+    }) * ctx.enter_alpha
+        * if ctx.editing.is_some_and(|id| id != card.id) { 0.45 } else { 1.0 };
     let ink_on = rgba(t.on_card, op);
     let is_sel = !ctx.arranging && ctx.selected == Some(card.id.as_str());
     let card_hov = if ctx.arranging {
@@ -510,7 +637,7 @@ fn draw_card_body(
             hovered,
             Some((
                 HIT_CARD | HIT_CHECK | HIT_TITLE | HIT_SUB_CHECK | HIT_SUB_TITLE
-                    | HIT_DELETE | HIT_SNOOZE | HIT_SUB_DELETE,
+                    | HIT_DELETE | HIT_SNOOZE | HIT_SUB_DELETE | HIT_STAR | HIT_DATE | HIT_LINK,
                 ci,
                 _,
             )) if ci == i
@@ -555,27 +682,12 @@ fn draw_card_body(
     }
 
     let has_star = card.starred && !card.done && !ctx.arranging;
-    if has_star {
-        let sx = cx1 - 6.0 - 10.0;
-        let sy = cy0 + 6.0 + 10.0;
-        // SAFETY: dc and brush valid.
-        unsafe {
-            brush.SetColor(&rgba(t.on_card, op));
-            dc.FillEllipse(
-                &D2D1_ELLIPSE {
-                    point: Vector2 { X: sx, Y: sy },
-                    radiusX: 9.0,
-                    radiusY: 9.0,
-                },
-                brush,
-            );
-            brush.SetColor(&rgba(0xf4d18c, op));
-        }
-        icons::draw(dc, brush, Icon::Star, sx - 5.0, sy - 5.0, 10.0);
-    }
-
-    let draw_pills = |rx_end: f32, mid_y: f32| -> f32 {
+    let live = !ctx.arranging && !ctx.is_floating;
+    let buttons = live && (card_hov || is_sel);
+    // returns the left edge of the pills and the clickable date area
+    let draw_pills = |rx_end: f32, mid_y: f32| -> (f32, Option<[f32; 4]>) {
         let mut rx = rx_end;
+        let mut date = None;
         if let Some(days) = card.days_left {
             let lbl = format!("{days}h");
             let tw = measure_text(dw, &fmt.badge, &lbl, 48.0).map(|x| x.1).unwrap_or(14.0);
@@ -611,6 +723,13 @@ fn draw_card_body(
                     dc.FillRoundedRectangle(&rrect(px0, py0, rx, py1, 7.5), brush);
                 }
                 draw_text(dc, brush, &fmt.badge, lbl, rect_f(px0, py0, rx, py1), fg_c);
+                date = Some([px0, py0 - 2.0, rx, py1 + 2.0]);
+                rx = px0 - 4.0;
+            } else if buttons {
+                let px0 = rx - 16.0;
+                let hot = hovered == Some((HIT_DATE, i, 0));
+                draw_add_date(dc, brush, t.on_card, px0 + 8.0, mid_y, hot, if is_sel { op } else { ht });
+                date = Some([px0 - 2.0, mid_y - 10.0, rx + 2.0, mid_y + 10.0]);
                 rx = px0 - 4.0;
             }
         }
@@ -632,13 +751,14 @@ fn draw_card_body(
             draw_text(dc, brush, &fmt.badge, &lbl, rect_f(px0 + 16.0, py0, rx - 3.0, py1), ink_on);
             rx = px0 - 4.0;
         }
-        rx
+        (rx, date.filter(|_| live))
     };
 
     let reserve_size = ctx.arranging && !card.done;
     let (sub_top, edit_rect) = if card.is_note {
         let lx = cx0 + 12.0;
-        let rx = cx1 - 12.0 - if has_star { 18.0 } else if reserve_size { SIZE_BTN_W + 4.0 } else { 0.0 };
+        // the hover buttons share this row, so the pills move left of them
+        let rx = cx1 - 12.0 - if buttons && !card.done { 60.0 } else if has_star { 18.0 } else if reserve_size { SIZE_BTN_W + 4.0 } else { 0.0 };
         let chk_cx = lx + 8.0;
         let chk_cy = cy0 + 8.0 + 8.0;
         // SAFETY: dc and brush valid.
@@ -665,7 +785,10 @@ fn draw_card_body(
         }
 
         let up = card.label.to_uppercase();
-        let lbl_rx = draw_pills(rx, chk_cy);
+        let (lbl_rx, date) = draw_pills(rx, chk_cy);
+        if let Some(hr) = date.and_then(|r| clip_rect(r, feed_rect)) {
+            hits.push((HIT_DATE, i, 0, hr));
+        }
         draw_text(
             dc,
             brush,
@@ -678,8 +801,12 @@ fn draw_card_body(
         let ty = cy0 + 28.0;
         draw_layout(dc, brush, &mc.title, card.title.encode_utf16().count(), lx, ty, ink_on, card.done)?;
         let mut cur_y = ty + mc.title_h;
+        let mut link_rects = Vec::new();
         if let Some((ref nl, nh)) = mc.notes {
             cur_y += 2.0;
+            if live {
+                link_rects = mark_links(nl, &card.notes, lx, cur_y, nh)?;
+            }
             draw_layout(
                 dc,
                 brush,
@@ -697,6 +824,12 @@ fn draw_card_body(
         if !ctx.arranging && !ctx.is_floating {
             if let Some(hr) = clip_rect(er, feed_rect) {
                 hits.push((HIT_TITLE, i, 0, hr));
+            }
+        }
+        // after the title area, so the link wins the click
+        for (k, r) in link_rects {
+            if let Some(hr) = clip_rect(r, feed_rect) {
+                hits.push((HIT_LINK, i, k, hr));
             }
         }
         (cur_y, er)
@@ -733,8 +866,12 @@ fn draw_card_body(
         let trx = rx - if has_star { 20.0 } else if reserve_size { SIZE_BTN_W + 2.0 } else { 0.0 };
         draw_layout(dc, brush, &mc.title, card.title.encode_utf16().count(), tx, ty, ink_on, card.done)?;
         let mut cur_y = ty + mc.title_h;
+        let mut link_rects = Vec::new();
         if let Some((ref nl, nh)) = mc.notes {
             cur_y += 2.0;
+            if live {
+                link_rects = mark_links(nl, &card.notes, tx, cur_y, nh)?;
+            }
             draw_layout(
                 dc,
                 brush,
@@ -754,8 +891,17 @@ fn draw_card_body(
             }
         }
 
+        for (k, r) in link_rects {
+            if let Some(hr) = clip_rect(r, feed_rect) {
+                hits.push((HIT_LINK, i, k, hr));
+            }
+        }
+
         let fy_mid = cy1 - 8.0 - 8.0;
-        let lbl_rx = draw_pills(rx, fy_mid);
+        let (lbl_rx, date) = draw_pills(rx, fy_mid);
+        if let Some(hr) = date.and_then(|r| clip_rect(r, feed_rect)) {
+            hits.push((HIT_DATE, i, 0, hr));
+        }
         let up = card.label.to_uppercase();
         draw_text(
             dc,
@@ -900,7 +1046,8 @@ fn draw_card_body(
     } else if !ctx.arranging && !ctx.is_floating && (card_hov || is_sel) {
         let btn_op = if is_sel { 1.0 } else { ht };
         let btn_cy = cy0 + 6.0 + 10.0;
-        let mut bx = if has_star { cx1 - 38.0 } else { cx1 - 15.0 };
+        // the star holds the corner of an open card
+        let mut bx = if card.done { cx1 - 15.0 } else { cx1 - 38.0 };
         let del_hov = hovered == Some((HIT_DELETE, i, 0));
         let del_a = (if del_hov { 0.86 + (1.0 - 0.86) * ht } else { 0.86 }) * btn_op;
         // SAFETY: dc and brush valid.
@@ -951,6 +1098,34 @@ fn draw_card_body(
         }
     }
 
+    // last, so its hit wins over the title under it
+    if !card.done && !ctx.arranging && (card.starred || buttons) {
+        let sx = cx1 - 6.0 - 10.0;
+        let sy = cy0 + 6.0 + 10.0;
+        let star_hov = live && hovered == Some((HIT_STAR, i, 0));
+        let a = if card.starred || is_sel { op } else { ht };
+        let (bg_a, fg) = if card.starred || star_hov { (a, 0xf4d18c) } else { (0.18 * a, t.on_card) };
+        // SAFETY: dc and brush valid.
+        unsafe {
+            brush.SetColor(&rgba(t.on_card, bg_a));
+            dc.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: Vector2 { X: sx, Y: sy },
+                    radiusX: 9.0,
+                    radiusY: 9.0,
+                },
+                brush,
+            );
+            brush.SetColor(&rgba(fg, a));
+        }
+        icons::draw(dc, brush, Icon::Star, sx - 5.0, sy - 5.0, 10.0);
+        if !ctx.is_floating {
+            if let Some(hr) = clip_rect(min_hit_box(sx, sy, 18.0), feed_rect) {
+                hits.push((HIT_STAR, i, 0, hr));
+            }
+        }
+    }
+
     Ok(CardRects {
         edit: edit_rect,
         next_sub: [lx + 18.0, next_sub_y, rx, next_sub_y + SUB_EDIT_H],
@@ -980,6 +1155,11 @@ impl Feature for Cards {
                 .collect()
         };
         self.cards = view::rebuild_cards(data, &visible_done);
+        // `changed` stays the same across local edits: ring each sync result once
+        if data.changed != self.seen_changed {
+            self.seen_changed = data.changed.clone();
+            self.rings.extend(data.changed.iter().map(|id| (id.clone(), None)));
+        }
         if self.seen_initialized {
             if self.animate {
                 let now = Instant::now();
@@ -1031,6 +1211,7 @@ impl Feature for Cards {
             self.arranging = false;
         }
         self.drag = None;
+        self.confirm_clear = None;
         self.scroll.snap(0.0);
         self.selected = None;
         self.prev_rects.clear();
@@ -1045,7 +1226,19 @@ impl Feature for Cards {
         view::apply_task_change(&mut self.cards, change);
     }
 
+    fn show_task(&mut self, task_id: &str, _data: &Shared) {
+        // the rects still belong to the previous tab, so scrolling waits for the next draw
+        self.pending_show = Some(task_id.to_owned());
+        self.rings.insert(task_id.to_owned(), None);
+    }
+
+    fn carrying(&self) -> bool {
+        self.drag.as_ref().is_some_and(|d| d.normal && d.moved)
+    }
+
     fn panel_opened(&mut self) {
+        self.drag = None;
+        self.confirm_clear = None;
         self.enter_anims.clear();
         if !self.animate {
             return;
@@ -1076,7 +1269,11 @@ impl Feature for Cards {
             .enter_anims
             .values()
             .any(|a| now.saturating_duration_since(a.start).as_secs_f32() < a.delay + a.duration);
+        // `draw` drops expired rings and the clear confirmation, so these end
         self.scroll.moving()
+            || !self.rings.is_empty()
+            || self.confirm_clear.is_some()
+            || (self.arranging && self.animate)
             || tab_active
             || enter_active
             || self
@@ -1090,16 +1287,20 @@ impl Feature for Cards {
             return;
         }
         self.arranging = true;
+        self.arrange_since = Some(Instant::now());
         self.selected = None;
         self.drag = None;
     }
 
     fn holds_open(&self) -> bool {
-        self.arranging
+        self.arranging || self.carrying()
     }
 
     fn press(&mut self, hit: Hit, x: f32, y: f32, data: &Shared) -> bool {
-        if !self.arranging || data.active != "all" || hit.kind != HIT_DRAG {
+        // outside arrange mode only the card body drags: buttons and text keep their click
+        let normal = !self.arranging && data.active != "completed" && hit.kind == HIT_CARD;
+        let arrange = self.arranging && data.active == "all" && hit.kind == HIT_DRAG;
+        if !(normal || arrange) {
             return false;
         }
         let Some(card) = self.cards.get(hit.a) else {
@@ -1121,6 +1322,11 @@ impl Feature for Cards {
             ptr_y: y,
             preview_order: order.clone(),
             start_order: order,
+            press_x: x,
+            press_y: y,
+            moved: arrange,
+            normal,
+            reorder: data.active == "all",
         });
         true
     }
@@ -1131,6 +1337,15 @@ impl Feature for Cards {
         };
         drag.ptr_x = x;
         drag.ptr_y = y;
+        if !drag.moved {
+            if (x - drag.press_x).hypot(y - drag.press_y) <= DRAG_SLOP {
+                return false;
+            }
+            drag.moved = true;
+        }
+        if !drag.reorder || y < self.feed[1] || y > self.feed[3] {
+            return true;
+        }
         let cx = x;
         let cy = y - self.feed[1] + self.scroll.pos;
         let target_id = self
@@ -1155,8 +1370,20 @@ impl Feature for Cards {
         true
     }
 
-    fn release(&mut self, _x: f32, _y: f32, data: &Shared) -> Option<Action> {
+    fn release(&mut self, x: f32, y: f32, data: &Shared) -> Option<Action> {
         let drag = self.drag.take()?;
+        if drag.normal {
+            let a = self.cards.iter().position(|c| c.id == drag.id)?;
+            // `main` sends no click after a press we claimed
+            if !drag.moved {
+                return self.click(Hit { owner: 0, kind: HIT_CARD, a, b: 0 }, [0.0; 4], data);
+            }
+            let f = self.feed;
+            if x < f[0] || x > f[2] || y < f[1] || y > f[3] {
+                let c = &self.cards[a];
+                return Some(Action::DropCard { project_id: c.project_id.clone(), task_id: c.id.clone() });
+            }
+        }
         if data.active != "all" || drag.preview_order == drag.start_order {
             return None;
         }
@@ -1187,7 +1414,7 @@ impl Feature for Cards {
         let gx0 = f.x0 + FEED_PAD_X;
         let grid_w = inner_w - FEED_PAD_X * 2.0;
         let col_w = (grid_w - GAP) * 0.5;
-        let bar_space = if arranging { ARRANGE_BAR_H + ARRANGE_BAR_GAP } else { 0.0 };
+        let bar_space = if arranging || self.in_completed { ARRANGE_BAR_H + ARRANGE_BAR_GAP } else { 0.0 };
         let feed_rect = [f.x0, feed_top + FEED_PAD_TOP + bar_space, f.x1, feed_bot - FEED_PAD_BOT];
         self.feed = feed_rect;
         self.view_h = (feed_rect[3] - feed_rect[1]).max(0.0);
@@ -1252,6 +1479,59 @@ impl Feature for Cards {
         }
 
         let now = Instant::now();
+
+        let mut clear_btn_rect: Option<[f32; 4]> = None;
+        if self.confirm_clear.is_some_and(|s| now.saturating_duration_since(s).as_secs_f32() >= CONFIRM_SECS) {
+            self.confirm_clear = None;
+        }
+        if self.in_completed {
+            let (by0, by1) = (feed_top + 6.0, feed_top + 6.0 + ARRANGE_BAR_H);
+            let asking = self.confirm_clear.is_some();
+            let label = if asking { "Yakin hapus semua?" } else { "Bersihkan Semua" };
+            let enabled = !self.cards.is_empty();
+            let bx1 = gx0 + grid_w - 4.0;
+            let bx0 = bx1 - measure_text(dw, &fmt.bar_btn, label, 200.0)?.1.ceil() - 16.0;
+            let hov = enabled && hovered == Some((HIT_CLEAR, 0, 0));
+            let red = asking || hov;
+            let a = if enabled { 1.0 } else { 0.45 };
+            // SAFETY: dc and brush valid.
+            unsafe {
+                brush.SetColor(&rgba(t.surface, 1.0));
+                dc.FillRoundedRectangle(&rrect(gx0, by0, gx0 + grid_w, by1, 8.0), brush);
+                brush.SetColor(&rgba(if red { 0xb91c1c } else { t.surface_strong }, a));
+                dc.FillRoundedRectangle(&rrect(bx0, by0 + 4.0, bx1, by1 - 4.0, 10.0), brush);
+            }
+            draw_text(
+                dc,
+                brush,
+                &fmt.bar_label,
+                "Auto-hapus 7 hari setelah selesai",
+                rect_f(gx0 + 10.0, by0, bx0 - 6.0, by1),
+                rgba(t.muted, 1.0),
+            );
+            draw_text(
+                dc,
+                brush,
+                &fmt.bar_btn,
+                label,
+                rect_f(bx0, by0 + 4.0, bx1, by1 - 4.0),
+                rgba(if red { 0xffffff } else { t.ink }, a),
+            );
+            clear_btn_rect = enabled.then_some([bx0, by0 + 4.0, bx1, by1 - 4.0]);
+        }
+
+        for start in self.rings.values_mut() {
+            start.get_or_insert(now);
+        }
+        self.rings.retain(|_, s| s.is_some_and(|s| now.saturating_duration_since(s).as_secs_f32() < RING_SECS));
+
+        let wiggle = match self.arrange_since {
+            Some(s) if arranging && data.animate => {
+                -WIGGLE_DEG * (PI * now.saturating_duration_since(s).as_secs_f32() / WIGGLE_SECS).cos()
+            }
+            _ => 0.0,
+        };
+
         let cur_scroll = if data.animate {
             self.scroll.step(now)
         } else {
@@ -1331,11 +1611,13 @@ impl Feature for Cards {
         let mut card_rects: Vec<[f32; 4]> = vec![[0.0; 4]; self.cards.len()];
         let mut edit_rects: Vec<Option<CardRects>> = vec![None; self.cards.len()];
         let mut faded = None;
+        // drawn after the clip is gone, so a carried card can travel over the tabs
+        let mut floating: Option<(usize, MeasuredCard, f32, f32)> = None;
 
         let feed_res = (|| -> Result<()> {
             if self.cards.is_empty() {
                 let ey = feed_rect[1];
-                let eh = if data.active == "completed" { 52.0 } else { 72.0 };
+                let eh = if data.active == "completed" { 52.0 } else { EMPTY_H };
                 let total_h = eh + FEED_PAD_TOP + FEED_PAD_BOT;
                 desired_h = Some(compute_desired_height(data.panel_h, view_h, total_h));
                 let box_rr = rrect(gx0, ey, gx0 + grid_w, ey + eh, CARD_R);
@@ -1364,12 +1646,13 @@ impl Feature for Cards {
                     } else {
                         "Belum ada tugas selesai hari ini".to_string()
                     };
+                    draw_empty_icon(dc, brush, t, gx0 + grid_w * 0.5 - 22.0, ey + 16.0);
                     draw_text(
                         dc,
                         brush,
                         &fmt.empty_title,
                         title,
-                        rect_f(gx0 + 12.0, ey + 14.0, gx0 + grid_w - 12.0, ey + 34.0),
+                        rect_f(gx0 + 12.0, ey + 66.0, gx0 + grid_w - 12.0, ey + 84.0),
                         rgba(t.ink, 1.0),
                     );
                     draw_text(
@@ -1377,8 +1660,16 @@ impl Feature for Cards {
                         brush,
                         &fmt.empty_sub,
                         &sub,
-                        rect_f(gx0 + 12.0, ey + 36.0, gx0 + grid_w - 12.0, ey + 56.0),
+                        rect_f(gx0 + 12.0, ey + 86.0, gx0 + grid_w - 12.0, ey + 102.0),
                         rgba(t.muted, 1.0),
+                    );
+                    draw_text(
+                        dc,
+                        brush,
+                        &fmt.empty_sub,
+                        "Tekan N untuk menambah task",
+                        rect_f(gx0 + 12.0, ey + 108.0, gx0 + grid_w - 12.0, ey + 124.0),
+                        rgba(t.ink, 1.0),
                     );
                 }
                 return Ok(());
@@ -1496,9 +1787,9 @@ impl Feature for Cards {
                 is_floating: false,
                 selected: self.selected.as_deref(),
                 enter_alpha: 1.0,
+                editing: data.editing_task.as_deref(),
             };
 
-            let mut floating: Option<(usize, MeasuredCard, f32, f32)> = None;
             faded = push_fade(dc, feed_rect, draw_scroll > 0.5, draw_scroll < content_max_scroll - 0.5)?;
             for (card_idx, r, c, cs, rs, _) in &places {
                 let i = *card_idx;
@@ -1513,7 +1804,7 @@ impl Feature for Cards {
                 let target = [tx0, row_y[*r], tx0 + tw, row_y[*r] + th];
                 card_rects[i] = target;
 
-                let is_dragged = self.drag.as_ref().is_some_and(|d| d.id == card.id);
+                let is_dragged = self.drag.as_ref().is_some_and(|d| d.moved && d.id == card.id);
                 let draw_c = if data.animate && !self.skip_anim && !is_dragged {
                     let cur_vis = target[1] + feed_rect[1] - draw_scroll <= feed_rect[3]
                         && target[3] + feed_rect[1] - draw_scroll >= feed_rect[1];
@@ -1594,23 +1885,43 @@ impl Feature for Cards {
                     None => measure_card(dw, &fmt, card, tw, arranging, self.expanded.contains(&card.id))?,
                 };
                 let card_ctx = DrawCtx { enter_alpha, ..ctx };
-                edit_rects[i] = Some(draw_card_body(&card_ctx, i, card, &mc, win_rect, &mut hits)?);
+                let mut upright = Matrix3x2::default();
+                let angle = if card.done { 0.0 } else { wiggle };
+                if angle != 0.0 {
+                    let (cx, cy) = ((win_rect[0] + win_rect[2]) * 0.5, (win_rect[1] + win_rect[3]) * 0.5);
+                    // SAFETY: dc is active; restored right after the card.
+                    unsafe {
+                        dc.GetTransform(&mut upright);
+                        dc.SetTransform(&rotated(upright, angle, cx, cy));
+                    }
+                }
+                let drawn = draw_card_body(&card_ctx, i, card, &mc, win_rect, &mut hits);
+                if angle != 0.0 {
+                    // SAFETY: restores the transform saved above, even on Err.
+                    unsafe { dc.SetTransform(&upright) };
+                }
+                edit_rects[i] = Some(drawn?);
+
+                let ring = std::iter::once(card.id.as_str())
+                    .chain(card.subs.iter().map(|s| s.id.as_str()))
+                    .filter_map(|id| self.rings.get(id).copied().flatten())
+                    .max();
+                if let Some(start) = ring {
+                    let raw = now.saturating_duration_since(start).as_secs_f32() / RING_SECS;
+                    let a = if data.animate { 1.0 - ease_out(raw) } else { 1.0 };
+                    let rr = rrect(win_rect[0] + 1.0, win_rect[1] + 1.0, win_rect[2] - 1.0, win_rect[3] - 1.0, CARD_R - 1.0);
+                    // SAFETY: dc and brush valid.
+                    unsafe {
+                        brush.SetColor(&rgba(t.on_card, a));
+                        dc.DrawRoundedRectangle(&rr, brush, 2.0, None);
+                    }
+                }
             }
 
             if let Some(mask) = faded.take() {
                 // SAFETY: balances PushLayer in push_fade.
                 unsafe { dc.PopLayer() };
                 drop(ManuallyDrop::into_inner(mask));
-            }
-
-            if let (Some((i, mc, fw, fh)), Some(ref d)) = (floating, &self.drag) {
-                let fx0 = d.ptr_x + d.grab_dx;
-                let fy0 = d.ptr_y + d.grab_dy;
-                let float_ctx = DrawCtx {
-                    is_floating: true,
-                    ..ctx
-                };
-                let _ = draw_card_body(&float_ctx, i, &self.cards[i], &mc, [fx0, fy0, fx0 + fw, fy0 + fh], &mut hits)?;
             }
 
             Ok(())
@@ -1633,6 +1944,30 @@ impl Feature for Cards {
         unsafe { dc.PopAxisAlignedClip() };
         feed_res?;
 
+        if let (Some((i, mc, fw, fh)), Some(d)) = (floating, &self.drag) {
+            let fx0 = d.ptr_x + d.grab_dx;
+            let fy0 = d.ptr_y + d.grab_dy;
+            let outside = d.normal && (d.ptr_y < feed_rect[1] || d.ptr_y > feed_rect[3]);
+            let float_ctx = DrawCtx {
+                dc,
+                dw,
+                brush,
+                theme: t,
+                fmt: &fmt,
+                hovered,
+                hover_t: ht,
+                feed_rect,
+                arranging,
+                allow_drag,
+                is_floating: true,
+                selected: None,
+                // see-through over the tabs, so the drop highlight stays visible
+                enter_alpha: if outside { 0.6 } else { 1.0 },
+                editing: data.editing_task.as_deref(),
+            };
+            draw_card_body(&float_ctx, i, &self.cards[i], &mc, [fx0, fy0, fx0 + fw, fy0 + fh], &mut hits)?;
+        }
+
         self.prev_rects.retain(|id, _| live_ids.contains(id.as_str()));
         self.skip_anim = false;
         self.max_scroll = content_max_scroll;
@@ -1647,8 +1982,17 @@ impl Feature for Cards {
         }
         self.card_rects = card_rects;
         self.edit_rects = edit_rects;
+        if let Some(id) = self.pending_show.take() {
+            let found = self.cards.iter().position(|c| c.id == id || c.subs.iter().any(|s| s.id == id));
+            if let Some(&r) = found.and_then(|i| self.card_rects.get(i)) {
+                self.scroll_into_view(r);
+            }
+        }
         if let Some(btn_r) = done_btn_rect {
             f.hit(HIT_ARRANGE_DONE, 0, 0, btn_r);
+        }
+        if let Some(btn_r) = clear_btn_rect {
+            f.hit(HIT_CLEAR, 0, 0, btn_r);
         }
         for (kind, a, b, rect) in hits {
             f.hit(kind, a, b, rect);
@@ -1657,6 +2001,15 @@ impl Feature for Cards {
                 HIT_SNOOZE => Some("Tunda"),
                 HIT_SUB_DELETE => Some("Hapus subtask"),
                 HIT_SIZE => Some("Ubah ukuran"),
+                HIT_STAR => self.cards.get(a).map(|c| {
+                    if c.starred { "Lepas dari Fokus hari ini" } else { "Sematkan ke Fokus hari ini" }
+                }),
+                HIT_DATE => self.cards.get(a).map(|c| {
+                    if c.due.is_some() { "Ubah tanggal" } else { "Tambah tanggal" }
+                }),
+                HIT_LINK => self.cards.get(a).and_then(|c| links::parse_links(&c.notes).get(b).map(|l| {
+                    if l.2.starts_with("http") { "Buka tautan" } else { "Tampilkan di Explorer" }
+                })),
                 HIT_CHECK => self.cards.get(a).map(|c| {
                     if c.done { "Kembalikan" } else { "Tandai selesai" }
                 }),
@@ -1691,6 +2044,41 @@ impl Feature for Cards {
         }
         let clip_v = |r: [f32; 4]| [r[0], r[1].max(self.feed[1]), r[2], r[3].min(self.feed[3])];
         match hit.kind {
+            HIT_CLEAR => {
+                let now = Instant::now();
+                match self.confirm_clear.take() {
+                    // a double click must not confirm its own question
+                    Some(s) if now.saturating_duration_since(s).as_secs_f32() < 0.5 => {
+                        self.confirm_clear = Some(s);
+                        None
+                    }
+                    Some(s) if now.saturating_duration_since(s).as_secs_f32() < CONFIRM_SECS => {
+                        Some(Action::ClearCompleted)
+                    }
+                    _ => {
+                        self.confirm_clear = Some(now);
+                        None
+                    }
+                }
+            }
+            HIT_STAR => {
+                let c = self.cards.get(hit.a)?;
+                let open = |id: &str| data.cache.tasks.iter().any(|t| t.id == id && !t.completed);
+                Some(Action::SetStarred(toggle_star(&data.cache.starred_task_ids, &c.id, open)))
+            }
+            HIT_DATE => {
+                let c = self.cards.get(hit.a)?;
+                Some(Action::PickDate {
+                    project_id: c.project_id.clone(),
+                    task_id: c.id.clone(),
+                    current: data.cache.tasks.iter().find(|t| t.id == c.id).and_then(|t| t.due_date.clone()),
+                })
+            }
+            HIT_LINK => {
+                let c = self.cards.get(hit.a)?;
+                let target = links::parse_links(&c.notes).get(hit.b)?.2;
+                Some(Action::OpenUrl(target.to_owned()))
+            }
             HIT_CARD => {
                 let c = self.cards.get(hit.a)?;
                 let expandable = (!c.is_note && !c.notes.is_empty()) || !c.subs.is_empty();
@@ -1770,7 +2158,8 @@ impl Feature for Cards {
     }
 
     fn context(&mut self, hit: Hit, data: &Shared) -> Option<Action> {
-        if self.arranging {
+        // the clear button belongs to no card
+        if self.arranging || hit.kind == HIT_CLEAR {
             return None;
         }
         let c = self.cards.get(hit.a)?;
@@ -1816,6 +2205,10 @@ impl Feature for Cards {
             };
         }
         match key {
+            Key::Escape if self.carrying() => {
+                self.drag = None;
+                Some(None)
+            }
             Key::Escape => None,
             Key::Left | Key::Right | Key::Up | Key::Down => {
                 if self.cards.is_empty() {
@@ -2044,6 +2437,41 @@ mod tests {
             Some(Action::Menu(m)) => assert_eq!(m.size, None),
             _ => panic!("expected menu action"),
         }
+    }
+
+    #[test]
+    fn star_toggle_caps_at_three() {
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let cur = ids(&["a", "b", "gone", "c"]);
+        let open = |id: &str| id != "gone";
+        assert_eq!(toggle_star(&cur, "d", open), ids(&["b", "c", "d"]));
+        assert_eq!(toggle_star(&cur, "b", open), ids(&["a", "c"]));
+    }
+
+    #[test]
+    fn normal_press_clicks_or_drags() {
+        let d = sample_shared();
+        let mut cards = Cards::default();
+        cards.data_changed(&d);
+        cards.feed = [0.0, 100.0, 300.0, 500.0];
+        cards.card_rects = vec![[10.0, 0.0, 140.0, 60.0], [150.0, 0.0, 280.0, 60.0]];
+        let body = Hit { owner: 0, kind: HIT_CARD, a: 0, b: 0 };
+
+        // inside the slop it stays a click
+        assert!(cards.press(body, 50.0, 120.0, &d));
+        assert!(!cards.drag(53.0, 123.0));
+        assert!(!cards.carrying());
+        assert!(cards.release(53.0, 123.0, &d).is_none());
+
+        // released above the list: offered to the tabs
+        assert!(cards.press(body, 50.0, 120.0, &d));
+        assert!(cards.drag(50.0, 40.0));
+        assert!(cards.carrying() && cards.holds_open());
+        assert!(matches!(cards.release(50.0, 40.0, &d), Some(Action::DropCard { task_id, .. }) if task_id == "t1"));
+        assert!(!cards.carrying());
+
+        // the check box is not a drag handle
+        assert!(!cards.press(Hit { owner: 0, kind: HIT_CHECK, a: 0, b: 0 }, 50.0, 120.0, &d));
     }
 
     #[test]

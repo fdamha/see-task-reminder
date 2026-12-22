@@ -22,7 +22,7 @@ mod ui;
 mod window;
 
 use std::sync::mpsc::Sender;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use behavior::{Behavior, ManualFocus, OpenReason};
 use data::{Shared, TaskChange};
@@ -278,9 +278,28 @@ impl Panel {
     }
 }
 
+/// Centred on the notch, pushed back inside the work area.
+fn panel_top(data: &Shared, h: f32, scale: f32) -> f32 {
+    let y = ((data.win_h - h) * 0.5).clamp(data.room.0, (data.room.1 - h).max(data.room.0));
+    (y * scale).round() / scale
+}
+
 /// Top and bottom of the panel inside the window, in pixels.
+/// Short toast with nothing to undo.
+fn notice(data: &mut Shared, hwnd: HWND, text: &str) {
+    (data.toast, data.toast_ms, data.toast_undo) = (Some(text.into()), 1400, false);
+    window::undo_timer(hwnd, Some(1400));
+}
+
 fn panel_span(data: &Shared, scale: f32) -> (i32, i32) {
     ((data.panel_y * scale) as i32, ((data.panel_y + data.panel_h) * scale).ceil() as i32)
+}
+
+fn set_due(data: &mut Shared, list: &mut [Box<dyn Feature>], project_id: String, task_id: String, due: Option<String>, tx: &Sender<Cmd>) {
+    lock_size(data, &task_id, None, Some(due.as_deref()), tx);
+    data.set_due(&task_id, due.clone());
+    data_changed(data, list);
+    let _ = tx.send(Cmd::SetDue { project_id, task_id, due });
 }
 
 fn today() -> String {
@@ -321,7 +340,8 @@ fn main() -> Result<()> {
         return Ok(());
     };
     let mut settings = settings::load();
-    let mut place = window::placement(settings.zoom as f32 / 100.0);
+    let mut notch_y = see_core::storage::load_notch_y_ratio();
+    let mut place = window::placement(settings.zoom as f32 / 100.0, notch_y);
     let hwnd = window::create(&place)?;
     let mut gfx = gfx::Gfx::new(hwnd, place.w, place.h, place.scale)?;
     let mut value = 0.0;
@@ -329,6 +349,7 @@ fn main() -> Result<()> {
     let mut list = features::all();
     let mut hover: Option<Hit> = None;
     data.settings = settings;
+    data.room = place.room;
     data.dark = is_dark(&data.theme_mode);
     // window that had the keyboard before a menu or the settings page
     let mut modal_prev: Option<HWND> = None;
@@ -359,6 +380,8 @@ fn main() -> Result<()> {
     // the first measured height after opening is taken as is
     let mut fresh_open = true;
     let mut cards_moved = false;
+    // button held on the closed notch: (since, cursor y, now moving it)
+    let mut grab: Option<(Instant, i32, bool)> = None;
     window::set_region(hwnd, &ui::region_rects(false, place.scale, 0.0, data.panel_h));
     window::show(hwnd);
     let mut panel = Panel { hwnd, anim: anim::Anim::new(), behavior: Behavior::new(), prev_focus: None, tx: tx.clone() };
@@ -413,6 +436,7 @@ fn main() -> Result<()> {
                     | window::Event::Toggle
                     | window::Event::Wheel { .. }
                     | window::Event::Key(_)
+                    | window::Event::Char(_)
                     | window::Event::Capture
             ) {
                 let typed = editing.as_ref().filter(|e| matches!(e.target, EditTarget::Capture)).map(|e| e.editor.text());
@@ -425,6 +449,10 @@ fn main() -> Result<()> {
             let mut action: Option<Action> = None;
             match event {
                 window::Event::Press { x, y } => {
+                    if !panel.is_open() && value <= 0.0 && ui::hit_notch(x, y, place.scale, data.panel_h) {
+                        grab = window::cursor_ratio().map(|(cy, _)| (Instant::now(), cy, false));
+                        panel.behavior.leave_notch();
+                    }
                     if panel.is_open() {
                         if let Some((hit, _)) = hit_at(&hits, (x, y), shown, place.scale) {
                             let (px, py) = (x as f32 / place.scale, y as f32 / place.scale);
@@ -447,10 +475,18 @@ fn main() -> Result<()> {
                 window::Event::Click { x, y } if dragging.is_some() => {
                     if let Some(owner) = dragging.take() {
                         action = list[owner].release(x as f32 / place.scale, y as f32 / place.scale, &data);
+                        if !matches!(action, Some(Action::DropCard { .. })) {
+                            data.drop_hover = None;
+                        }
                         dirty = true;
                     }
                 }
+                window::Event::Click { .. } if grab.is_some_and(|g| g.2) => {
+                    grab = None;
+                    let _ = tx.send(Cmd::SetNotchY(notch_y));
+                }
                 window::Event::Click { x, y } if !panel.is_open() => {
+                    grab = None;
                     if value <= 0.0 && ui::hit_notch(x, y, place.scale, data.panel_h) {
                         panel.open(OpenReason::Click, data.panel_h, place.scale);
                     }
@@ -494,6 +530,21 @@ fn main() -> Result<()> {
                     }
                 }
                 window::Event::Key(_) => {}
+                window::Event::Char(c) if panel.is_open() && value >= 1.0 => {
+                    dirty = true;
+                    if let Some(a) = list.iter_mut().rev().find_map(|f| f.char_input(c, &data)) {
+                        action = a;
+                    } else if !list.iter().any(|f| f.modal()) {
+                        match c {
+                            // Ctrl+K arrives as a control character
+                            '\u{b}' => action = Some(Action::OpenPalette),
+                            '1'..='9' => action = data.tabs.get(c as usize - '1' as usize).map(|t| Action::SelectTab(t.id.clone())),
+                            'n' | 'N' => action = list.iter_mut().find_map(|f| f.focus_input(&data)),
+                            _ => {}
+                        }
+                    }
+                }
+                window::Event::Char(_) => {}
                 window::Event::Undo => action = Some(Action::Undo),
                 window::Event::TipDue => {
                     window::tip_timer(hwnd, false);
@@ -502,6 +553,7 @@ fn main() -> Result<()> {
                 }
                 window::Event::DeleteDue => {
                     commit_pending(&mut pending, &mut data, hwnd, &tx);
+                    data.toast = None;
                     dirty = true;
                 }
                 window::Event::EditChanged => {
@@ -587,7 +639,8 @@ fn main() -> Result<()> {
                     data.animate = system::animations_enabled() && data.settings.effects;
                     panel.anim.set_enabled(data.animate);
                     finish_edit(&mut editing, &mut closing, &mut data, &mut list, true, false, hwnd, place.scale, &tx);
-                    place = window::placement(settings.zoom as f32 / 100.0);
+                    place = window::placement(settings.zoom as f32 / 100.0, notch_y);
+                    data.room = place.room;
                     (data.panel_h, data.win_h, data.panel_y) = (place.panel_h, place.panel_h, 0.0);
                     height.reset(place.panel_h);
                     window::place(hwnd, &place);
@@ -648,8 +701,25 @@ fn main() -> Result<()> {
                 window::Event::Move { x, y } => {
                     if let Some(owner) = dragging {
                         dirty |= list[owner].drag(x as f32 / place.scale, y as f32 / place.scale);
+                        if list[owner].carrying() {
+                            let under = hit_at(&hits, (x, y), value, place.scale).and_then(|(h, _)| list[h.owner].tab_of(h, &data));
+                            dirty |= under != data.drop_hover;
+                            data.drop_hover = under;
+                        }
                     }
-                    if data.settings.hover_open && !data.capture && !panel.is_open() && value <= 0.0 {
+                    // held for 400 ms, then dragged: the notch follows the cursor
+                    if let Some((since, from, moving)) = grab {
+                        if let Some((cy, ratio)) = window::cursor_ratio() {
+                            if moving || (since.elapsed() >= Duration::from_millis(400) && (cy - from).abs() > 3) {
+                                grab = Some((since, from, true));
+                                notch_y = ratio;
+                                place = window::placement(settings.zoom as f32 / 100.0, notch_y);
+                                data.room = place.room;
+                                window::place(hwnd, &place);
+                            }
+                        }
+                    }
+                    if grab.is_none() && data.settings.hover_open && !data.capture && !panel.is_open() && value <= 0.0 {
                         panel.behavior.hover_notch(Instant::now());
                         window::watch(hwnd, true);
                     }
@@ -743,6 +813,9 @@ fn main() -> Result<()> {
                         }
                         Pick::Copy => {
                             menu::copy(hwnd, &req.copy);
+                            if pending.is_none() {
+                                notice(&mut data, hwnd, "Tersalin");
+                            }
                             None
                         }
                         Pick::Delete => Some(Action::Delete { project_id: req.project_id, task_id: req.task_id }),
@@ -766,6 +839,83 @@ fn main() -> Result<()> {
             match action {
                 None
                 | Some(Action::Menu(_) | Action::Picked(..) | Action::Snooze { .. } | Action::Snoozed { .. }) => {}
+                Some(Action::SetStarred(ids)) => {
+                    data.set_starred(&ids);
+                    data_changed(&data, &mut list);
+                    let _ = tx.send(Cmd::SetStarred(ids));
+                    dirty = true;
+                }
+                Some(Action::ClearCompleted) => {
+                    let _ = tx.send(Cmd::ClearCompleted);
+                }
+                Some(Action::RetryFailed) => {
+                    let _ = tx.send(Cmd::RetryFailed);
+                }
+                Some(Action::DiscardFailed) => {
+                    let _ = tx.send(Cmd::DiscardFailed);
+                }
+                Some(Action::Login) => {
+                    let _ = tx.send(Cmd::Login);
+                }
+                Some(Action::ShowTask(id)) => {
+                    // finished tasks only show under "Selesai"
+                    let project = data.cache.tasks.iter().find(|t| t.id == id).map(|t| if t.completed { "completed".into() } else { t.project_id.clone() });
+                    if let Some(project) = project {
+                        if (data.active != "all" || project == "completed") && data.select_tab(&project) {
+                            for f in &mut list {
+                                f.tab_changed(&data);
+                            }
+                        }
+                        for f in &mut list {
+                            f.show_task(&id, &data);
+                        }
+                        dirty = true;
+                    }
+                }
+                Some(Action::OpenUrl(url)) => sync::open_url(&url),
+                Some(Action::DropCard { project_id, task_id }) => {
+                    let to = data.drop_hover.take().filter(|to| *to != project_id && data.cache.projects.iter().any(|p| &p.id == to));
+                    if let Some(to) = to {
+                        let _ = tx.send(Cmd::Move { project_id, task_id, to_project: to });
+                        hover = None;
+                    }
+                    dirty = true;
+                }
+                Some(Action::CreateProject(title)) => {
+                    let _ = tx.send(Cmd::CreateProject(title));
+                }
+                Some(Action::DeleteProject(id)) => {
+                    let _ = tx.send(Cmd::DeleteProject(id));
+                }
+                Some(Action::SetProjectColor { project_id, color }) => {
+                    data.set_color(&project_id, &color);
+                    data_changed(&data, &mut list);
+                    let _ = tx.send(Cmd::SetProjectColor { project_id, color });
+                    dirty = true;
+                }
+                Some(Action::SetDue { project_id, task_id, due }) => {
+                    set_due(&mut data, &mut list, project_id, task_id, due, &tx);
+                    hover = None;
+                    dirty = true;
+                }
+                Some(Action::PickDate { project_id, task_id, current }) => {
+                    for f in &mut list {
+                        f.open_date(project_id.clone(), task_id.clone(), current.clone(), at.0, at.1);
+                    }
+                    dirty = true;
+                }
+                Some(Action::OpenPalette) => {
+                    for f in &mut list {
+                        f.open_palette();
+                    }
+                    dirty = true;
+                }
+                Some(Action::CategoryMenu(project)) => {
+                    for f in &mut list {
+                        f.open_category(project.clone(), at.0, at.1);
+                    }
+                    dirty = true;
+                }
                 Some(Action::OpenSettings) => {
                     for f in &mut list {
                         f.open_settings();
@@ -820,6 +970,7 @@ fn main() -> Result<()> {
                         data.toast = Some(format!("Selesai: {title}"));
                         pending = Some(Pending { project_id, task_id, kind: Undoable::Done });
                         data.toast_ms = window::UNDO_DONE_MS;
+                        data.toast_undo = true;
                         window::undo_timer(hwnd, Some(window::UNDO_DONE_MS));
                     }
                 }
@@ -871,6 +1022,7 @@ fn main() -> Result<()> {
                     data.toast = Some(format!("Dihapus: {title}"));
                     pending = Some(Pending { project_id, task_id, kind: Undoable::Delete });
                     data.toast_ms = window::UNDO_DELETE_MS;
+                    data.toast_undo = true;
                     window::undo_timer(hwnd, Some(window::UNDO_DELETE_MS));
                     data_changed(&data, &mut list);
                     hover = None;
@@ -898,10 +1050,7 @@ fn main() -> Result<()> {
 
             if let Some((project_id, task_id, choice)) = snooze_choice {
                 let due = snooze::due_date(choice, &today());
-                lock_size(&mut data, &task_id, None, Some(due.as_deref()), &tx);
-                data.set_due(&task_id, due.clone());
-                data_changed(&data, &mut list);
-                let _ = tx.send(Cmd::SetDue { project_id, task_id, due });
+                set_due(&mut data, &mut list, project_id, task_id, due, &tx);
                 hover = None;
                 dirty = true;
             }
@@ -949,6 +1098,7 @@ fn main() -> Result<()> {
                     data_changed(&data, &mut list);
                 }
                 data.status = update.status;
+                data.needs_login = update.needs_login;
                 needs_login = update.needs_login;
                 dirty = true;
             }
@@ -961,6 +1111,15 @@ fn main() -> Result<()> {
         }
 
         // state the drawing depends on, whatever changed it
+        let edited = editing.as_ref().and_then(|e| match &e.target {
+            EditTarget::Title { task_id, .. } | EditTarget::Card { task_id, .. } => Some(task_id.clone()),
+            EditTarget::NewSubtask { parent_id, .. } => Some(parent_id.clone()),
+            _ => None,
+        });
+        if edited != data.editing_task {
+            data.editing_task = edited;
+            dirty = true;
+        }
         let dim = panel.behavior.focus_active(Instant::now());
         let pinned = panel.behavior.pinned();
         dirty |= dim != data.dim || pinned != data.pinned;
@@ -994,7 +1153,7 @@ fn main() -> Result<()> {
         // glide the height; the centred panel grows both ways
         if height.running() {
             data.panel_h = height.tick(Instant::now());
-            data.panel_y = ((data.win_h - data.panel_h) * 0.5 * place.scale).round() / place.scale;
+            data.panel_y = panel_top(&data, data.panel_h, place.scale);
             if !height.running() {
                 window::set_region(hwnd, &ui::region_rects(true, place.scale, data.panel_y, data.panel_h));
             }
@@ -1027,20 +1186,22 @@ fn main() -> Result<()> {
             // the height the content wants; frozen while a text box or a drag is pinned to it
             if panel.is_open() && !data.capture && editing.is_none() && dragging.is_none() {
                 if let Some(want) = list.iter().rev().find_map(|f| f.desired_height()) {
-                    let min = list.iter().map(|f| f.min_height()).fold(ui::MIN_H, f32::max).min(data.win_h);
-                    let want = want.ceil().clamp(min, data.win_h);
+                    // room left above and below for the curves that join the edge
+                    let tallest = data.win_h - 2.0 * ui::NOTCH_FILLET;
+                    let min = list.iter().map(|f| f.min_height()).fold(ui::MIN_H, f32::max).min(tallest);
+                    let want = want.ceil().clamp(min, tallest);
                     if (want - height.target()).abs() >= 4.0 {
                         let now = Instant::now();
                         let instant = fresh_open || !data.animate;
                         height.set(want, now, instant);
                         if instant {
                             data.panel_h = want;
-                            data.panel_y = ((data.win_h - want) * 0.5 * place.scale).round() / place.scale;
+                            data.panel_y = panel_top(&data, want, place.scale);
                             window::set_region(hwnd, &ui::region_rects(true, place.scale, data.panel_y, want));
                         } else {
                             // clip to the taller of both ends until the glide is done
                             let tall = want.max(data.panel_h);
-                            window::set_region(hwnd, &ui::region_rects(true, place.scale, (data.win_h - tall) * 0.5, tall));
+                            window::set_region(hwnd, &ui::region_rects(true, place.scale, panel_top(&data, tall, place.scale), tall));
                         }
                         dirty = true;
                     }
@@ -1058,10 +1219,14 @@ fn main() -> Result<()> {
             }
             if finished && !panel.is_open() {
                 window::set_region(hwnd, &ui::region_rects(false, place.scale, 0.0, data.panel_h));
+                paint::clear_cache();
+                icons::clear_cache();
                 gfx.trim();
             }
             if trim_after_draw {
                 trim_after_draw = false;
+                paint::clear_cache();
+                icons::clear_cache();
                 gfx.trim();
             }
         }

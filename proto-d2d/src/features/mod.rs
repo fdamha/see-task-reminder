@@ -17,7 +17,10 @@ use see_core::models::CardLayout;
 
 mod capture;
 mod cards;
+mod category;
 mod ctxmenu;
+mod datepicker;
+mod palette;
 mod focus;
 mod header;
 mod notch;
@@ -41,6 +44,9 @@ pub fn all() -> Vec<Box<dyn Feature>> {
         Box::new(capture::Capture::default()),
         // overlays last: they draw on top, and get keys and clicks first
         Box::new(settings::SettingsPage::default()),
+        Box::new(datepicker::DatePicker::default()),
+        Box::new(palette::Palette::default()),
+        Box::new(category::Category::default()),
         Box::new(ctxmenu::CtxMenu::default()),
     ]
 }
@@ -110,6 +116,27 @@ pub enum Action {
     SetLayout { tab: String, task_id: String, layout: Option<CardLayout> },
     /// Save the card order of the "Semua" tab (top-level task ids).
     SetOrder(Vec<String>),
+    /// New list of starred ("Fokus hari ini") task ids, at most 3.
+    SetStarred(Vec<String>),
+    /// Delete every completed task (the feature already asked for confirmation).
+    ClearCompleted,
+    RetryFailed,
+    DiscardFailed,
+    Login,
+    /// Switch to the task's category and scroll to its card.
+    ShowTask(String),
+    OpenUrl(String),
+    /// A card was released outside the list: `main` resolves the tab under the pointer.
+    DropCard { project_id: String, task_id: String },
+    CreateProject(String),
+    DeleteProject(String),
+    SetProjectColor { project_id: String, color: String },
+    SetDue { project_id: String, task_id: String, due: Option<String> },
+    /// Open the calendar for one task.
+    PickDate { project_id: String, task_id: String, current: Option<String> },
+    OpenPalette,
+    /// Category popover: `None` = new category, else colour and delete for that project.
+    CategoryMenu(Option<String>),
 }
 
 /// An entry of the card menu.
@@ -284,6 +311,38 @@ pub trait Feature {
 
     /// The panel just started opening.
     fn panel_opened(&mut self) {}
+
+    /// Scroll to and highlight one card (its tab is already selected).
+    fn show_task(&mut self, _task_id: &str, _data: &Shared) {}
+
+    /// Show the calendar near (x, y).
+    fn open_date(&mut self, _project_id: String, _task_id: String, _current: Option<String>, _x: f32, _y: f32) {}
+
+    fn open_palette(&mut self) {}
+
+    /// Show the category popover near (x, y); `None` = new category.
+    fn open_category(&mut self, _project_id: Option<String>, _x: f32, _y: f32) {}
+
+    /// Typed character while the panel has keyboard focus ('\u{8}' = Backspace).
+    /// `Some` consumes it.
+    fn char_input(&mut self, _c: char, _data: &Shared) -> Option<Option<Action>> {
+        None
+    }
+
+    /// The tab a hit of the tab strip stands for.
+    fn tab_of(&self, _hit: Hit, _data: &Shared) -> Option<String> {
+        None
+    }
+
+    /// The press-drag in progress is carrying a card.
+    fn carrying(&self) -> bool {
+        false
+    }
+
+    /// Start typing in the quick-add box.
+    fn focus_input(&mut self, _data: &Shared) -> Option<Action> {
+        None
+    }
 
     /// Show the card menu with its top-left near (x, y), window DIPs.
     fn open_menu(&mut self, _req: MenuRequest, _x: f32, _y: f32) {}
