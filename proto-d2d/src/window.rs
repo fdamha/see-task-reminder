@@ -48,6 +48,7 @@ const WATCH_TIMER: usize = 1;
 const FOCUS_TIMER: usize = 2;
 const DELETE_TIMER: usize = 3;
 const TIP_TIMER: usize = 4;
+const EXPIRE_TIMER: usize = 5;
 const TIP_DELAY_MS: u32 = 500;
 /// How long a delete / a check can be undone.
 pub const UNDO_DELETE_MS: u32 = 4000;
@@ -79,6 +80,8 @@ pub enum Event {
     EditDone { commit: bool, enter: bool },
     /// The quick-add draft text changed.
     EditChanged,
+    /// A key the quick-add box hands to its open category list.
+    SuggestKey(Key),
     /// A navigation key while the panel has focus.
     Key(Key),
     /// Ctrl+Z while the panel has focus.
@@ -87,6 +90,8 @@ pub enum Event {
     DeleteDue,
     /// The pointer rested on something long enough for its tooltip.
     TipDue,
+    /// Something shown for a limited time ran out.
+    Expired,
     /// Watch timer while the panel is open (auto-hide).
     Tick,
     /// Horizontal wheel/touchpad; positive = right.
@@ -282,6 +287,14 @@ pub fn undo_timer(hwnd: HWND, ms: Option<u32>) {
     }
 }
 
+/// (Re)arm the redraw that removes something shown for a limited time.
+pub fn expire_timer(hwnd: HWND, ms: u32) {
+    // SAFETY: hwnd is our window; timer id 5 is only used here.
+    unsafe {
+        SetTimer(Some(hwnd), EXPIRE_TIMER, ms, None);
+    }
+}
+
 /// (Re)start the tooltip delay, or cancel it.
 pub fn tip_timer(hwnd: HWND, on: bool) {
     // SAFETY: hwnd is our window; timer id 4 is only used here.
@@ -420,6 +433,13 @@ unsafe extern "system" fn wndproc(
                 FOCUS_TIMER => Event::FocusPoll,
                 DELETE_TIMER => Event::DeleteDue,
                 TIP_TIMER => Event::TipDue,
+                EXPIRE_TIMER => {
+                    // SAFETY: one-shot; hwnd is this window.
+                    unsafe {
+                        let _ = KillTimer(Some(hwnd), EXPIRE_TIMER);
+                    }
+                    Event::Expired
+                }
                 _ => Event::Tick,
             });
             LRESULT(0)
@@ -476,7 +496,10 @@ unsafe extern "system" fn wndproc(
             LRESULT(0)
         }
         WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => {
-            push_event(hwnd, Event::Escape);
+            // a held Esc that closed the text box must not go on to close the panel
+            if lparam.0 & (1 << 30) == 0 {
+                push_event(hwnd, Event::Escape);
+            }
             LRESULT(0)
         }
         WM_CHAR => {

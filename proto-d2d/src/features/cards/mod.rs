@@ -6,7 +6,7 @@ mod view;
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::mem::ManuallyDrop;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows::core::{Interface, Result};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D1_GRADIENT_STOP};
@@ -439,6 +439,11 @@ impl Cards {
     fn selected_index(&self) -> Option<usize> {
         let id = self.selected.as_deref()?;
         self.cards.iter().position(|c| c.id == id)
+    }
+
+    /// A card that is not saved yet (temporary id); its controls ignore input until sync.
+    fn unsaved(&self, idx: usize) -> bool {
+        self.cards.get(idx).is_some_and(|c| c.id.starts_with("tmp-add-"))
     }
 
     fn scroll_into_view(&mut self, rect: [f32; 4]) {
@@ -1429,6 +1434,7 @@ impl Feature for Cards {
     }
 
     fn panel_opened(&mut self) {
+        self.arranging = false;
         self.drag = None;
         self.confirm_clear = None;
         self.all_done_start = None;
@@ -1477,11 +1483,10 @@ impl Feature for Cards {
             && self
                 .skeleton_since
                 .is_some_and(|s| now.saturating_duration_since(s).as_secs_f32() < SKELETON_MAX_SECS);
-        // `draw` drops expired rings, clear confirmation and parent chip, so these end
+        // `draw` drops expired rings, so these end; a still question or chip waits for `expires`
         self.scroll.moving()
             || !self.rings.is_empty()
-            || self.confirm_clear.is_some()
-            || self.prompt_parent.is_some()
+            || (self.animate && self.prompt_parent.as_ref().is_some_and(|(_, s)| now.saturating_duration_since(*s).as_secs_f32() < CHIP_FADE_SECS))
             || all_done_active
             || ring_pop_active
             || skeleton_active
@@ -1492,6 +1497,14 @@ impl Feature for Cards {
                 .anims
                 .values()
                 .any(|a| now.saturating_duration_since(a.start).as_secs_f32() < ANIM_SECS)
+    }
+
+    fn expires(&self) -> Option<Instant> {
+        let now = Instant::now();
+        let confirm = self.confirm_clear.map(|s| s + Duration::from_secs_f32(CONFIRM_SECS));
+        let chip = self.prompt_parent.as_ref().map(|(_, s)| *s + Duration::from_secs_f32(CHIP_SHOW_SECS));
+        // past ones are gone at the next draw; reporting them would re-arm the timer forever
+        confirm.into_iter().chain(chip).filter(|&at| at > now).min()
     }
 
     fn start_arrange(&mut self) {
@@ -1520,7 +1533,7 @@ impl Feature for Cards {
         let Some(card) = self.cards.get(hit.a) else {
             return false;
         };
-        if card.done {
+        if card.done || card.id.starts_with("tmp-add-") {
             return false;
         }
         let Some(&rect) = self.card_rects.get(hit.a) else {
@@ -2382,6 +2395,10 @@ impl Feature for Cards {
             self.drag = None;
             return None;
         }
+        // an unsaved card has no temporary id the app can act on yet
+        if hit.kind != HIT_CLEAR && self.unsaved(hit.a) {
+            return None;
+        }
         if self.arranging {
             if hit.kind == HIT_SIZE {
                 let c = self.cards.get(hit.a)?;
@@ -2516,7 +2533,7 @@ impl Feature for Cards {
 
     fn context(&mut self, hit: Hit, data: &Shared) -> Option<Action> {
         // the clear button belongs to no card
-        if self.arranging || hit.kind == HIT_CLEAR {
+        if self.arranging || hit.kind == HIT_CLEAR || self.unsaved(hit.a) {
             return None;
         }
         let c = self.cards.get(hit.a)?;
@@ -2560,6 +2577,9 @@ impl Feature for Cards {
                 }
                 _ => Some(None),
             };
+        }
+        if matches!(key, Key::Space | Key::Enter | Key::Delete) && self.selected_index().is_some_and(|i| self.unsaved(i)) {
+            return Some(None);
         }
         match key {
             Key::Escape if self.carrying() => {

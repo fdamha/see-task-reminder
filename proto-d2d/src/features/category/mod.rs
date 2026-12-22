@@ -79,8 +79,9 @@ pub struct Category {
 
 impl Category {
     fn items(&self) -> Vec<Item> {
+        // Buat first: Tab and arrows land on it before Batal, so Enter never discards the name by accident
         if self.project.is_none() {
-            return vec![Item::Cancel, Item::Create];
+            return vec![Item::Create, Item::Cancel];
         }
         let mut out: Vec<Item> = (0..COLOR_IDS.len()).map(Item::Color).collect();
         if self.armed.is_some() {
@@ -324,6 +325,8 @@ impl Feature for Category {
             return None;
         }
         if self.project.is_none() {
+            // typing returns focus to the field, so the next Enter creates instead of pressing a stale button
+            self.focus = None;
             if c == '\u{8}' {
                 self.name.pop();
             } else if !c.is_control() && self.name.chars().count() < MAX_NAME {

@@ -59,8 +59,7 @@ pub fn region_rects(open: bool, scale: f32, panel_y: f32, panel_h: f32) -> Vec<R
     }
     let ear = |top: f32| px_rect(WIN_W - NOTCH_FILLET, top, WIN_W, top + NOTCH_FILLET, scale);
     vec![
-        // 2 DIPs extra on the left for the ~2% open spring overshoot (left ≈ 9.1 vs PANEL_X - BOUNCE = 10.0).
-        px_rect((PANEL_X - BOUNCE - 2.0).max(0.0), panel_y, WIN_W, panel_y + panel_h, scale),
+        px_rect(PANEL_X, panel_y, WIN_W, panel_y + panel_h, scale),
         ear(panel_y - NOTCH_FILLET),
         ear(panel_y + panel_h),
     ]

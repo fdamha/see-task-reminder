@@ -1,11 +1,15 @@
 //! Data every feature reads. Features never call each other; they meet here.
 
 use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use see_core::models::{AppCache, CardLayout, TaskItem};
 use crate::features::NewTask;
 
 use crate::settings::Settings;
+
+/// How long an optimistic check/snooze survives a stale cache before reverting on failure.
+const PENDING_TTL: Duration = Duration::from_secs(10);
 
 pub const COLOR_IDS: [&str; 6] = ["amber", "blue", "coral", "plum", "sage", "teal"];
 pub const COLOR_HEX: [u32; 6] = [0xf4d18c, 0xb7d4f6, 0xf3b9aa, 0xf4bdd3, 0xd9e3ac, 0xa7e3d6];
@@ -89,6 +93,9 @@ pub struct Shared {
     pub settled: Vec<String>,
     /// The quick-add text box is open, so an empty report does not mean the user left it.
     pub drafting: bool,
+    /// Local check/snooze edits waiting for the worker to confirm, with expiry.
+    pending_done: HashMap<String, (bool, Instant)>,
+    pending_due: HashMap<String, (Option<String>, Instant)>,
 }
 
 impl Shared {
@@ -128,6 +135,8 @@ impl Shared {
             added: 0,
             settled: Vec::new(),
             drafting: false,
+            pending_done: HashMap::new(),
+            pending_due: HashMap::new(),
         }
     }
 
@@ -149,14 +158,25 @@ impl Shared {
         self.refresh();
     }
 
-    /// The write was refused: take the stand-ins away.
+    /// The write was refused: take the oldest stand-in away.
+    // shortcut: `app.rs` calls this without `raw`, so exact matching needs `raw` passed in.
     pub fn drop_pending(&mut self) {
-        let adding = std::mem::take(&mut self.adding);
-        self.source.tasks.retain(|t| !adding.iter().any(|a| a.id == t.id));
-        self.refresh();
+        if !self.adding.is_empty() {
+            let a = self.adding.remove(0);
+            self.source.tasks.retain(|t| t.id != a.id);
+            self.refresh();
+        }
+    }
+
+    /// A write failed or was refused: the worker's copy wins again.
+    pub fn forget_pending(&mut self) {
+        self.pending_done.clear();
+        self.pending_due.clear();
     }
 
     pub fn set_data(&mut self, cache: &AppCache, today: &str) {
+        // only the stand-ins replaced by this very update skip their entrance
+        self.settled.clear();
         let mut fresh: Vec<&TaskItem> = cache.tasks.iter().filter(|t| !self.source.tasks.iter().any(|o| o.id == t.id)).collect();
         let settled = &mut self.settled;
         self.adding.retain(|a| {
@@ -180,10 +200,42 @@ impl Shared {
                     })
                 })
                 .map(|t| t.id.clone())
-                .filter(|id| !self.settled.contains(id))
+                .filter(|id| {
+                    !self.settled.contains(id)
+                        && !self.pending_done.contains_key(id)
+                        && !self.pending_due.contains_key(id)
+                })
                 .collect()
         };
         self.source = cache.clone();
+        // Keep optimistic check/snooze across a sync that started before the click.
+        let now = Instant::now();
+        self.pending_done.retain(|id, (want, until)| {
+            if now >= *until {
+                return false;
+            }
+            let Some(t) = self.source.tasks.iter_mut().find(|t| &t.id == id) else {
+                return false;
+            };
+            if t.completed == *want {
+                return false;
+            }
+            t.completed = *want;
+            true
+        });
+        self.pending_due.retain(|id, (want, until)| {
+            if now >= *until {
+                return false;
+            }
+            let Some(t) = self.source.tasks.iter_mut().find(|t| &t.id == id) else {
+                return false;
+            };
+            if t.due_date == *want {
+                return false;
+            }
+            t.due_date = want.clone();
+            true
+        });
         self.source.tasks.extend(self.adding.iter().cloned());
         self.hidden.retain(|id| cache.tasks.iter().any(|t| &t.id == id));
         self.today = today.to_owned();
@@ -213,6 +265,7 @@ impl Shared {
     }
 
     pub fn set_due(&mut self, task_id: &str, due: Option<String>) {
+        self.pending_due.insert(task_id.to_owned(), (due.clone(), Instant::now() + PENDING_TTL));
         for c in [&mut self.source, &mut self.cache] {
             if let Some(t) = c.tasks.iter_mut().find(|t| t.id == task_id) {
                 t.due_date = due.clone();
@@ -328,6 +381,9 @@ impl Shared {
 
     /// Stats are refreshed by the next sync, not here.
     pub fn apply(&mut self, change: &TaskChange) {
+        if let Some(done) = change.done {
+            self.pending_done.insert(change.task_id.clone(), (done, Instant::now() + PENDING_TTL));
+        }
         for c in [&mut self.source, &mut self.cache] {
             if let Some(t) = c.tasks.iter_mut().find(|t| t.id == change.task_id) {
                 if let Some(done) = change.done {
@@ -479,5 +535,46 @@ mod tests {
         d.set_data(&AppCache::default(), "2026-12-20");
         d.set_data(&cache, "2026-12-20");
         assert_eq!(d.cache.tasks.len(), 2);
+    }
+
+    #[test]
+    fn pending_done_and_due_survive_stale_sync() {
+        let mut cache = AppCache::default();
+        cache.tasks = vec![task("t1", None, Some("2026-12-20"), None)];
+        let mut d = Shared::new(700.0);
+        d.set_data(&cache, "2026-12-20");
+        d.apply(&TaskChange { task_id: "t1".into(), done: Some(true), title: None });
+        d.set_due("t1", Some("2026-12-22".into()));
+        d.set_data(&cache, "2026-12-20");
+        assert!(d.cache.tasks[0].completed);
+        assert_eq!(d.cache.tasks[0].due_date.as_deref(), Some("2026-12-22"));
+        assert!(d.changed.is_empty());
+        // matching cache clears the overrides
+        let mut confirmed = cache.clone();
+        confirmed.tasks[0].completed = true;
+        confirmed.tasks[0].due_date = Some("2026-12-22".into());
+        d.set_data(&confirmed, "2026-12-20");
+        assert!(d.pending_done.is_empty());
+        assert!(d.pending_due.is_empty());
+    }
+
+    #[test]
+    fn drop_pending_removes_only_oldest_stand_in() {
+        let mut d = Shared::new(600.0);
+        d.set_data(&AppCache::default(), "2026-01-01");
+        let mk = |title: &str| NewTask {
+            project_id: "p".into(),
+            title: title.into(),
+            notes: None,
+            due: None,
+            subtasks: Vec::new(),
+            raw: title.into(),
+            starred: false,
+        };
+        d.add_pending(&mk("Satu"));
+        d.add_pending(&mk("Dua"));
+        d.drop_pending();
+        assert_eq!(d.cache.tasks.len(), 1);
+        assert_eq!(d.cache.tasks[0].title, "Dua");
     }
 }

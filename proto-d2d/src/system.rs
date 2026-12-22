@@ -203,6 +203,23 @@ pub fn take_focus(hwnd: HWND) -> HWND {
     prev
 }
 
+pub fn in_front(hwnd: HWND) -> bool {
+    // SAFETY: reading the foreground window has no preconditions.
+    unsafe { GetForegroundWindow() == hwnd }
+}
+
+static HANDED_BACK: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// Note that we are about to give focus away ourselves.
+pub fn handing_back() {
+    *HANDED_BACK.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+}
+
+/// True once after our own hand-back: that loss of focus is not the user leaving the panel.
+pub fn blur_is_ours() -> bool {
+    HANDED_BACK.lock().unwrap_or_else(|e| e.into_inner()).take().is_some_and(|t| t.elapsed().as_millis() < 500)
+}
+
 pub fn restore_focus(hwnd: HWND, prev: HWND) {
     if prev.0.is_null() || prev == hwnd {
         return;
@@ -210,6 +227,7 @@ pub fn restore_focus(hwnd: HWND, prev: HWND) {
     // SAFETY: GetForegroundWindow, IsWindow, and SetForegroundWindow accept valid or null HWNDs.
     unsafe {
         if GetForegroundWindow() == hwnd && IsWindow(Some(prev)).as_bool() {
+            handing_back();
             let _ = SetForegroundWindow(prev);
         }
     }

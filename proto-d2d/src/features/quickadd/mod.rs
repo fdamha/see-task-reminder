@@ -1,6 +1,8 @@
 //! Bottom quick-add bar, one row: mode toggle, input preview and pills inside one box. The editor
 //! (which grows upward) only spans the text area between them.
 
+use std::collections::VecDeque;
+
 use crate::parse;
 
 use windows::core::Result;
@@ -11,7 +13,7 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 
 use crate::data::Shared;
-use crate::features::{Action, EditRequest, EditTarget, Face, Feature, Frame, Hit, NewTask};
+use crate::features::{Action, EditRequest, EditTarget, Face, Feature, Frame, Hit, Key, NewTask};
 use crate::icons::{self, Icon};
 use crate::paint::{draw_text, measure_text, rect_f, rgba, rrect, CARD_R, GAP};
 
@@ -63,6 +65,12 @@ pub struct QuickAdd {
     text_rect: [f32; 4],
     /// The editor is open, so the placeholder must stay under it.
     editing: bool,
+    /// Highlighted row of the category list.
+    selected: usize,
+    /// Esc closed the list; it stays closed until the text changes.
+    list_closed: bool,
+    /// Rejected drafts waiting for an empty box.
+    rejected: VecDeque<String>,
 }
 
 fn normalize_newlines(s: &str) -> String {
@@ -99,6 +107,11 @@ fn title_matches(title: &str, query: &str) -> bool {
     let query = query.to_lowercase();
     let compact: String = lower.split_whitespace().collect();
     lower.contains(&query) || compact.contains(&query)
+}
+
+/// Next highlighted row, wrapping around.
+fn step(selected: usize, len: usize, down: bool) -> usize {
+    (selected + if down { 1 } else { len - 1 }) % len
 }
 
 fn alloc_pill_widths(desired: &[f32], max_total: f32, gap: f32) -> Vec<f32> {
@@ -303,7 +316,7 @@ impl QuickAdd {
 
     /// Project indexes to offer while the draft ends with "#...".
     fn suggestions(&self, data: &Shared) -> Vec<usize> {
-        let Some(token) = hash_token(&self.draft).filter(|_| self.editing) else {
+        let Some(token) = hash_token(&self.draft).filter(|_| self.editing && !self.list_closed) else {
             return Vec::new();
         };
         if self.picked.as_ref().is_some_and(|(picked, _)| picked == token) {
@@ -316,6 +329,7 @@ impl QuickAdd {
 
     fn edit_request(&mut self, data: &Shared) -> Action {
         self.editing = true;
+        self.list_closed = false;
         let color = self
             .target_project_index(data)
             .map_or(DEFAULT_FILL, |i| Self::project_color(data, &data.cache.projects[i].id));
@@ -373,7 +387,7 @@ impl Feature for QuickAdd {
                 let cy = y0 + ROW_H * 0.5;
                 // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
                 unsafe {
-                    if hov == Some((HIT_SUGGEST, idx, 0)) {
+                    if row == self.selected || hov == Some((HIT_SUGGEST, idx, 0)) {
                         f.brush.SetColor(&rgba(t.surface_hover, 1.0));
                         f.dc.FillRoundedRectangle(&rrect(rx0, y0, rx1, y0 + ROW_H, 8.0), &f.brush);
                     }
@@ -619,10 +633,20 @@ impl Feature for QuickAdd {
         // Closing an editor that was already empty (or Enter) ends editing. Deleting everything
         // while typing keeps it.
         self.editing = !submit && (data.drafting || (self.editing && (!normalized.is_empty() || !self.draft.is_empty())));
+        // key releases report unchanged text too; only real typing resets the list
+        if self.draft != normalized {
+            self.selected = 0;
+            self.list_closed = false;
+        }
         self.draft = normalized.clone();
         self.sync_dismissals(data);
 
         if !submit {
+            if !data.drafting && self.draft.is_empty() {
+                if let Some(next) = self.rejected.pop_front() {
+                    self.draft = next;
+                }
+            }
             return None;
         }
 
@@ -680,9 +704,37 @@ impl Feature for QuickAdd {
         }
     }
 
+    fn suggesting(&self, data: &Shared) -> bool {
+        !self.suggestions(data).is_empty()
+    }
+
+    fn suggest_key(&mut self, key: Key, data: &Shared) {
+        let matches = self.suggestions(data);
+        if matches.is_empty() {
+            return;
+        }
+        // a sync may have shortened the list
+        let selected = self.selected.min(matches.len() - 1);
+        match key {
+            Key::Up | Key::Down => self.selected = step(selected, matches.len(), key == Key::Down),
+            Key::Enter => {
+                let hit = Hit { owner: 0, kind: HIT_SUGGEST, a: matches[selected], b: 0 };
+                self.click(hit, [0.0; 4], data);
+            }
+            Key::Escape => self.list_closed = true,
+            _ => {}
+        }
+    }
+
+    fn keeps_editor(&self, hit: Hit) -> bool {
+        hit.kind == HIT_SUGGEST
+    }
+
     fn draft_rejected(&mut self, raw: &str) {
         if self.draft.is_empty() {
             self.draft = raw.to_owned();
+        } else {
+            self.rejected.push_back(raw.to_owned());
         }
     }
 }
@@ -713,9 +765,34 @@ mod tests {
     }
 
     #[test]
+    fn highlight_wraps_around() {
+        assert_eq!(step(0, 3, true), 1);
+        assert_eq!(step(2, 3, true), 0);
+        assert_eq!(step(0, 3, false), 2);
+        assert_eq!(step(0, 1, false), 0);
+    }
+
+    #[test]
     fn pills_stay_in_area_and_fokus_keeps_its_width() {
         let w = fit_pills(&[96.0, 90.0, 50.0], true);
         assert_eq!(w[2], 50.0);
         assert!(w.iter().sum::<f32>() + 2.0 * GAP <= PILL_AREA);
+    }
+
+    #[test]
+    fn rejected_drafts_wait_in_queue_until_empty() {
+        let mut qa = QuickAdd::default();
+        qa.draft = "sedang ketik".into();
+        qa.draft_rejected("gagal 1");
+        qa.draft_rejected("gagal 2");
+        assert_eq!(qa.draft, "sedang ketik");
+        // sending keeps them queued; closing an empty box brings them back in order
+        let data = Shared::new(600.0);
+        for want in ["gagal 1", "gagal 2"] {
+            qa.clear_draft();
+            assert!(qa.draft.is_empty());
+            qa.draft("", false, &data);
+            assert_eq!(qa.draft, want);
+        }
     }
 }

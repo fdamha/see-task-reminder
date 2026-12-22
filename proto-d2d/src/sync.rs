@@ -225,7 +225,7 @@ fn worker_loop(
                 ));
                 if res.is_err() {
                     needs_login = compute_needs_login(last_cache.as_ref());
-                    if !send_update(last_cache.clone(), "Gagal tambah subtask".into(), needs_login, Some(title)) {
+                    if !send_update(last_cache.clone(), "Gagal tambah subtask".into(), needs_login, None) {
                         return;
                     }
                 } else if !handle_write_result(res, &mut last_cache, &mut needs_login, &send) {
@@ -372,8 +372,9 @@ fn worker_loop(
             }
             Ok(Cmd::SetLayout { tab, task_id, layout }) => {
                 if guard_old_app(&mut last_cache, &mut needs_login, &send) {
-                    if let Ok(c) = storage::set_card_layout(tab, task_id, layout) {
-                        last_cache = Some(c);
+                    let res = storage::set_card_layout(tab, task_id, layout).map(local);
+                    if !report(res, "Gagal simpan ukuran", &mut last_cache, &mut needs_login, &send) {
+                        return;
                     }
                 }
             }
@@ -385,16 +386,25 @@ fn worker_loop(
                 }
             }
             Ok(Cmd::SetTheme(mode)) => {
-                if guard_old_app(&mut last_cache, &mut needs_login, &send) && storage::save_theme_mode(&mode).is_ok() {
-                    if let Some(c) = last_cache.as_mut() {
-                        c.theme_mode = mode;
+                if guard_old_app(&mut last_cache, &mut needs_login, &send) {
+                    let res = storage::save_theme_mode(&mode).and_then(|_| {
+                        if let Some(c) = last_cache.as_mut() {
+                            c.theme_mode = mode;
+                            Ok(local(c.clone()))
+                        } else {
+                            storage::load_cache().map(local)
+                        }
+                    });
+                    if !report(res, "Gagal simpan tema", &mut last_cache, &mut needs_login, &send) {
+                        return;
                     }
                 }
             }
             Ok(Cmd::SetOrder(order)) => {
                 if guard_old_app(&mut last_cache, &mut needs_login, &send) {
-                    if let Ok(c) = storage::set_bento_layout_state(None, None, Some(order)) {
-                        last_cache = Some(c);
+                    let res = storage::set_bento_layout_state(None, None, Some(order)).map(local);
+                    if !report(res, "Gagal simpan urutan", &mut last_cache, &mut needs_login, &send) {
+                        return;
                     }
                 }
             }
@@ -510,7 +520,7 @@ fn run_sync(
         return true;
     }
     if !send(
-        last_cache.clone(),
+        None,
         format_status(false, true, false, false, 0, 0),
         *needs_login,
     ) {
@@ -540,7 +550,7 @@ fn run_sync(
                 queue_len(last_cache.as_ref()),
                 failed_len(last_cache.as_ref()),
             );
-            send(last_cache.clone(), status, *needs_login)
+            send(None, status, *needs_login)
         }
     }
 }

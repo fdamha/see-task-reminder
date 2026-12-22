@@ -53,6 +53,8 @@ struct SubtaskEditor {
     color: u32,
     display: bool,
     size: f32,
+    /// lowest screen y the box may reach: the panel's bottom
+    floor: i32,
 }
 
 struct Editing {
@@ -96,8 +98,9 @@ enum Undoable {
 
 /// The undo window is over (or another action came): write what was held back.
 fn commit_pending(pending: &mut Option<Pending>, data: &mut Shared, hwnd: HWND, tx: &Sender<Cmd>) {
-    window::undo_timer(hwnd, None);
+    // no pending action: the running timer belongs to a notice, leave it
     let Some(p) = pending.take() else { return };
+    window::undo_timer(hwnd, None);
     data.toast = None;
     if p.kind == Undoable::Delete {
         let _ = tx.send(Cmd::Delete { project_id: p.project_id, task_id: p.task_id });
@@ -160,6 +163,7 @@ fn finish_edit(
     let Some(e) = editing.take() else { return false };
     let text = e.editor.text();
     let prev_fg = e.editor.prev_fg();
+    e.editor.retire();
     *closing = Some(e.editor);
     data.drafting = false;
     match e.target {
@@ -178,10 +182,14 @@ fn finish_edit(
             }
         }
         EditTarget::Capture => {
-            for f in list.iter_mut().filter(|f| f.capture()) {
-                if let Some(Action::Add(task)) = f.draft(&text, commit && enter, data) {
-                    let _ = tx.send(Cmd::Create(task));
-                }
+            let sent = list.iter_mut().filter(|f| f.capture()).find_map(|f| match f.draft(&text, commit && enter, data) {
+                Some(Action::Add(task)) => Some(task),
+                _ => None,
+            });
+            if let Some(task) = sent {
+                data.add_pending(&task);
+                data_changed(data, list);
+                let _ = tx.send(Cmd::Create(task));
             }
         }
         EditTarget::Title { project_id, task_id } => {
@@ -218,7 +226,7 @@ fn finish_edit(
                     title: title.to_owned(),
                 });
                 if let Some(mut next) = e.next_box {
-                    let step = (SUBTASK_ROW_STEP * scale).round() as i32;
+                    let step = ((SUBTASK_ROW_STEP * scale).round() as i32).min((next.floor - next.rect.bottom).max(0));
                     next.rect.top += step;
                     next.rect.bottom += step;
                     if let Ok(mut editor) = editor::Editor::open(
@@ -254,6 +262,7 @@ struct Panel {
     /// Foreground window to give the keyboard back to.
     prev_focus: Option<HWND>,
     tx: Sender<Cmd>,
+    needs_login: bool,
 }
 
 impl Panel {
@@ -384,7 +393,7 @@ fn main() -> Result<()> {
     height.reset(data.panel_h);
     window::set_region(hwnd, &ui::region_rects(false, place.scale, 0.0, data.win_h));
     window::show(hwnd);
-    let mut panel = Panel { hwnd, anim: anim::Anim::new(), behavior: Behavior::new(), prev_focus: None, tx: tx.clone() };
+    let mut panel = Panel { hwnd, anim: anim::Anim::new(), behavior: Behavior::new(), prev_focus: None, tx: tx.clone(), needs_login: false };
     panel.anim.set_enabled(data.animate);
     // a taken hotkey is not fatal: notch and tray still work
     let _ = system::register_hotkey(hwnd);
@@ -407,14 +416,13 @@ fn main() -> Result<()> {
         hover_since: Instant::now(),
         settle: false,
         dirty: true,
-        needs_login: false,
         capture_text: String::new(),
         capture_prev: HWND::default(),
         pressed: None,
         dragging: None,
+        held: Vec::new(),
         pending: None,
         closing: None,
-        blur_is_ours: None,
         editing: None,
         pointer: None,
         hits: Vec::new(),

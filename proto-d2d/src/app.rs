@@ -18,7 +18,6 @@ pub(crate) struct App {
     pub hover_since: Instant,
     pub settle: bool,
     pub dirty: bool,
-    pub needs_login: bool,
     /// last text of the capture editor, to reopen it after a click on the bar
     pub capture_text: String,
     /// window that had the keyboard before the capture bar
@@ -26,9 +25,10 @@ pub(crate) struct App {
     pub pressed: Option<(Hit, [f32; 4])>,
     /// feature that owns the pressed-and-dragged pointer
     pub dragging: Option<usize>,
+    /// sync updates waiting for the card editor to close
+    pub held: Vec<sync::Update>,
     pub pending: Option<Pending>,
     pub closing: Option<editor::Editor>,
-    pub blur_is_ours: Option<Instant>,
     /// open editor and the row it edits
     pub editing: Option<Editing>,
     pub pointer: Option<(i32, i32)>,
@@ -99,12 +99,20 @@ impl App {
         }
         // the bar has no open animation: it is fully there
         let shown = if self.data.capture { 1.0 } else { self.value };
+        // a pick from the category list belongs to the box being typed in
+        let picking = matches!(event, window::Event::Click { x, y }
+            if self.data.drafting && hit_at(&self.hits, (x, y), shown, self.place.scale).is_some_and(|(h, _)| self.list[h.owner].keeps_editor(h)));
+        let drafting = self.data.drafting;
         // anything that moves or re-targets the panel ends the edit first
-        if matches!(
+        // the wheel only scrolls: it leaves the quick-add box alone
+        let scrolling = drafting && matches!(event, window::Event::Wheel { .. });
+        if !picking && !scrolling && matches!(
             event,
             window::Event::Click { .. }
                 | window::Event::RClick { .. }
                 | window::Event::Toggle
+                | window::Event::Hotkey
+                | window::Event::Tray(_)
                 | window::Event::Wheel { .. }
                 | window::Event::Key(_)
                 | window::Event::Char(_)
@@ -114,18 +122,50 @@ impl App {
             if let Some(t) = typed {
                 self.capture_text = t;
             }
-            let ended = self.finish_edit(true, false);
-            self.dirty |= ended;
-            // the box hands focus back to the other app; that is not the user leaving the panel
-            if ended && matches!(event, window::Event::Click { .. } | window::Event::Wheel { .. }) {
-                self.blur_is_ours = Some(Instant::now());
+            self.dirty |= self.finish_edit(true, false);
+        }
+        // closing the panel: the box must not hand the keyboard back to the panel itself
+        if matches!(event, window::Event::Toggle | window::Event::Hotkey | window::Event::Tray(tray::TrayClick::Left)) && self.panel.is_open() {
+            if let (Some(c), Some(prev)) = (self.closing.as_mut(), self.panel.prev_focus) {
+                if c.prev_fg() == self.hwnd {
+                    c.set_prev_fg(prev);
+                }
             }
         }
         // what a click or key asked for, carried out after the match
         let mut action: Option<Action> = None;
         match event {
             window::Event::Press { x, y } => self.on_press(x, y, shown),
-            window::Event::Click { x, y } => action = self.on_click(x, y, shown),
+            window::Event::Click { x, y } => {
+                action = self.on_click(x, y, shown);
+                // a chip or button of quick add closed its own box: open it again
+                // (only quick add answers `focus_input`)
+                let mut reopened = false;
+                if drafting && self.editing.is_none() {
+                    if action.is_none() {
+                        if let Some((hit, _)) = hit_at(&self.hits, (x, y), shown, self.place.scale) {
+                            action = self.list[hit.owner].focus_input(&self.data);
+                        }
+                    }
+                    if matches!(&action, Some(Action::Edit(r)) if matches!(r.target, EditTarget::Draft)) {
+                        // opened here so the caret can be put back after the text
+                        self.perform(action.take(), (0.0, 0.0), None)?;
+                        reopened = true;
+                    }
+                }
+                if let Some(e) = self.editing.as_ref().filter(|_| picking || reopened) {
+                    e.editor.caret_end();
+                }
+            }
+            window::Event::SuggestKey(key) => {
+                for f in &mut self.list {
+                    f.suggest_key(key, &self.data);
+                }
+                if let Some(e) = self.editing.as_ref().filter(|_| key == features::Key::Enter) {
+                    e.editor.caret_end();
+                }
+                self.dirty = true;
+            }
             window::Event::Capture => {
                 if self.data.capture {
                     close_capture = true;
@@ -177,7 +217,9 @@ impl App {
                 self.data.tooltip = self.hover.is_some();
                 self.dirty = true;
             }
+            window::Event::Expired => self.dirty = true,
             window::Event::DeleteDue => {
+                window::undo_timer(self.hwnd, None);
                 self.commit_pending();
                 self.data.toast = None;
                 self.dirty = true;
@@ -216,12 +258,13 @@ impl App {
             window::Event::Escape => {}
             // a click on the tray icon is left to the tray handler, or it would reopen at once
             window::Event::Deactivate if self.data.capture => close_capture = self.editing.is_none(),
-            window::Event::Deactivate if self.blur_is_ours.take().is_some_and(|t| t.elapsed() < Duration::from_millis(500)) => {}
+            window::Event::Deactivate if system::blur_is_ours() => {}
             // a menu or the settings page does not survive the window losing focus
             window::Event::Deactivate if self.list.iter().any(|f| f.modal()) => {
                 self.list.iter_mut().for_each(|f| f.dismiss());
                 self.modal_prev = None;
-                if self.panel.behavior.close_on_blur(self.editing.is_some()) && !system::taskbar_under_cursor() {
+                // asked after dismiss: only what outlives the overlay (arrange mode) still holds
+                if self.panel.behavior.close_on_blur(self.editing.is_some() || self.list.iter().any(|f| f.holds_open())) && !system::taskbar_under_cursor() {
                     self.panel.close(false);
                 }
                 self.dirty = true;
@@ -236,7 +279,7 @@ impl App {
             window::Event::Tick if self.panel.is_open() => {
                 let (inside, down) = window::pointer_state(self.hwnd, panel_span(&self.data, self.place.scale));
                 let down = down && !system::taskbar_under_cursor();
-                let held = self.editing.is_some() || self.list.iter().any(|f| f.holds_open());
+                let held = self.editing.is_some() || self.dragging.is_some() || self.list.iter().any(|f| f.holds_open());
                 if self.panel.behavior.tick(Instant::now(), inside, down, held) {
                     self.finish_edit(true, false);
                     self.panel.close(inside || !down);
@@ -307,6 +350,15 @@ impl App {
             // handled below
             window::Event::Data => {}
             window::Event::EditDone { commit, enter } => {
+                // Esc: the keyboard stays in the panel, the next Esc closes it and returns to the app
+                if !commit && self.panel.is_open() && !self.data.capture {
+                    if let Some(e) = self.editing.as_mut() {
+                        if e.editor.prev_fg() != self.hwnd {
+                            self.panel.prev_focus = Some(e.editor.prev_fg());
+                        }
+                        e.editor.set_prev_fg(self.hwnd);
+                    }
+                }
                 self.dirty |= self.finish_edit(commit, enter);
                 // Enter and Esc end the capture; a blur only when the pointer left the bar
                 close_capture = self.data.capture && (enter || !commit || !window::pointer_state(self.hwnd, panel_span(&self.data, self.place.scale)).0);
@@ -331,7 +383,10 @@ impl App {
 
         let modal = self.list.iter().any(|f| f.modal());
         if modal && self.modal_prev.is_none() {
-            self.modal_prev = Some(system::take_focus(self.hwnd));
+            // a panel that already had the keyboard keeps it after the overlay
+            let had = system::in_front(self.hwnd) || self.closing.as_ref().is_some_and(|c| c.prev_fg() == self.hwnd);
+            let prev = system::take_focus(self.hwnd);
+            self.modal_prev = Some(if had { self.hwnd } else { prev });
         } else if !modal {
             if let Some(prev) = self.modal_prev.take() {
                 system::restore_focus(self.hwnd, prev);
@@ -347,6 +402,10 @@ impl App {
             system::restore_focus(self.hwnd, self.capture_prev);
             self.dirty = true;
         }
+        // the box must know before the next key whether the list takes it
+        if let Some(e) = self.editing.as_ref().filter(|e| matches!(e.target, EditTarget::Draft)) {
+            e.editor.set_suggesting(self.list.iter().any(|f| f.suggesting(&self.data)));
+        }
         Ok(())
     }
 
@@ -355,7 +414,8 @@ impl App {
             self.grab = window::cursor_ratio().map(|(cy, _)| (Instant::now(), cy, false));
             self.panel.behavior.leave_notch();
         }
-        if self.panel.is_open() {
+        self.pressed = None;
+        if self.panel.is_open() || self.data.capture {
             if let Some((hit, r)) = hit_at(&self.hits, (x, y), shown, self.place.scale) {
                 self.pressed = Some((hit, r));
                 let (px, py) = (x as f32 / self.place.scale, y as f32 / self.place.scale);
@@ -369,8 +429,11 @@ impl App {
 
     fn on_click(&mut self, x: i32, y: i32, shown: f32) -> Option<Action> {
         let mut action = None;
+        // a press on one thing released on another is not a click
+        let taken = self.pressed.take();
+        let pressed = taken.map(|p| p.0);
         if self.data.capture {
-            if let Some((hit, r)) = hit_at(&self.hits, (x, y), shown, self.place.scale) {
+            if let Some((hit, r)) = hit_at(&self.hits, (x, y), shown, self.place.scale).filter(|h| pressed == Some(h.0)) {
                 action = self.list[hit.owner].click(hit, r, &self.data);
             }
             if action.is_none() {
@@ -379,7 +442,7 @@ impl App {
             self.dirty = true;
         } else if self.dragging.is_some() {
             if let Some(owner) = self.dragging.take() {
-                let click = self.list[owner].clicks_through().then_some(self.pressed).flatten();
+                let click = self.list[owner].clicks_through().then_some(taken).flatten();
                 action = self.list[owner].release(x as f32 / self.place.scale, y as f32 / self.place.scale, &self.data);
                 if let Some((hit, r)) = click {
                     action = self.list[owner].click(hit, r, &self.data);
@@ -402,7 +465,7 @@ impl App {
             self.dirty = true;
             self.data.tooltip = false;
             window::tip_timer(self.hwnd, false);
-            if let Some((hit, r)) = hit_at(&self.hits, (x, y), self.value, self.place.scale) {
+            if let Some((hit, r)) = hit_at(&self.hits, (x, y), self.value, self.place.scale).filter(|h| pressed == Some(h.0)) {
                 action = self.list[hit.owner].click(hit, r, &self.data);
             }
         }
@@ -684,13 +747,19 @@ impl App {
                 self.dirty = true;
             }
             Some(Action::Sync) => {
-                let _ = self.tx.send(if self.needs_login { Cmd::Login } else { Cmd::Sync });
+                let _ = self.tx.send(if self.panel.needs_login { Cmd::Login } else { Cmd::Sync });
             }
             Some(Action::TogglePin) => {
                 self.panel.behavior.toggle_pin();
                 self.dirty = true;
             }
             Some(Action::Close) => {
+                // the closing box must not hand the keyboard back to the panel itself
+                if let (Some(c), Some(prev)) = (self.closing.as_mut(), self.panel.prev_focus) {
+                    if c.prev_fg() == self.hwnd {
+                        c.set_prev_fg(prev);
+                    }
+                }
                 self.panel.close(true);
                 self.dirty = true;
             }
@@ -765,11 +834,14 @@ impl App {
         if self.data.capture {
             restore_fg = Some(self.capture_prev);
         }
+        if restore_fg.is_none() {
+            restore_fg = self.closing.as_ref().filter(|c| c.popup() == editor.prev_fg()).map(|c| c.prev_fg());
+        }
         if let Some(fg) = restore_fg {
             editor.set_prev_fg(fg);
         }
         // boxes that reopen after Enter keep their place
-        let next_box = (is_subtask || matches!(target, EditTarget::Draft)).then_some(SubtaskEditor { rect, color, display, size });
+        let next_box = (is_subtask || matches!(target, EditTarget::Draft)).then_some(SubtaskEditor { rect, color, display, size, floor: self.place.y + to_px(self.data.panel_y + self.data.panel_h) });
         self.data.drafting = matches!(target, EditTarget::Draft);
         self.editing = Some(Editing { editor, target, old: text, next_box });
         Ok(())
@@ -810,12 +882,24 @@ impl App {
 
     /// Everything the next frame depends on. Returns true while a hover highlight is fading.
     pub fn update(&mut self) -> bool {
+        // status shows at once, or the sync icon spins for as long as a card is being edited
+        while let Ok(update) = self.rx.try_recv() {
+            self.data.status = update.status.clone();
+            self.data.needs_login = update.needs_login;
+            self.panel.needs_login = update.needs_login;
+            self.dirty = true;
+            self.held.push(update);
+        }
         // Data updates wait while editing a card; the boxes that add things show them live.
         if self.editing.as_ref().is_none_or(|e| matches!(e.target, EditTarget::NewSubtask { .. } | EditTarget::Draft)) {
-            while let Ok(update) = self.rx.try_recv() {
+            for update in std::mem::take(&mut self.held) {
                 if let Some(cache) = update.cache {
                     self.data.theme_mode = cache.theme_mode.clone();
                     self.data.dark = is_dark(&self.data.theme_mode);
+                    let status = update.status.to_lowercase();
+                    if status.contains("gagal") || update.status == sync::OLD_APP_STATUS {
+                        self.data.forget_pending();
+                    }
                     self.data.set_data(&cache, &today());
                     for f in &mut self.list {
                         f.data_changed(&self.data);
@@ -824,9 +908,7 @@ impl App {
                 }
                 if let Some(raw) = update.rejected {
                     // the open box would overwrite the returned text
-                    if self.finish_edit(false, false) {
-                        self.blur_is_ours = Some(Instant::now());
-                    }
+                    self.finish_edit(false, false);
                     self.data.drop_pending();
                     data_changed(&self.data, &mut self.list);
                     for f in &mut self.list {
@@ -837,10 +919,6 @@ impl App {
                     self.data.unhide(&id);
                     data_changed(&self.data, &mut self.list);
                 }
-                self.data.status = update.status;
-                self.data.needs_login = update.needs_login;
-                self.needs_login = update.needs_login;
-                self.dirty = true;
             }
         }
 
@@ -925,6 +1003,10 @@ impl App {
             }
             self.dirty = false;
             self.closing = None;
+            if let Some(at) = self.list.iter().filter_map(|f| f.expires()).min().filter(|_| self.panel.is_open()) {
+                // a little late, so the draw it causes finds the time up
+                window::expire_timer(self.hwnd, at.saturating_duration_since(Instant::now()).as_millis() as u32 + 20);
+            }
             // the height the content wants; frozen while a text box or a drag is pinned to it
             if self.panel.is_open() && !self.data.capture && self.editing.is_none() && self.dragging.is_none() {
                 if let Some(want) = self.list.iter().rev().find_map(|f| f.desired_height()) {

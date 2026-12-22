@@ -1,6 +1,8 @@
 //! Feature registry and contract. One feature = one folder here + one line in `all()`.
 //! Features never call each other: they read `Shared` and talk back through `Action`.
 
+use std::time::Instant;
+
 use windows::core::{Interface, Result};
 use windows::Win32::Graphics::Direct2D::{ID2D1DeviceContext, ID2D1SolidColorBrush};
 use windows::Win32::Graphics::DirectWrite::{
@@ -307,6 +309,11 @@ pub trait Feature {
         false
     }
 
+    /// When something drawn still (no frames) next has to disappear.
+    fn expires(&self) -> Option<Instant> {
+        None
+    }
+
     /// Panel height (DIPs) that would fit this feature's content, as of the last draw.
     /// `None` = no opinion. Overlays win over the features below them.
     fn desired_height(&self) -> Option<f32> {
@@ -422,6 +429,19 @@ pub trait Feature {
     /// Only the feature that asked for `EditTarget::Draft` reacts.
     fn draft(&mut self, _text: &str, _submit: bool, _data: &Shared) -> Option<Action> {
         None
+    }
+
+    /// A list under the draft box is up and takes the arrows, Enter, Tab and Esc.
+    fn suggesting(&self, _data: &Shared) -> bool {
+        false
+    }
+
+    /// One of those keys (Tab arrives as `Enter`).
+    fn suggest_key(&mut self, _key: Key, _data: &Shared) {}
+
+    /// A click on `hit` must leave the draft editor open.
+    fn keeps_editor(&self, _hit: Hit) -> bool {
+        false
     }
 
     /// A submitted draft could not be written; give the text back.
