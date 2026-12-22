@@ -283,3 +283,4 @@ Update this file at the end of every execution session so the next agent (Antigr
   - 2026-12-22: user meloloskan review manual; versi dinaikkan ke 0.6.1, merge ke `master`, Release workflow (hasil draft). v0.6.1 dipublikasikan sebagai Latest. Berikutnya: user cek update dari 0.6.0 lewat tray.
 - **2026-12-22 (v0.6.2, branch `claude/peaceful-bose-c4a497`; menunggu review manual user):** dua bug quick-add. (1) Draft lebih dari satu baris menonjol keluar bar: bar kini ikut meninggi ke atas, maks. 8 baris lalu tergulung di dalam kotak. (2) Mode To-Do: baris ke-2 dst jadi keterangan, hanya `- ` / `* ` yang jadi subtask (sebelumnya semua subtask; app Tauri tidak diubah).
   - Verifikasi: `cargo test --release` 84 lulus, 1 diabaikan; `cargo build --release` lulus. **Belum dicek di layar.**
+  - 2026-12-22: user meloloskan; merge ke `master`, Release workflow lulus, draft v0.6.2 diverifikasi (versi, URL, tanda tangan). Berikutnya: publikasi draft.
