@@ -1,8 +1,10 @@
 name: Release
 
 # Builds the native app. The release is a DRAFT: nothing reaches installed apps until it is
-# published by hand.
+# published by hand. Run it by pushing tag vX.Y.Z, or with "Run workflow" on master, which creates
+# the tag from the version in proto-d2d/Cargo.toml.
 on:
+  workflow_dispatch:
   push:
     tags:
       - "v*"
@@ -21,14 +23,21 @@ jobs:
         with:
           node-version: 22
 
-      - name: Verify tag matches the app version
+      - name: Work out the release tag
         shell: pwsh
         run: |
           $version = (Select-String -Path proto-d2d/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-          if ("${{ github.ref_name }}" -ne "v$version") {
-            Write-Error "Tag '${{ github.ref_name }}' does not match proto-d2d/Cargo.toml version 'v$version'."
-            exit 1
+          $tag = "v$version"
+          if ("${{ github.event_name }}" -eq 'push') {
+            if ("${{ github.ref_name }}" -ne $tag) {
+              Write-Error "Tag '${{ github.ref_name }}' does not match proto-d2d/Cargo.toml version '$tag'."
+              exit 1
+            }
+          } else {
+            if ("${{ github.ref }}" -ne 'refs/heads/master') { Write-Error 'Run this from master.'; exit 1 }
+            if (git ls-remote --tags origin $tag) { Write-Error "Tag $tag already exists: bump the version first."; exit 1 }
           }
+          "TAG=$tag" >> $env:GITHUB_ENV
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -67,5 +76,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${{ github.ref_name }}" --draft --verify-tag --title "See Task Reminder ${{ github.ref_name }}" --notes "Versi native (Direct2D)." `
+          $PSNativeCommandUseErrorActionPreference = $true
+          # only after a good build; a tag pushed with GITHUB_TOKEN does not start this workflow again
+          if ("${{ github.event_name }}" -eq 'workflow_dispatch') {
+            git tag $env:TAG
+            git push origin $env:TAG
+          }
+          gh release create $env:TAG --draft --verify-tag --title "See Task Reminder $env:TAG" --notes "Versi native (Direct2D)." `
             (Get-Item proto-d2d/dist/*-setup.exe).FullName (Get-Item proto-d2d/dist/*.sig).FullName proto-d2d/dist/latest.json
