@@ -385,7 +385,10 @@ impl Feature for Category {
         }
         if self.project.is_none() || self.armed.is_none() {
             // typing returns focus to the field, so the next Enter saves instead of pressing a stale button
-            self.focus = None;
+            // Tab also arrives here as a character: only real edits drop the button focus
+            if c == '\u{8}' || c == '\u{16}' || !c.is_control() {
+                self.focus = None;
+            }
             if c == '\u{8}' {
                 self.name.pop();
             } else if c == '\u{16}' {

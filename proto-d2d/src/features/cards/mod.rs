@@ -464,9 +464,10 @@ impl Cards {
 
     /// One click on a card's body or text opens/closes the card; a second one in time edits
     /// the text the first one landed on.
-    fn body_click(&mut self, hit: Hit, rect: [f32; 4], last: Option<TextClick>) -> Option<Action> {
+    fn body_click(&mut self, hit: Hit, rect: [f32; 4], last: Option<TextClick>, panel_y: f32) -> Option<Action> {
         let c = self.cards.get(hit.a)?;
-        let (now, pos) = (Instant::now(), self.press_at);
+        // window coordinates: the panel recentres when the card grows
+        let (now, pos) = (Instant::now(), (self.press_at.0, self.press_at.1 + panel_y));
         // SAFETY: plain system setting query.
         let limit = Duration::from_millis(u64::from(unsafe { GetDoubleClickTime() }));
         // opening the card moves its rows, so the second click may land on another part of it
@@ -501,8 +502,9 @@ impl Cards {
             self.last_click = Some(TextClick { at: now, pos, card: c.id.clone(), sub });
         }
         if (!c.is_note && !c.notes.is_empty()) || !c.subs.is_empty() {
-            if !self.expanded.remove(&c.id) {
-                self.expanded.insert(c.id.clone());
+            // a subtask title only opens: closing would move it away from the second click
+            if !self.expanded.insert(c.id.clone()) && hit.kind != HIT_SUB_TITLE {
+                self.expanded.remove(&c.id);
             }
             self.height_cache.clear();
         }
@@ -2493,7 +2495,7 @@ impl Feature for Cards {
         }
         let last = self.last_click.take();
         match hit.kind {
-            HIT_CARD | HIT_TITLE | HIT_SUB_TITLE => self.body_click(hit, rect, last),
+            HIT_CARD | HIT_TITLE | HIT_SUB_TITLE => self.body_click(hit, rect, last, data.panel_y),
             HIT_CLEAR => {
                 let now = Instant::now();
                 match self.confirm_clear.take() {
