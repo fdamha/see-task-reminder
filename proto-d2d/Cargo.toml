@@ -1,6 +1,6 @@
 [package]
 name = "proto-d2d"
-version = "0.1.0"
+version = "0.6.0"
 edition = "2021"
 publish = false
 
@@ -9,6 +9,16 @@ see-core = { path = "../core" }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 tokio = { version = "1", features = ["rt", "time", "sync", "net"] }
 windows-numerics = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+minisign-verify = "0.2"
+
+[[bin]]
+# not "see-task-reminder": the app treats that process name as the old Tauri app
+name = "SeeTaskReminder"
+path = "src/main.rs"
 
 [dependencies.windows]
 version = "0.62"

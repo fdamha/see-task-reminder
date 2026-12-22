@@ -1,0 +1,77 @@
+# CI only: installs the public v0.5.0 (Tauri) app, upgrades it with the new installer the way the
+# old updater does, and checks what is left behind. It changes this machine's registry and AppData.
+param([Parameter(Mandatory)][string]$Setup)
+$ErrorActionPreference = 'Stop'
+if (-not $env:CI) { throw 'Refusing to run outside CI: it installs and uninstalls the app.' }
+
+$run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$approved = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
+$uninst = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\See Task Reminder'
+$dir = "$env:LOCALAPPDATA\See Task Reminder"
+$new = "$dir\SeeTaskReminder.exe"
+$old = "$dir\see-task-reminder.exe"
+$data = "$env:APPDATA\SeeTaskReminder"
+$oldName = 'See Task Reminder'
+$newName = 'See Task Reminder (native)'
+
+function Assert($ok, $what) { if (-not $ok) { throw "FAILED: $what" } else { Write-Host "ok: $what" } }
+function RunValue($name) { (Get-ItemProperty $run -Name $name -ErrorAction SilentlyContinue).$name }
+function Exec($path, $arguments) {
+    $p = Start-Process $path -ArgumentList $arguments -PassThru
+    if (-not $p.WaitForExit(180000)) { throw "$path timed out" }
+    Assert ($p.ExitCode -eq 0) "$(Split-Path $path -Leaf) $arguments exit code $($p.ExitCode)"
+}
+function StopApp { Get-Process SeeTaskReminder -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1 }
+function Uninstall {
+    StopApp
+    Exec "$dir\uninstall.exe" "/S _?=$dir"   # _?= makes it wait instead of copying itself away
+    Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+$legacy = Join-Path $env:RUNNER_TEMP 'legacy-setup.exe'
+Invoke-WebRequest 'https://github.com/fdamha/see-task-reminder/releases/download/v0.5.0/See.Task.Reminder_0.5.0_x64-setup.exe' -OutFile $legacy
+
+# a fresh runner may not have these keys yet; never -Force an existing one, that wipes its values
+foreach ($key in $run, $approved) { if (-not (Test-Path $key)) { New-Item $key -Force | Out-Null } }
+
+Write-Host '--- upgrade from v0.5.0 with autostart on'
+Exec $legacy '/S'
+Assert (Test-Path $old) 'v0.5.0 installed'
+New-Item -ItemType Directory -Force $data | Out-Null
+Set-Content "$data\sentinel.txt" 'keep me'
+Set-Content "$data\cache.json" '{"ci_marker":"keep me"}'
+Set-ItemProperty $run -Name $oldName -Value "`"$old`""
+
+Exec $Setup '/P /UPDATE /R /ARGS'
+Assert (Test-Path $new) 'native exe installed in the same folder'
+Assert (-not (Test-Path $old)) 'Tauri exe removed'
+Assert ($null -eq (RunValue $oldName)) 'old autostart value removed'
+Assert ((RunValue $newName) -eq "`"$new`"") 'autostart moved to the new exe'
+Assert ((Get-ItemProperty $uninst).DisplayVersion -eq '0.6.0') 'uninstall entry says 0.6.0'
+Assert ((Get-Content "$data\sentinel.txt") -eq 'keep me') 'data folder kept'
+Start-Sleep 8
+Assert ($null -ne (Get-Process SeeTaskReminder -ErrorAction SilentlyContinue)) '/R started the app and it stayed up'
+Assert ((Get-Content -Raw "$data\cache.json") -match 'ci_marker') 'cache.json kept'
+
+Write-Host '--- update over a running native install'
+Exec $Setup '/P /UPDATE /R'
+Assert ((RunValue $newName) -eq "`"$new`"") 'still exactly one autostart value'
+Uninstall
+Assert (-not (Test-Path $new)) 'uninstalled'
+Assert ($null -eq (RunValue $newName)) 'autostart removed by uninstall'
+Assert (Test-Path "$data\sentinel.txt") 'data folder survives uninstall'
+
+Write-Host '--- upgrade with autostart disabled in Task Manager'
+Exec $legacy '/S'
+Set-ItemProperty $run -Name $oldName -Value "`"$old`""
+Set-ItemProperty $approved -Name $oldName -Value ([byte[]](3,0,0,0,0,0,0,0,0,0,0,0)) -Type Binary
+Exec $Setup '/S'
+Assert ($null -eq (RunValue $oldName)) 'old autostart value removed'
+Assert ($null -eq (RunValue $newName)) 'disabled autostart stays off'
+Uninstall
+
+Write-Host '--- fresh install'
+Exec $Setup '/S'
+Assert (Test-Path $new) 'installed'
+Assert ($null -eq (RunValue $newName)) 'autostart is off until the user ticks it'
+Uninstall

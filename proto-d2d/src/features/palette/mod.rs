@@ -162,7 +162,7 @@ fn command_rows(query: &str, data: &Shared) -> Vec<Row> {
     add(
         "Cek update".into(),
         "update pembaruan versi terbaru",
-        "Buka halaman unduhan".into(),
+        String::new(),
         None,
         Action::CheckUpdate,
     );

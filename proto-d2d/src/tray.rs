@@ -27,6 +27,7 @@ const ID_LOGIN: usize = 5;
 const ID_QUIT: usize = 6;
 const ID_AUTOSTART: usize = 7;
 const ID_RESET_NOTCH: usize = 8;
+const ID_UPDATE: usize = 9;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TrayCmd {
@@ -37,6 +38,7 @@ pub enum TrayCmd {
     Login,
     Autostart,
     ResetNotch,
+    CheckUpdate,
     Quit,
 }
 
@@ -197,6 +199,8 @@ pub fn menu(hwnd: HWND, hour_checked: bool, indefinite_checked: bool) -> Option<
         let _ = AppendMenuW(hmenu, MF_STRING, ID_LOGIN, w!("Login Ulang Google"));
         let _ = AppendMenuW(hmenu, fa, ID_AUTOSTART, w!("Jalankan saat Windows dimulai"));
         let _ = AppendMenuW(hmenu, MF_STRING, ID_RESET_NOTCH, w!("Reset posisi notch"));
+        let update = windows::core::HSTRING::from(format!("Cek Update (v{})", crate::update::VERSION));
+        let _ = AppendMenuW(hmenu, MF_STRING, ID_UPDATE, &update);
         let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
         let _ = AppendMenuW(hmenu, MF_STRING, ID_QUIT, w!("Keluar"));
     }
@@ -229,6 +233,7 @@ pub fn menu(hwnd: HWND, hour_checked: bool, indefinite_checked: bool) -> Option<
         ID_LOGIN => Some(TrayCmd::Login),
         ID_AUTOSTART => Some(TrayCmd::Autostart),
         ID_RESET_NOTCH => Some(TrayCmd::ResetNotch),
+        ID_UPDATE => Some(TrayCmd::CheckUpdate),
         ID_QUIT => Some(TrayCmd::Quit),
         _ => None,
     }

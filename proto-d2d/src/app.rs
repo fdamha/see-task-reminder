@@ -160,6 +160,16 @@ impl App {
         // what a click or key asked for, carried out after the match
         let mut action: Option<Action> = None;
         match event {
+            window::Event::Update(window::UpdateNote::Quit) => {
+                // same way out as tray Keluar: queued writes are finished first
+                self.commit_pending();
+                return Ok(true);
+            }
+            window::Event::Update(window::UpdateNote::Available) => {
+                if let Some(tray) = &self.tray {
+                    tray.balloon("Versi baru tersedia. Klik kanan ikon tray, lalu Cek Update.");
+                }
+            }
             window::Event::Press { x, y } => self.on_press(x, y, shown),
             window::Event::Click { x, y } => {
                 action = self.on_click(x, y, shown);
@@ -586,6 +596,7 @@ impl App {
                 let _ = self.tx.send(Cmd::Sync);
             }
             Some(tray::TrayCmd::Autostart) => autostart::toggle(self.hwnd),
+            Some(tray::TrayCmd::CheckUpdate) => update::check_now(self.hwnd.0 as isize),
             Some(tray::TrayCmd::ResetNotch) => {
                 self.notch_y = 0.5;
                 let _ = self.tx.send(Cmd::SetNotchY(self.notch_y));
@@ -760,8 +771,7 @@ impl App {
                     sync::open_folder(&dir);
                 }
             }
-            // the native app has no updater of its own: the download page is the honest answer
-            Some(Action::CheckUpdate) => sync::open_url("https://github.com/fdamha/see-task-reminder/releases/latest"),
+            Some(Action::CheckUpdate) => update::check_now(self.hwnd.0 as isize),
             Some(Action::OpenPalette) => {
                 for f in &mut self.list {
                     f.open_palette();

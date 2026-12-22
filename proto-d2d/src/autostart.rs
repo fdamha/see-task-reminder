@@ -12,7 +12,7 @@ use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONINFORMATION, M
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const APPROVED_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run");
 const VALUE_NAME: &str = "See Task Reminder (native)";
-/// Nama nilai Run milik app Tauri lama. Tidak boleh diubah atau dihapus.
+/// Nama nilai Run milik app Tauri lama. Hanya `migrate` yang boleh menghapusnya.
 const LEGACY_VALUE_NAME: &str = "See Task Reminder";
 const APPROVED_LEN: usize = 12;
 
@@ -118,11 +118,64 @@ fn disable() -> bool {
 }
 
 fn enable(hwnd: HWND) -> bool {
+    let legacy = legacy_active();
+    if !write_run() {
+        return false;
+    }
+    if legacy {
+        message(
+            hwnd,
+            "Aplikasi lama juga masih start otomatis. Supaya tidak jalan dua kali, matikan juga lewat menu tray aplikasi lama atau Task Manager, tab Startup.",
+            MB_ICONINFORMATION,
+        );
+    }
+    true
+}
+
+fn legacy_active() -> bool {
+    let name = HSTRING::from(LEGACY_VALUE_NAME);
+    read_sz(RUN_KEY, &name).is_some() && !approval_disabled(&name)
+}
+
+/// Shortcut lama di folder Startup, dibuat tangan sebelum app lama punya autostart sendiri.
+fn startup_shortcut() -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("APPDATA")?;
+    Some(std::path::PathBuf::from(base).join(r"Microsoft\Windows\Start Menu\Programs\Startup\See Task Reminder.lnk"))
+}
+
+fn delete_value(subkey: PCWSTR, name: &str) {
+    // SAFETY: valid null-terminated wide strings; a missing value is harmless.
+    unsafe {
+        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, subkey, &HSTRING::from(name));
+    }
+}
+
+/// Dijalankan installer: autostart app lama dipindahkan ke exe ini, sehingga tidak dobel.
+/// Yang dimatikan user tetap mati.
+pub fn migrate() {
+    let shortcut = startup_shortcut().filter(|p| p.exists());
+    let ours = HSTRING::from(VALUE_NAME);
+    let had_ours = read_sz(RUN_KEY, &ours).is_some() && !approval_disabled(&ours);
+    // gagal menulis: biarkan yang lama apa adanya
+    if (had_ours || legacy_active() || shortcut.is_some()) && !write_run() {
+        return;
+    }
+    delete_value(RUN_KEY, LEGACY_VALUE_NAME);
+    delete_value(APPROVED_KEY, LEGACY_VALUE_NAME);
+    if let Some(path) = shortcut {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Dijalankan uninstaller.
+pub fn remove() {
+    let _ = disable();
+}
+
+/// Tulis nilai Run untuk exe ini dan hapus tanda nonaktif lama.
+fn write_run() -> bool {
     let Some(exe) = exe_path() else { return false };
     let name = HSTRING::from(VALUE_NAME);
-    let legacy_name = HSTRING::from(LEGACY_VALUE_NAME);
-    let legacy_active = read_sz(RUN_KEY, &legacy_name).is_some()
-        && !approval_disabled(&legacy_name);
 
     let data: Vec<u8> = quoted(&exe)
         .encode_utf16()
@@ -156,13 +209,6 @@ fn enable(hwnd: HWND) -> bool {
     // SAFETY: APPROVED_KEY and name are valid; a missing value is harmless.
     unsafe {
         let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, APPROVED_KEY, &name);
-    }
-    if legacy_active {
-        message(
-            hwnd,
-            "Aplikasi lama juga masih start otomatis. Supaya tidak jalan dua kali, matikan juga lewat menu tray aplikasi lama atau Task Manager, tab Startup.",
-            MB_ICONINFORMATION,
-        );
     }
     true
 }

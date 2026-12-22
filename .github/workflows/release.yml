@@ -1,5 +1,7 @@
 name: Release
 
+# Builds the native app. The release is a DRAFT: nothing reaches installed apps until it is
+# published by hand.
 on:
   push:
     tags:
@@ -13,66 +15,57 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
-      - name: Verify tag matches app versions
+      - name: Verify tag matches the app version
         shell: pwsh
         run: |
-          $tag = "${{ github.ref_name }}"
-          $tauri = (Get-Content -Raw "src-tauri/tauri.conf.json" | ConvertFrom-Json).version
-          $pkg = (Get-Content -Raw "package.json" | ConvertFrom-Json).version
-          $cargoToml = Get-Content -Raw "src-tauri/Cargo.toml"
-          $cargo = if ($cargoToml -match '(?ms)\[package\].*?^version\s*=\s*"([^"]+)"') { $Matches[1] } else { "" }
-          if ($tag -ne "v$tauri") {
-            Write-Error "Tag '$tag' does not match src-tauri/tauri.conf.json version 'v$tauri'."
-            exit 1
-          }
-          if ($pkg -ne $tauri) {
-            Write-Error "package.json version '$pkg' does not match src-tauri/tauri.conf.json version '$tauri'."
-            exit 1
-          }
-          if ($cargo -ne $tauri) {
-            Write-Error "src-tauri/Cargo.toml version '$cargo' does not match src-tauri/tauri.conf.json version '$tauri'."
+          $version = (Select-String -Path proto-d2d/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ("${{ github.ref_name }}" -ne "v$version") {
+            Write-Error "Tag '${{ github.ref_name }}' does not match proto-d2d/Cargo.toml version 'v$version'."
             exit 1
           }
 
-      - name: Install frontend dependencies
-        run: npm ci
+      - uses: dtolnay/rust-toolchain@stable
 
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Rust cache
-        uses: swatinem/rust-cache@v2
+      - uses: swatinem/rust-cache@v2
         with:
-          workspaces: "src-tauri -> target"
+          workspaces: |
+            proto-d2d -> target
+            core -> target
 
-      - name: Typecheck and test frontend
+      - name: Test
+        shell: pwsh
         run: |
-          npx tsc --noEmit
-          npm test
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --manifest-path core/Cargo.toml
+          cd proto-d2d
+          cargo test --release
 
-      - name: Test Rust backend
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
 
-      - name: Build and publish Tauri release
-        uses: tauri-apps/tauri-action@v0
+      - name: Build and sign the installer
+        shell: pwsh
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
           GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
-        with:
-          tagName: v__VERSION__
-          releaseName: See Task Reminder v__VERSION__
-          releaseDraft: false
-          prerelease: false
-          includeUpdaterJson: true
+        run: |
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { Write-Error 'Secret TAURI_SIGNING_PRIVATE_KEY is missing.'; exit 1 }
+          ./proto-d2d/package.ps1
+
+      - name: Create the draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ github.ref_name }}" --draft --verify-tag --title "See Task Reminder ${{ github.ref_name }}" --notes "Versi native (Direct2D)." `
+            (Get-Item proto-d2d/dist/*-setup.exe).FullName (Get-Item proto-d2d/dist/*.sig).FullName proto-d2d/dist/latest.json

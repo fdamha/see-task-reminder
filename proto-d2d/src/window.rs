@@ -47,6 +47,15 @@ const WM_DATA: u32 = WM_APP + 2;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 /// Posted by a second instance: open the panel.
 pub const WM_OPEN: u32 = WM_APP + 4;
+const WM_UPDATE: u32 = WM_APP + 5;
+
+#[derive(Clone, Copy)]
+pub enum UpdateNote {
+    /// The daily check found a newer version.
+    Available,
+    /// The installer is running: end the process.
+    Quit,
+}
 /// Timer ids: 30 ms watch (open panel / hovered notch) and 2 s focus-mode poll.
 const WATCH_TIMER: usize = 1;
 const FOCUS_TIMER: usize = 2;
@@ -78,6 +87,8 @@ pub enum Event {
     /// WM_APP + 1, posted by the measurement script.
     Toggle,
     Paint,
+    /// From the updater thread.
+    Update(UpdateNote),
     /// The sync worker sent an update.
     Data,
     /// The inline editor finished.
@@ -260,6 +271,14 @@ pub fn post_data(hwnd: isize) {
     // SAFETY: posting to a stale handle only fails.
     unsafe {
         let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_DATA, WPARAM(0), LPARAM(0));
+    }
+}
+
+/// Tell the UI thread something from the updater thread.
+pub fn post_update(hwnd: isize, note: UpdateNote) {
+    // SAFETY: posting to a stale handle only fails.
+    unsafe {
+        let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_UPDATE, WPARAM(note as usize), LPARAM(0));
     }
 }
 
@@ -493,6 +512,11 @@ unsafe extern "system" fn wndproc(
         }
         WM_HOTKEY => {
             push_event(hwnd, if wparam.0 == system::CAPTURE_HOTKEY_ID as usize { Event::Capture } else { Event::Hotkey });
+            LRESULT(0)
+        }
+        WM_UPDATE => {
+            let note = if wparam.0 == UpdateNote::Quit as usize { UpdateNote::Quit } else { UpdateNote::Available };
+            push_event(hwnd, Event::Update(note));
             LRESULT(0)
         }
         WM_OPEN => {
