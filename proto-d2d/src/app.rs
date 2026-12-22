@@ -184,7 +184,7 @@ impl App {
             }
             window::Event::EditChanged => {
                 if let Some(e) = self.editing.as_ref().filter(|e| matches!(e.target, EditTarget::Draft)) {
-                    draft(&e.editor.text(), false, &self.data, &mut self.list, &self.tx);
+                    draft(&e.editor.text(), false, &mut self.data, &mut self.list, &self.tx);
                     self.dirty = true;
                 }
                 if let Some(e) = self.editing.as_ref().filter(|e| matches!(e.target, EditTarget::Capture)) {
@@ -718,6 +718,9 @@ impl App {
             }
             Some(Action::Edit(request)) => self.open_editor(request, restore_fg)?,
             Some(Action::Add(task)) => {
+                self.data.add_pending(&task);
+                data_changed(&self.data, &mut self.list);
+                self.dirty = true;
                 let _ = self.tx.send(Cmd::Create(task));
             }
             Some(Action::Delete { project_id, task_id }) => self.delete(project_id, task_id),
@@ -806,9 +809,9 @@ impl App {
 
     /// Everything the next frame depends on. Returns true while a hover highlight is fading.
     pub fn update(&mut self) -> bool {
-        // Data updates wait while editing, except during NewSubtask so added subtasks appear live.
-        if self.editing.as_ref().is_none_or(|e| matches!(e.target, EditTarget::NewSubtask { .. })) {
-            for update in self.rx.try_iter() {
+        // Data updates wait while editing a card; the boxes that add things show them live.
+        if self.editing.as_ref().is_none_or(|e| matches!(e.target, EditTarget::NewSubtask { .. } | EditTarget::Draft)) {
+            while let Ok(update) = self.rx.try_recv() {
                 if let Some(cache) = update.cache {
                     self.data.theme_mode = cache.theme_mode.clone();
                     self.data.dark = is_dark(&self.data.theme_mode);
@@ -819,6 +822,12 @@ impl App {
                     self.hover = None;
                 }
                 if let Some(raw) = update.rejected {
+                    // the open box would overwrite the returned text
+                    if self.finish_edit(false, false) {
+                        self.blur_is_ours = Some(Instant::now());
+                    }
+                    self.data.drop_pending();
+                    data_changed(&self.data, &mut self.list);
                     for f in &mut self.list {
                         f.draft_rejected(&raw);
                     }

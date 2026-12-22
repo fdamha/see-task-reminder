@@ -2,7 +2,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use see_core::models::{AppCache, CardLayout};
+use see_core::models::{AppCache, CardLayout, TaskItem};
+use crate::features::NewTask;
 
 use crate::settings::Settings;
 
@@ -81,6 +82,11 @@ pub struct Shared {
     source: AppCache,
     /// Tasks deleted here whose removal has not come back from the worker yet.
     hidden: Vec<String>,
+    /// Tasks typed here, shown at once until the worker's copy arrives.
+    adding: Vec<TaskItem>,
+    added: u32,
+    /// Ids of the worker's copies of those: already on screen, so no second entrance.
+    pub settled: Vec<String>,
 }
 
 impl Shared {
@@ -116,10 +122,47 @@ impl Shared {
             toast: None,
             source: AppCache::default(),
             hidden: Vec::new(),
+            adding: Vec::new(),
+            added: 0,
+            settled: Vec::new(),
         }
     }
 
+    // shortcut: a tick or delete on the stand-in before the worker answers is lost (about 1 s)
+    pub fn add_pending(&mut self, new: &NewTask) {
+        self.added += 1;
+        let task = TaskItem {
+            id: format!("tmp-add-{}", self.added),
+            project_id: new.project_id.clone(),
+            title: new.title.clone(),
+            notes: new.notes.clone(),
+            due_date: new.due.clone(),
+            parent_id: None,
+            completed: false,
+            completed_at: None,
+        };
+        self.source.tasks.push(task.clone());
+        self.adding.push(task);
+        self.refresh();
+    }
+
+    /// The write was refused: take the stand-ins away.
+    pub fn drop_pending(&mut self) {
+        let adding = std::mem::take(&mut self.adding);
+        self.source.tasks.retain(|t| !adding.iter().any(|a| a.id == t.id));
+        self.refresh();
+    }
+
     pub fn set_data(&mut self, cache: &AppCache, today: &str) {
+        let mut fresh: Vec<&TaskItem> = cache.tasks.iter().filter(|t| !self.source.tasks.iter().any(|o| o.id == t.id)).collect();
+        let settled = &mut self.settled;
+        self.adding.retain(|a| {
+            let found = fresh.iter().position(|t| t.project_id == a.project_id && t.title.trim() == a.title.trim());
+            if let Some(i) = found {
+                settled.push(fresh.remove(i).id.clone());
+            }
+            found.is_none()
+        });
         // local edits were already applied to `source`, so what differs came from outside
         self.changed = if self.source.tasks.is_empty() {
             Vec::new()
@@ -134,9 +177,11 @@ impl Shared {
                     })
                 })
                 .map(|t| t.id.clone())
+                .filter(|id| !self.settled.contains(id))
                 .collect()
         };
         self.source = cache.clone();
+        self.source.tasks.extend(self.adding.iter().cloned());
         self.hidden.retain(|id| cache.tasks.iter().any(|t| &t.id == id));
         self.today = today.to_owned();
         self.refresh();
@@ -346,7 +391,7 @@ fn local_date(at: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use see_core::models::{Project, TaskItem};
+    use see_core::models::Project;
 
     fn task(id: &str, parent: Option<&str>, due: Option<&str>, done_at: Option<&str>) -> TaskItem {
         TaskItem {
@@ -392,6 +437,27 @@ mod tests {
         assert_eq!(d.layout_to_lock("t1", Some("lain"), None), None);
         d.set_layout("all", "t1", wide.clone());
         assert_eq!(d.layout_to_lock("t1", Some(""), None), None);
+    }
+
+    #[test]
+    fn typed_task_shows_at_once_and_is_replaced_not_doubled() {
+        let mut d = Shared::new(600.0);
+        d.set_data(&AppCache::default(), "2026-01-01");
+        let new = NewTask { project_id: "p".into(), title: "Baru".into(), notes: None, due: None, subtasks: Vec::new(), raw: "Baru".into(), starred: false };
+        d.add_pending(&new);
+        assert_eq!(d.cache.tasks.len(), 1);
+        // an unrelated update keeps it
+        d.set_data(&AppCache::default(), "2026-01-01");
+        assert_eq!(d.cache.tasks.len(), 1);
+        let mut cache = AppCache::default();
+        let mut real = task("real", None, None, None);
+        real.project_id = "p".into();
+        real.title = "Baru".into();
+        cache.tasks = vec![real];
+        d.set_data(&cache, "2026-01-01");
+        assert_eq!(d.cache.tasks.len(), 1);
+        assert_eq!(d.cache.tasks[0].id, "real");
+        assert_eq!(d.settled, ["real"]);
     }
 
     #[test]
