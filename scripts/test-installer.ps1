@@ -31,6 +31,9 @@ function Uninstall {
 $legacy = Join-Path $env:RUNNER_TEMP 'legacy-setup.exe'
 Invoke-WebRequest 'https://github.com/fdamha/see-task-reminder/releases/download/v0.5.0/See.Task.Reminder_0.5.0_x64-setup.exe' -OutFile $legacy
 
+# a fresh runner may not have these keys yet; never -Force an existing one, that wipes its values
+foreach ($key in $run, $approved) { if (-not (Test-Path $key)) { New-Item $key -Force | Out-Null } }
+
 Write-Host '--- upgrade from v0.5.0 with autostart on'
 Exec $legacy '/S'
 Assert (Test-Path $old) 'v0.5.0 installed'
@@ -61,7 +64,6 @@ Assert (Test-Path "$data\sentinel.txt") 'data folder survives uninstall'
 Write-Host '--- upgrade with autostart disabled in Task Manager'
 Exec $legacy '/S'
 Set-ItemProperty $run -Name $oldName -Value "`"$old`""
-if (-not (Test-Path $approved)) { New-Item $approved -Force | Out-Null }
 Set-ItemProperty $approved -Name $oldName -Value ([byte[]](3,0,0,0,0,0,0,0,0,0,0,0)) -Type Binary
 Exec $Setup '/S'
 Assert ($null -eq (RunValue $oldName)) 'old autostart value removed'
