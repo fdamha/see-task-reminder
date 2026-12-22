@@ -302,14 +302,14 @@ src/
 
 ---
 
-### Fase 15: Pindah ke Native Direct2D — *(Diputuskan 2026-12-20)*
+### Fase 15: Pindah ke Native Direct2D — *(Diputuskan 2026-12-20; dirilis sejak v0.6.0, terbaru v0.6.2)*
 *Alasan: commit memori idle app Tauri 152 MB (hampir semua WebView2). Prototipe `proto-d2d/` (20 kartu, centang, scroll, edit judul) terukur commit 10–13 MB dan CPU 0 saat diam; angka itu lantai, bukan perkiraan app lengkap.*
 
 **Keputusan:**
 1. Rust + crate `windows`, Direct2D + DirectWrite + DirectComposition. Tanpa web view dan tanpa toolkit UI.
 2. Input teks memakai RichEdit di popup kecil yang bisa fokus, bukan editor buatan sendiri.
 3. Tampilan meniru versi WebView sedekat mungkin; identik per piksel tidak dijanjikan.
-4. App Tauri tetap yang dirilis (hanya perbaikan bug) sampai versi native setara.
+4. Sejak v0.6.0 (2026-12-22) app native yang dirilis; app Tauri berhenti di v0.5.0 dan jalur rilisnya dihapus.
 5. Logika Google, penyimpanan, dan antrean offline di `src-tauri/src/` dipakai ulang dengan melepas ketergantungan `tauri::`. Lokasi data tetap `%APPDATA%\SeeTaskReminder\`.
 
 **Urutan (usulan, boleh diubah di sesi diskusi):**
@@ -321,6 +321,7 @@ src/
 * **15.5** Interaksi: Quick-Add, Quick Capture, subtask, keterangan, snooze, hapus/Undo, menu konteks, atur tata letak, animasi.
 * **15.6** Installer dan jalur update dari v0.5.0 (auto-updater Tauri).
 * **15.7** Perbaikan v0.6.1 (diputuskan 2026-12-22): notch dibuka dengan klik (hover hanya bila dipilih di Pengaturan "Arahkan"); jendela selalu di dalam area kerja monitor, sehingga di posisi atas/bawah notch yang bergeser di dalam jendela dan panel tidak terpotong.
+* **15.8** Perbaikan v0.6.2 (diputuskan 2026-12-22): bar quick add ikut meninggi mengikuti draf (maks. 8 baris, lalu tergulung). Mode To-Do: baris ke-2 dan seterusnya menjadi keterangan; hanya baris berawalan `- ` / `* ` yang menjadi subtask.
 
 **Struktur per fitur (diputuskan 2026-12-20):** tujuannya menambah atau mengubah satu fitur tanpa menyentuh fitur lain.
 * **Induk:** jendela, render, data bersama (`core/`), dan daftar fitur.
@@ -330,13 +331,15 @@ src/
 
 **Selesai bila:** fitur setara dengan app Tauri, commit idle < 60 MB pada build release, dan pengguna v0.5.0 bisa pindah tanpa kehilangan data.
 
+**Keputusan UX native (diputuskan 2026-12-22):** klik di dalam panel mengambil keyboard (hover tidak); satu klik meluaskan kartu, klik ganda mengedit; subtask tersimpan saat klik di luar (`Esc` membatalkan); Urungkan berlaku juga untuk edit teks dan bintang; urutan kartu tetap lokal.
+
 **Animasi & akses (diputuskan 2026-12-20):**
 * Pengguna See adalah pemilik proyek saja. Dukungan screen reader **tidak dibuat**.
 * Kesetaraan dengan app Tauri (15.4, 15.5) didahulukan; fitur tambahan sesudahnya. Pengecualian, masuk 15.4: ikuti setelan "Efek animasi" Windows, dan tutup lebih cepat daripada buka.
 * Animasi hanya pelengkap: bila bentrok dengan RAM/GPU saat CAD, animasi yang dikorbankan. Commit idle < 60 MB, tanpa blur.
 * Buka panel memakai pegas dengan pantulan sekitar 1,5%, tutup tanpa pantulan. Ditulis sendiri di `anim.rs`, tanpa dependensi.
 * Tombol hanya diterima saat panel fokus, selain hotkey `Alt+Shift+T`. Tanpa hook keyboard global.
-* Panel mengambil fokus hanya bila dibuka lewat `Alt+Shift+T` atau saat mengedit teks (bukan lewat hover); `Esc` mengembalikan fokus ke jendela sebelumnya.
+* Panel mengambil fokus bila diklik, dibuka lewat `Alt+Shift+T`, atau saat mengedit teks (bukan lewat hover); `Esc` mengembalikan fokus ke jendela sebelumnya.
 * Tombol: panah pindah kartu, `Spasi` centang, `Enter` edit, `Esc` tutup, `Ctrl+Z` urungkan hapus. Tanpa baris petunjuk di layar.
 * Buka ±0,25 dtk, tutup ±0,18 dtk, tanpa setelan Normal/Fast. Tutup otomatis tetap 1,5 dtk.
 * "Efek animasi" Windows mati: panel muncul dan hilang langsung, tanpa fade.
