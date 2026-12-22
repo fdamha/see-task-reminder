@@ -20,6 +20,7 @@ mod system;
 mod theme;
 mod tray;
 mod ui;
+mod update;
 mod window;
 
 use std::sync::mpsc::{Receiver, Sender};
@@ -385,6 +386,18 @@ fn is_dark(mode: &str) -> bool {
 }
 
 fn main() -> Result<()> {
+    // called by the installer and uninstaller: registry work only, no window
+    match std::env::args().nth(1).as_deref() {
+        Some("--migrate-autostart") => {
+            autostart::migrate();
+            return Ok(());
+        }
+        Some("--remove-autostart") => {
+            autostart::remove();
+            return Ok(());
+        }
+        _ => {}
+    }
     // a second launch only opens the running one
     let Some(_instance) = system::single_instance() else {
         system::signal_existing(window::CLASS, window::WM_OPEN);
@@ -418,6 +431,7 @@ fn main() -> Result<()> {
     system::watch_foreground();
     let tray = tray::Tray::new(hwnd);
     window::start_focus_poll(hwnd);
+    update::watch(raw);
 
     let mut app = App {
         tray,

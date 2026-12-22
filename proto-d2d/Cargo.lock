@@ -527,6 +527,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
+name = "minisign-verify"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22f9645cb765ea72b8111f36c522475d2daa0d22c957a9826437e97534bc4e9e"
+
+[[package]]
 name = "mio"
 version = "1.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -593,10 +599,15 @@ dependencies = [
 
 [[package]]
 name = "proto-d2d"
-version = "0.1.0"
+version = "0.6.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
+ "minisign-verify",
+ "reqwest",
  "see-core",
+ "serde",
+ "serde_json",
  "tokio",
  "windows",
  "windows-numerics",

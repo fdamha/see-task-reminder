@@ -340,7 +340,14 @@ src/
 * Buka ±0,25 dtk, tutup ±0,18 dtk, tanpa setelan Normal/Fast. Tutup otomatis tetap 1,5 dtk.
 * "Efek animasi" Windows mati: panel muncul dan hilang langsung, tanpa fade.
 
-**Belum diputuskan:** IME (belum diuji), cara update dari v0.5.0, nasib Fase 14.3.
+**Installer & update (15.6, v0.6.0):**
+* Installer NSIS per-user (`proto-d2d/installer.nsi`, dibuat `package.ps1`), memakai folder dan entri uninstall yang sama dengan app Tauri. Data `%APPDATA%\SeeTaskReminder\` tidak disentuh, juga saat uninstall.
+* Ditandatangani kunci minisign yang sama dengan app Tauri dan diumumkan lewat `latest.json`, sehingga updater v0.5.0 bisa memasangnya sendiri.
+* Autostart dipindahkan installer (`SeeTaskReminder.exe --migrate-autostart`): yang aktif pindah ke exe baru, yang dimatikan tetap mati, pemasangan baru tidak menyalakannya.
+* Updater native (`update.rs`): cek otomatis harian (hanya notifikasi tray), "Cek Update" di tray dan palet, tanda tangan + versi yang ditandatangani diperiksa sebelum installer dijalankan.
+* Tag `v*` membuat rilis **draft**; publikasi manual.
+
+**Belum diputuskan:** IME (belum diuji), nasib Fase 14.3.
 
 ---
 

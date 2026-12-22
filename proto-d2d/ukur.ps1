@@ -8,7 +8,7 @@ public static class U {
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
 }
 "@
-$app = Start-Process (Join-Path $PSScriptRoot 'target\release\proto-d2d.exe') -PassThru
+$app = Start-Process (Join-Path $PSScriptRoot 'target\release\SeeTaskReminder.exe') -PassThru
 try {
     Start-Sleep 5
     $hwnd = [U]::FindWindow('SeeProtoD2D', $null)

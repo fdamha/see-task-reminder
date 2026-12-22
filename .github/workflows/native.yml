@@ -1,0 +1,61 @@
+name: Native
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            proto-d2d -> target
+            core -> target
+
+      - name: Test core
+        working-directory: core
+        run: cargo test
+
+      - name: Test native app
+        working-directory: proto-d2d
+        run: cargo test --release
+
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
+
+      # a throwaway key: proves that signing and the app's verification agree
+      - name: Build, sign and verify the installer
+        shell: pwsh
+        run: |
+          $key = Join-Path $env:RUNNER_TEMP 'ci.key'
+          npx --yes "@tauri-apps/cli@2.12.6" signer generate -w $key -p ci --ci | Out-Null
+          $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content -Raw $key
+          $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = 'ci'
+          $env:SEE_PUBKEY = (Get-Content -Raw "$key.pub").Trim()
+          ./proto-d2d/package.ps1
+
+      - name: Upgrade from v0.5.0, update and uninstall
+        shell: pwsh
+        run: ./scripts/test-installer.ps1 -Setup (Get-Item proto-d2d/dist/*-setup.exe).FullName
+
+      # test build without Google credentials and with a throwaway signature: installer only
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SeeTaskReminder-test-installer
+          path: proto-d2d/dist/*-setup.exe
