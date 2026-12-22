@@ -11,12 +11,16 @@ use windows::Win32::Graphics::DirectWrite::{
 use crate::data::{Shared, TaskChange};
 use crate::paint;
 use crate::theme::Theme;
+use see_core::models::CardLayout;
 
+mod capture;
 mod cards;
 mod focus;
 mod header;
 mod notch;
+mod quickadd;
 mod tabs;
+mod toast;
 
 /// Panel features in draw order; each one draws at `Frame::top` and moves it down.
 pub fn all() -> Vec<Box<dyn Feature>> {
@@ -24,8 +28,13 @@ pub fn all() -> Vec<Box<dyn Feature>> {
         Box::new(header::Header::default()),
         Box::new(focus::Focus::default()),
         Box::new(tabs::Tabs::default()),
+        // quickadd before cards: it reserves the bottom row; toast after: it draws on top
+        Box::new(quickadd::QuickAdd::default()),
         Box::new(cards::Cards::default()),
+        Box::new(toast::Toast::default()),
         Box::new(notch::Notch::default()),
+        // drawn only while `Shared::capture`
+        Box::new(capture::Capture::default()),
     ]
 }
 
@@ -38,10 +47,23 @@ pub struct Hit {
     pub b: usize,
 }
 
-/// Open the inline title editor. `rect` is in window DIPs.
+/// What the inline editor is editing.
+pub enum EditTarget {
+    /// Title of one task.
+    Title { project_id: String, task_id: String },
+    /// Title and notes of a top-level task (multi-line: first line is the title).
+    Card { project_id: String, task_id: String },
+    /// A new subtask line; Enter adds it and keeps the editor open.
+    NewSubtask { project_id: String, parent_id: String },
+    /// The quick-add draft (multi-line: Shift+Enter).
+    Draft,
+    /// The quick-capture bar (one line).
+    Capture,
+}
+
+/// Open the inline editor. `rect` is in window DIPs.
 pub struct EditRequest {
-    pub project_id: String,
-    pub task_id: String,
+    pub target: EditTarget,
     pub text: String,
     pub rect: [f32; 4],
     pub color: u32,
@@ -58,6 +80,63 @@ pub enum Action {
     SelectTab(String),
     SetDone { project_id: String, task_id: String, done: bool },
     Edit(EditRequest),
+    /// Create a task (with optional subtasks).
+    Add(NewTask),
+    /// Hide now, delete for real when the undo toast expires.
+    Delete { project_id: String, task_id: String },
+    /// Bring the just-deleted task back.
+    Undo,
+    /// Show the snooze menu for a top-level task.
+    Snooze { project_id: String, task_id: String },
+    /// Show the context menu of a card.
+    Menu(MenuRequest),
+    /// Save the size of one card on one tab; `None` = back to automatic.
+    SetLayout { tab: String, task_id: String, layout: Option<CardLayout> },
+    /// Save the card order of the "Semua" tab (top-level task ids).
+    SetOrder(Vec<String>),
+}
+
+/// A right-clicked card: what its menu needs to act.
+pub struct MenuRequest {
+    pub project_id: String,
+    pub task_id: String,
+    pub done: bool,
+    /// Text for "Salin Teks".
+    pub copy: String,
+    pub edit: EditRequest,
+    /// `None` when the card takes no subtask (already done).
+    pub add_subtask: Option<EditRequest>,
+    /// Saved size (col_span, row_span) on this tab; `None` = automatic.
+    pub size: Option<(u8, u8)>,
+}
+
+/// A task typed into quick-add.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewTask {
+    pub project_id: String,
+    pub title: String,
+    pub notes: Option<String>,
+    /// Local YYYY-MM-DD.
+    pub due: Option<String>,
+    pub subtasks: Vec<String>,
+    /// The text as typed, to give it back if the write is refused.
+    pub raw: String,
+    /// Star it ("Fokus hari ini") once created.
+    pub starred: bool,
+}
+
+/// Keys the panel forwards while it has keyboard focus.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Key {
+    Left,
+    Right,
+    Up,
+    Down,
+    Space,
+    Enter,
+    Delete,
+    /// Offered to features before Esc closes the panel.
+    Escape,
 }
 
 #[derive(Clone, Copy)]
@@ -79,6 +158,8 @@ pub struct Frame<'a> {
     pub x1: f32,
     /// Next free y.
     pub top: f32,
+    /// Lowest free y; a feature pinned to the bottom moves it up.
+    pub bottom: f32,
     pub hover: Option<Hit>,
     pub hits: Vec<(Hit, [f32; 4])>,
     pub owner: usize,
@@ -133,12 +214,70 @@ pub trait Feature {
     /// A task was checked or renamed here (any feature may have caused it).
     fn task_changed(&mut self, _change: &TaskChange) {}
 
+    /// Drawn only while the quick-capture bar is up (`Shared::capture`).
+    fn capture(&self) -> bool {
+        false
+    }
+
+    /// The capture bar just opened; `Some(Action::Edit)` with `EditTarget::Capture`.
+    fn open_capture(&mut self, _prefill: &str, _data: &Shared) -> Option<Action> {
+        None
+    }
+
+    /// True while frames are still needed (an animation is running). Must end.
+    fn animating(&self) -> bool {
+        false
+    }
+
+    /// Enter "Atur Tata Letak" mode.
+    fn start_arrange(&mut self) {}
+
+    /// True while the panel must not auto-close (arrange mode).
+    fn holds_open(&self) -> bool {
+        false
+    }
+
+    /// Left button went down on a `hit` of this feature. `true` = it wants `drag`/`release`
+    /// (and then gets no `click` for this press). Positions are window DIPs.
+    fn press(&mut self, _hit: Hit, _x: f32, _y: f32, _data: &Shared) -> bool {
+        false
+    }
+
+    /// Pointer moved while pressed; `true` = redraw.
+    fn drag(&mut self, _x: f32, _y: f32) -> bool {
+        false
+    }
+
+    /// Button released after `press` returned true.
+    fn release(&mut self, _x: f32, _y: f32, _data: &Shared) -> Option<Action> {
+        None
+    }
+
     fn draw(&mut self, f: &mut Frame, data: &Shared) -> Result<()>;
 
     /// `hit` is one this feature registered; `rect` is its area.
     fn click(&mut self, _hit: Hit, _rect: [f32; 4], _data: &Shared) -> Option<Action> {
         None
     }
+
+    /// Right click on a `hit` of this feature.
+    fn context(&mut self, _hit: Hit, _data: &Shared) -> Option<Action> {
+        None
+    }
+
+    /// A key while the panel has focus. `Some` consumes it (the panel then redraws).
+    fn key(&mut self, _key: Key, _data: &Shared) -> Option<Option<Action>> {
+        None
+    }
+
+    /// The draft editor changed (`submit` false) or the user pressed Enter (`submit` true).
+    /// Only the feature that asked for `EditTarget::Draft` reacts.
+    fn draft(&mut self, _text: &str, _submit: bool, _data: &Shared) -> Option<Action> {
+        None
+    }
+
+    /// A submitted draft could not be written; give the text back.
+    fn draft_rejected(&mut self, _raw: &str) {}
 
     /// `y` in window DIPs. `Some(changed)` consumes the wheel.
     fn wheel(&mut self, _y: f32, _notches: f32, _horizontal: bool) -> Option<bool> {

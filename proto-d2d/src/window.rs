@@ -15,19 +15,21 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
+    GetAsyncKeyState, GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY, VK_CONTROL, VK_DELETE,
+    VK_DOWN, VK_ESCAPE, VK_LBUTTON, VK_LEFT, VK_MBUTTON, VK_RBUTTON, VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetWindowRect, GetWindowThreadProcessId, KillTimer, SetTimer, WindowFromPoint,
     WM_MOUSEHWHEEL, WM_TIMER, CreateWindowExW, DefWindowProcW, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassExW,
     ShowWindow, SystemParametersInfoW, IDC_ARROW, MA_NOACTIVATE, SPI_GETWORKAREA,
     SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_APP, WM_DESTROY, WM_ERASEBKGND,
-    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_PAINT, WM_SETTINGCHANGE,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_PAINT, WM_SETTINGCHANGE,
     WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_POPUP, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER, WM_ACTIVATE, WM_DISPLAYCHANGE, WM_DPICHANGED,
     WM_HOTKEY, WM_KEYDOWN, WM_POWERBROADCAST, WM_WTSSESSION_CHANGE,
 };
 
+use crate::features::Key;
 use crate::system::{self, Power};
 use crate::{tray, ui};
 
@@ -43,12 +45,22 @@ pub const WM_OPEN: u32 = WM_APP + 4;
 /// Timer ids: 30 ms watch (open panel / hovered notch) and 2 s focus-mode poll.
 const WATCH_TIMER: usize = 1;
 const FOCUS_TIMER: usize = 2;
+const DELETE_TIMER: usize = 3;
+/// How long a delete / a check can be undone.
+pub const UNDO_DELETE_MS: u32 = 4000;
+pub const UNDO_DONE_MS: u32 = 3000;
 
 /// Physical pixels.
 pub struct Placement { pub x: i32, pub y: i32, pub w: i32, pub h: i32, pub scale: f32, pub panel_h: f32 }
 
 pub enum Event {
     Click { x: i32, y: i32 },
+    /// Left button went down, client pixels.
+    Press { x: i32, y: i32 },
+    /// Alt+Shift+N.
+    Capture,
+    /// Right button released, client pixels.
+    RClick { x: i32, y: i32 },
     /// Pointer moved, client pixels.
     Move { x: i32, y: i32 },
     /// Pointer left the window.
@@ -61,7 +73,15 @@ pub enum Event {
     /// The sync worker sent an update.
     Data,
     /// The inline editor finished.
-    EditDone { commit: bool },
+    EditDone { commit: bool, enter: bool },
+    /// The quick-add draft text changed.
+    EditChanged,
+    /// A navigation key while the panel has focus.
+    Key(Key),
+    /// Ctrl+Z while the panel has focus.
+    Undo,
+    /// The undo window of a delete ran out.
+    DeleteDue,
     /// Watch timer while the panel is open (auto-hide).
     Tick,
     /// Horizontal wheel/touchpad; positive = right.
@@ -237,6 +257,18 @@ pub fn start_focus_poll(hwnd: HWND) {
     }
 }
 
+/// (Re)start the undo countdown, or cancel it.
+pub fn undo_timer(hwnd: HWND, ms: Option<u32>) {
+    // SAFETY: hwnd is our window; timer id 3 is only used here.
+    unsafe {
+        if let Some(ms) = ms {
+            SetTimer(Some(hwnd), DELETE_TIMER, ms, None);
+        } else {
+            let _ = KillTimer(Some(hwnd), DELETE_TIMER);
+        }
+    }
+}
+
 /// Start or stop the 30 ms auto-hide watch (runs only while the panel is open).
 pub fn watch(hwnd: HWND, on: bool) {
     // SAFETY: hwnd is our window; timer id 1 is only used here.
@@ -285,10 +317,26 @@ unsafe extern "system" fn wndproc(
 ) -> LRESULT {
     match msg {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_LBUTTONDOWN => {
+            let x = (lparam.0 & 0xFFFF) as i16 as i32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+            // SAFETY: hwnd is this window; released on button up.
+            unsafe { SetCapture(hwnd) };
+            push_event(hwnd, Event::Press { x, y });
+            LRESULT(0)
+        }
         WM_LBUTTONUP => {
+            // SAFETY: no preconditions.
+            let _ = unsafe { ReleaseCapture() };
             let x = (lparam.0 & 0xFFFF) as i16 as i32;
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
             push_event(hwnd, Event::Click { x, y });
+            LRESULT(0)
+        }
+        windows::Win32::UI::WindowsAndMessaging::WM_RBUTTONUP => {
+            let x = (lparam.0 & 0xFFFF) as i16 as i32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+            push_event(hwnd, Event::RClick { x, y });
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
@@ -326,7 +374,11 @@ unsafe extern "system" fn wndproc(
             LRESULT(0)
         }
         WM_TIMER => {
-            push_event(hwnd, if wparam.0 == FOCUS_TIMER { Event::FocusPoll } else { Event::Tick });
+            push_event(hwnd, match wparam.0 {
+                FOCUS_TIMER => Event::FocusPoll,
+                DELETE_TIMER => Event::DeleteDue,
+                _ => Event::Tick,
+            });
             LRESULT(0)
         }
         WM_MOUSEHWHEEL => {
@@ -373,7 +425,7 @@ unsafe extern "system" fn wndproc(
             LRESULT(0)
         }
         WM_HOTKEY => {
-            push_event(hwnd, Event::Hotkey);
+            push_event(hwnd, if wparam.0 == system::CAPTURE_HOTKEY_ID as usize { Event::Capture } else { Event::Hotkey });
             LRESULT(0)
         }
         WM_OPEN => {
@@ -382,6 +434,30 @@ unsafe extern "system" fn wndproc(
         }
         WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => {
             push_event(hwnd, Event::Escape);
+            LRESULT(0)
+        }
+        WM_KEYDOWN => {
+            // bit 30: auto-repeat. Only the arrows may repeat.
+            let repeat = lparam.0 & (1 << 30) != 0;
+            // SAFETY: GetKeyState has no preconditions.
+            let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
+            let key = match VIRTUAL_KEY(wparam.0 as u16) {
+                VK_LEFT => Some(Key::Left),
+                VK_RIGHT => Some(Key::Right),
+                VK_UP => Some(Key::Up),
+                VK_DOWN => Some(Key::Down),
+                VK_SPACE if !repeat => Some(Key::Space),
+                VK_RETURN if !repeat => Some(Key::Enter),
+                VK_DELETE if !repeat => Some(Key::Delete),
+                VK_Z if ctrl && !repeat => {
+                    push_event(hwnd, Event::Undo);
+                    None
+                }
+                _ => None,
+            };
+            if let Some(key) = key {
+                push_event(hwnd, Event::Key(key));
+            }
             LRESULT(0)
         }
         WM_ACTIVATE => {

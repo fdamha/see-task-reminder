@@ -12,7 +12,7 @@ use windows::Win32::System::RemoteDesktop::{
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, MOD_ALT, MOD_NOREPEAT, MOD_SHIFT, VK_Y,
+    RegisterHotKey, MOD_ALT, MOD_NOREPEAT, MOD_SHIFT, VK_N, VK_Y,
 };
 use windows::Win32::UI::Shell::SHQueryUserNotificationState;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -23,6 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 pub const HOTKEY_ID: i32 = 1;
+pub const CAPTURE_HOTKEY_ID: i32 = 2;
 
 /// Last foreground window that was another app (not us, not the shell).
 static LAST_APP: AtomicIsize = AtomicIsize::new(0);
@@ -130,6 +131,15 @@ pub fn register_hotkey(hwnd: HWND) -> bool {
             MOD_ALT | MOD_SHIFT | MOD_NOREPEAT,
             u32::from(VK_Y.0),
         )
+    }
+    .is_ok()
+}
+
+/// Alt+Shift+N. Fails while the old app holds it; that is not fatal.
+pub fn register_capture_hotkey(hwnd: HWND) -> bool {
+    // SAFETY: hwnd is a valid window handle.
+    unsafe {
+        RegisterHotKey(Some(hwnd), CAPTURE_HOTKEY_ID, MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, u32::from(VK_N.0))
     }
     .is_ok()
 }

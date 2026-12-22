@@ -2,9 +2,10 @@
 
 mod view;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::mem::ManuallyDrop;
+use std::time::Instant;
 
 use windows::core::{Interface, Result};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D1_GRADIENT_STOP};
@@ -23,15 +24,14 @@ use windows::Win32::Graphics::DirectWrite::{
 use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::data::{Shared, TaskChange, Urgency};
-use crate::features::{Action, EditRequest, Face, Feature, Frame, Hit};
+use crate::features::{Action, EditRequest, EditTarget, Face, Feature, Frame, Hit, Key, MenuRequest};
 use crate::icons::{self, Icon};
 use crate::paint::{
-    clip_rect, draw_layout, draw_text, measure_text, min_hit_box, rect_f, rgba, rrect, CARD_R, GAP,
+    clip_rect, draw_layout, draw_text, measure_text, min_hit_box, mix_hex, rect_f, rgba, rrect, CARD_R, GAP,
 };
 
 use view::Card;
 
-const PANEL_PAD: f32 = 10.0;
 const FEED_PAD_X: f32 = 6.0;
 const FEED_PAD_TOP: f32 = 16.0;
 const FEED_PAD_BOT: f32 = 6.0;
@@ -42,6 +42,40 @@ const HIT_CHECK: u8 = 1;
 const HIT_TITLE: u8 = 2;
 const HIT_SUB_CHECK: u8 = 3;
 const HIT_SUB_TITLE: u8 = 4;
+const HIT_DELETE: u8 = 5;
+const HIT_SNOOZE: u8 = 6;
+const HIT_SUB_DELETE: u8 = 7;
+const HIT_ARRANGE_DONE: u8 = 8;
+const HIT_SIZE: u8 = 9;
+const HIT_DRAG: u8 = 10;
+const SUB_EDIT_H: f32 = 20.0;
+const ARRANGE_BAR_H: f32 = 28.0;
+const ARRANGE_BAR_GAP: f32 = 6.0;
+const SIZE_BTN_W: f32 = 32.0;
+const SIZE_BTN_H: f32 = 20.0;
+const ANIM_SECS: f32 = 0.18;
+
+#[derive(Clone, Copy)]
+struct CardRects {
+    edit: [f32; 4],
+    next_sub: [f32; 4],
+}
+
+struct DragState {
+    id: String,
+    grab_dx: f32,
+    grab_dy: f32,
+    ptr_x: f32,
+    ptr_y: f32,
+    preview_order: Vec<String>,
+    start_order: Vec<String>,
+}
+
+struct CardAnim {
+    from: [f32; 4],
+    to: [f32; 4],
+    start: Instant,
+}
 
 #[derive(Default)]
 pub struct Cards {
@@ -49,6 +83,94 @@ pub struct Cards {
     scroll: f32,
     max_scroll: f32,
     feed: [f32; 4],
+    selected: Option<String>,
+    /// Card rects in content coords (y = 0 at top of scroll content), indexed like `cards`.
+    card_rects: Vec<[f32; 4]>,
+    /// Edit and next-subtask rects in window DIPs for visible cards.
+    edit_rects: Vec<Option<CardRects>>,
+    view_h: f32,
+    arranging: bool,
+    in_completed: bool,
+    drag: Option<DragState>,
+    prev_rects: HashMap<String, [f32; 4]>,
+    anims: HashMap<String, CardAnim>,
+    skip_anim: bool,
+}
+
+/// Clamp `rect` vertically inside `feed` without changing its height.
+fn clamp_rect_y(rect: [f32; 4], feed: [f32; 4]) -> [f32; 4] {
+    let h = rect[3] - rect[1];
+    let max_y = (feed[3] - h).max(feed[1]);
+    let y = rect[1].clamp(feed[1], max_y);
+    [rect[0], y, rect[2], y + h]
+}
+
+fn card_edit_request(card: &Card, rect: [f32; 4]) -> EditRequest {
+    EditRequest {
+        target: EditTarget::Card {
+            project_id: card.project_id.clone(),
+            task_id: card.id.clone(),
+        },
+        text: view::card_edit_text(card),
+        rect,
+        color: card.color,
+        display: false,
+        size: 11.0,
+    }
+}
+
+fn overlaps(a0: f32, a1: f32, b0: f32, b1: f32) -> bool {
+    a0 < b1 - 0.5 && b0 < a1 - 0.5
+}
+
+/// Closest card in the given arrow direction (content coords).
+fn navigate_card(rects: &[[f32; 4]], current: usize, key: Key) -> Option<usize> {
+    let cur = *rects.get(current)?;
+    let (cx, cy) = ((cur[0] + cur[2]) * 0.5, (cur[1] + cur[3]) * 0.5);
+    let mut best: Option<(f32, usize)> = None;
+    for (i, r) in rects.iter().enumerate() {
+        if i == current {
+            continue;
+        }
+        let (tx, ty) = ((r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5);
+        let score = match key {
+            Key::Left if tx < cx - 1.0 && overlaps(cur[1], cur[3], r[1], r[3]) => {
+                (cx - tx) + (ty - cy).abs() * 2.0
+            }
+            Key::Right if tx > cx + 1.0 && overlaps(cur[1], cur[3], r[1], r[3]) => {
+                (tx - cx) + (ty - cy).abs() * 2.0
+            }
+            Key::Up if ty < cy - 1.0 && overlaps(cur[0], cur[2], r[0], r[2]) => {
+                (cy - ty) + (tx - cx).abs() * 2.0
+            }
+            Key::Down if ty > cy + 1.0 && overlaps(cur[0], cur[2], r[0], r[2]) => {
+                (ty - cy) + (tx - cx).abs() * 2.0
+            }
+            _ => continue,
+        };
+        if best.map_or(true, |(b, _)| score < b) {
+            best = Some((score, i));
+        }
+    }
+    best.map(|(_, i)| i)
+}
+
+impl Cards {
+    fn selected_index(&self) -> Option<usize> {
+        let id = self.selected.as_deref()?;
+        self.cards.iter().position(|c| c.id == id)
+    }
+
+    fn scroll_into_view(&mut self, rect: [f32; 4]) {
+        let mut s = self.scroll;
+        if rect[3] > s + self.view_h {
+            s = rect[3] - self.view_h;
+        }
+        if rect[1] < s {
+            s = rect[1];
+        }
+        self.scroll = s.clamp(0.0, self.max_scroll);
+    }
 }
 
 struct Formats {
@@ -60,8 +182,12 @@ struct Formats {
     todo_notes: IDWriteTextFormat,
     badge: IDWriteTextFormat,
     sub: IDWriteTextFormat,
+    btn_x: IDWriteTextFormat,
     empty_title: IDWriteTextFormat,
     empty_sub: IDWriteTextFormat,
+    bar_label: IDWriteTextFormat,
+    bar_btn: IDWriteTextFormat,
+    size_pill: IDWriteTextFormat,
 }
 
 impl Formats {
@@ -79,8 +205,12 @@ impl Formats {
             todo_notes: f.format(Face::Body, DWRITE_FONT_WEIGHT_NORMAL, 10.5, lead, near, true, false)?,
             badge: f.format(Face::Display, DWRITE_FONT_WEIGHT_SEMI_BOLD, 8.5, ctr, mid, false, false)?,
             sub: f.format(Face::Body, DWRITE_FONT_WEIGHT_NORMAL, 10.5, lead, near, true, false)?,
+            btn_x: f.format(Face::Body, DWRITE_FONT_WEIGHT_BOLD, 12.0, ctr, mid, false, false)?,
             empty_title: f.format(Face::Body, DWRITE_FONT_WEIGHT_BOLD, 12.0, ctr, mid, false, false)?,
             empty_sub: f.format(Face::Body, DWRITE_FONT_WEIGHT_MEDIUM, 11.0, ctr, mid, false, false)?,
+            bar_label: f.format(Face::Body, DWRITE_FONT_WEIGHT_SEMI_BOLD, 10.5, lead, mid, false, true)?,
+            bar_btn: f.format(Face::Body, DWRITE_FONT_WEIGHT_SEMI_BOLD, 10.0, ctr, mid, false, false)?,
+            size_pill: f.format(Face::Display, DWRITE_FONT_WEIGHT_BOLD, 9.0, ctr, mid, false, false)?,
         })
     }
 }
@@ -93,8 +223,10 @@ struct MeasuredCard {
     height: f32,
 }
 
-fn measure_card(dw: &IDWriteFactory, fmt: &Formats, card: &Card, w: f32) -> Result<MeasuredCard> {
-    let has_star = card.starred && !card.done;
+fn measure_card(dw: &IDWriteFactory, fmt: &Formats, card: &Card, w: f32, arranging: bool) -> Result<MeasuredCard> {
+    let has_star = card.starred && !card.done && !arranging;
+    // room for the size badge while arranging
+    let badge = arranging && !card.done;
     let pad_x = if card.is_note { 12.0 } else { 10.0 };
     let inner_w = (w - pad_x * 2.0).max(20.0);
 
@@ -110,7 +242,7 @@ fn measure_card(dw: &IDWriteFactory, fmt: &Formats, card: &Card, w: f32) -> Resu
         // py-2 (16) + meta row (16) + mb-1 (4) + title + notes
         (tl, th, nl, nh, 16.0 + 16.0 + 4.0 + th + nh)
     } else {
-        let tw = (inner_w - 22.0 - if has_star { 20.0 } else { 0.0 }).max(20.0);
+        let tw = (inner_w - 22.0 - if badge { SIZE_BTN_W + 2.0 } else if has_star { 20.0 } else { 0.0 }).max(20.0);
         let (tl, _, th) = measure_text(dw, &fmt.todo_title, &card.title, tw)?;
         let (nl, nh) = if !card.notes.is_empty() {
             let (l, _, h) = measure_text(dw, &fmt.todo_notes, &card.notes, tw)?;
@@ -227,8 +359,485 @@ fn push_fade(
     }
 }
 
+struct DrawCtx<'a> {
+    dc: &'a ID2D1DeviceContext,
+    dw: &'a IDWriteFactory,
+    brush: &'a ID2D1SolidColorBrush,
+    theme: &'static crate::theme::Theme,
+    fmt: &'a Formats,
+    hovered: Option<(u8, usize, usize)>,
+    feed_rect: [f32; 4],
+    arranging: bool,
+    allow_drag: bool,
+    is_floating: bool,
+    selected: Option<&'a str>,
+}
+
+fn draw_card_body(
+    ctx: &DrawCtx<'_>,
+    i: usize,
+    card: &Card,
+    mc: &MeasuredCard,
+    rect: [f32; 4],
+    hits: &mut Vec<(u8, usize, usize, [f32; 4])>,
+) -> Result<CardRects> {
+    let dc = ctx.dc;
+    let dw = ctx.dw;
+    let brush = ctx.brush;
+    let t = ctx.theme;
+    let fmt = ctx.fmt;
+    let hovered = ctx.hovered;
+    let feed_rect = ctx.feed_rect;
+    let [cx0, cy0, cx1, cy1] = rect;
+
+    let op = if ctx.is_floating {
+        0.85
+    } else if ctx.arranging && card.done {
+        0.50
+    } else if card.done {
+        0.75
+    } else {
+        1.0
+    };
+    let ink_on = rgba(t.on_card, op);
+    let is_sel = !ctx.arranging && ctx.selected == Some(card.id.as_str());
+    let card_hov = if ctx.arranging {
+        !card.done && matches!(hovered, Some((HIT_DRAG | HIT_SIZE, ci, _)) if ci == i)
+    } else {
+        matches!(
+            hovered,
+            Some((
+                HIT_CARD | HIT_CHECK | HIT_TITLE | HIT_SUB_CHECK | HIT_SUB_TITLE
+                    | HIT_DELETE | HIT_SNOOZE | HIT_SUB_DELETE,
+                ci,
+                _,
+            )) if ci == i
+        )
+    };
+
+    let rr = rrect(cx0, cy0, cx1, cy1, CARD_R);
+    // SAFETY: dc and brush valid.
+    unsafe {
+        brush.SetColor(&rgba(card.color, op));
+        dc.FillRoundedRectangle(&rr, brush);
+        if ctx.is_floating {
+            brush.SetColor(&rgba(t.ink, 0.55));
+            dc.DrawRoundedRectangle(&rr, brush, 1.5, None);
+        } else if is_sel {
+            brush.SetColor(&rgba(t.ink, 1.0));
+            dc.DrawRoundedRectangle(&rr, brush, 2.0, None);
+        } else if ctx.arranging && !card.done {
+            brush.SetColor(&rgba(
+                if card_hov { t.ink } else { t.on_card },
+                if card_hov { 0.55 } else { 0.25 },
+            ));
+            dc.DrawRoundedRectangle(&rr, brush, if card_hov { 1.25 } else { 1.0 }, None);
+        } else if card_hov {
+            brush.SetColor(&rgba(t.on_card, 0.16));
+            dc.DrawRoundedRectangle(&rr, brush, 1.0, None);
+        }
+    }
+
+    if !ctx.is_floating {
+        if ctx.arranging {
+            if !card.done && ctx.allow_drag {
+                if let Some(hr) = clip_rect(rect, feed_rect) {
+                    hits.push((HIT_DRAG, i, 0, hr));
+                }
+            }
+        } else if let Some(hr) = clip_rect(rect, feed_rect) {
+            hits.push((HIT_CARD, i, 0, hr));
+        }
+    }
+
+    let has_star = card.starred && !card.done && !ctx.arranging;
+    if has_star {
+        let sx = cx1 - 6.0 - 10.0;
+        let sy = cy0 + 6.0 + 10.0;
+        // SAFETY: dc and brush valid.
+        unsafe {
+            brush.SetColor(&rgba(t.on_card, 1.0));
+            dc.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: Vector2 { X: sx, Y: sy },
+                    radiusX: 9.0,
+                    radiusY: 9.0,
+                },
+                brush,
+            );
+            brush.SetColor(&rgba(0xf4d18c, 1.0));
+        }
+        icons::draw(dc, brush, Icon::Star, sx - 5.0, sy - 5.0, 10.0);
+    }
+
+    let draw_pills = |rx_end: f32, mid_y: f32| -> f32 {
+        let mut rx = rx_end;
+        if let Some(days) = card.days_left {
+            let lbl = format!("{days}h");
+            let tw = measure_text(dw, &fmt.badge, &lbl, 48.0).map(|x| x.1).unwrap_or(14.0);
+            let pw = tw + 22.0;
+            let px0 = rx - pw;
+            let py0 = mid_y - 7.5;
+            let py1 = mid_y + 7.5;
+            // SAFETY: dc and brush valid.
+            unsafe {
+                brush.SetColor(&rgba(t.on_card, 0.15 * op));
+                dc.FillRoundedRectangle(&rrect(px0, py0, rx, py1, 7.5), brush);
+                brush.SetColor(&ink_on);
+            }
+            icons::draw(dc, brush, Icon::Clock, px0 + 5.0, mid_y - 5.0, 10.0);
+            draw_text(dc, brush, &fmt.badge, &lbl, rect_f(px0 + 15.0, py0, rx - 4.0, py1), ink_on);
+            rx = px0 - 4.0;
+        }
+        if !card.done {
+            if let Some((ref lbl, urg)) = card.due {
+                let tw = measure_text(dw, &fmt.badge, lbl, 80.0).map(|x| x.1).unwrap_or(30.0);
+                let pw = tw + 12.0;
+                let px0 = rx - pw;
+                let py0 = mid_y - 7.5;
+                let py1 = mid_y + 7.5;
+                let (bg_c, fg_c) = if urg == Urgency::Overdue {
+                    (rgba(0x991b1b, op), rgba(0xffffff, op))
+                } else {
+                    (rgba(t.on_card, 0.15 * op), ink_on)
+                };
+                // SAFETY: dc and brush valid.
+                unsafe {
+                    brush.SetColor(&bg_c);
+                    dc.FillRoundedRectangle(&rrect(px0, py0, rx, py1, 7.5), brush);
+                }
+                draw_text(dc, brush, &fmt.badge, lbl, rect_f(px0, py0, rx, py1), fg_c);
+                rx = px0 - 4.0;
+            }
+        }
+        if !card.subs.is_empty() {
+            let done_s = card.subs.iter().filter(|s| s.done).count();
+            let lbl = format!("{done_s}/{}", card.subs.len());
+            let tw = measure_text(dw, &fmt.badge, &lbl, 40.0).map(|x| x.1).unwrap_or(18.0);
+            let pw = tw + 24.0;
+            let px0 = rx - pw;
+            let py0 = mid_y - 7.5;
+            let py1 = mid_y + 7.5;
+            // SAFETY: dc and brush valid.
+            unsafe {
+                brush.SetColor(&rgba(t.on_card, 0.14 * op));
+                dc.FillRoundedRectangle(&rrect(px0, py0, rx, py1, 7.5), brush);
+            }
+            let ratio = done_s as f32 / card.subs.len() as f32;
+            draw_ring(dc, brush, px0 + 10.0, mid_y, ratio, rgba(t.on_card, 0.22 * op), ink_on);
+            draw_text(dc, brush, &fmt.badge, &lbl, rect_f(px0 + 16.0, py0, rx - 3.0, py1), ink_on);
+            rx = px0 - 4.0;
+        }
+        rx
+    };
+
+    let reserve_size = ctx.arranging && !card.done;
+    let (sub_top, edit_rect) = if card.is_note {
+        let lx = cx0 + 12.0;
+        let rx = cx1 - 12.0 - if has_star { 18.0 } else if reserve_size { SIZE_BTN_W + 4.0 } else { 0.0 };
+        let chk_cx = lx + 8.0;
+        let chk_cy = cy0 + 8.0 + 8.0;
+        // SAFETY: dc and brush valid.
+        unsafe {
+            brush.SetColor(&rgba(t.on_card, if card.done { op } else { 0.20 * op }));
+            dc.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: Vector2 { X: chk_cx, Y: chk_cy },
+                    radiusX: 8.0,
+                    radiusY: 8.0,
+                },
+                brush,
+            );
+        }
+        if card.done {
+            // SAFETY: brush valid.
+            unsafe { brush.SetColor(&rgba(0xffffff, op)) };
+            icons::draw(dc, brush, Icon::Check, chk_cx - 5.0, chk_cy - 5.0, 10.0);
+        }
+        if !ctx.arranging && !ctx.is_floating {
+            if let Some(hr) = clip_rect(min_hit_box(chk_cx, chk_cy, 16.0), feed_rect) {
+                hits.push((HIT_CHECK, i, 0, hr));
+            }
+        }
+
+        let up = card.label.to_uppercase();
+        let lbl_rx = draw_pills(rx, chk_cy);
+        draw_text(
+            dc,
+            brush,
+            &fmt.label_note,
+            &up,
+            rect_f(lx + 22.0, cy0 + 8.0, lbl_rx.max(lx + 24.0), cy0 + 24.0),
+            rgba(t.on_card, 0.75 * op),
+        );
+
+        let ty = cy0 + 28.0;
+        draw_layout(dc, brush, &mc.title, card.title.encode_utf16().count(), lx, ty, ink_on, card.done)?;
+        let mut cur_y = ty + mc.title_h;
+        if let Some((ref nl, nh)) = mc.notes {
+            cur_y += 2.0;
+            draw_layout(
+                dc,
+                brush,
+                nl,
+                card.notes.encode_utf16().count(),
+                lx,
+                cur_y,
+                rgba(t.on_card, 0.90 * op),
+                card.done,
+            )?;
+            cur_y += nh;
+        }
+        let edit_rx = if mc.notes.is_some() { cx1 - 12.0 } else { rx };
+        let er = [lx, ty, edit_rx, cur_y];
+        if !ctx.arranging && !ctx.is_floating {
+            if let Some(hr) = clip_rect(er, feed_rect) {
+                hits.push((HIT_TITLE, i, 0, hr));
+            }
+        }
+        (cur_y, er)
+    } else {
+        let lx = cx0 + 10.0;
+        let rx = cx1 - 10.0;
+        let chk_cx = lx + 7.0;
+        let chk_cy = cy0 + 10.0 + 7.0;
+        // SAFETY: dc and brush valid.
+        unsafe {
+            brush.SetColor(&rgba(t.on_card, if card.done { op } else { 0.20 * op }));
+            dc.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: Vector2 { X: chk_cx, Y: chk_cy },
+                    radiusX: 7.0,
+                    radiusY: 7.0,
+                },
+                brush,
+            );
+        }
+        if card.done {
+            // SAFETY: brush valid.
+            unsafe { brush.SetColor(&rgba(0xffffff, op)) };
+            icons::draw(dc, brush, Icon::Check, chk_cx - 4.0, chk_cy - 4.0, 8.0);
+        }
+        if !ctx.arranging && !ctx.is_floating {
+            if let Some(hr) = clip_rect(min_hit_box(chk_cx, chk_cy, 14.0), feed_rect) {
+                hits.push((HIT_CHECK, i, 0, hr));
+            }
+        }
+
+        let tx = lx + 22.0;
+        let ty = cy0 + 8.0;
+        let trx = rx - if has_star { 20.0 } else if reserve_size { SIZE_BTN_W + 2.0 } else { 0.0 };
+        draw_layout(dc, brush, &mc.title, card.title.encode_utf16().count(), tx, ty, ink_on, card.done)?;
+        let mut cur_y = ty + mc.title_h;
+        if let Some((ref nl, nh)) = mc.notes {
+            cur_y += 2.0;
+            draw_layout(
+                dc,
+                brush,
+                nl,
+                card.notes.encode_utf16().count(),
+                tx,
+                cur_y,
+                rgba(t.on_card, 0.80 * op),
+                card.done,
+            )?;
+            cur_y += nh;
+        }
+        let er = [tx, ty, trx, cur_y];
+        if !ctx.arranging && !ctx.is_floating {
+            if let Some(hr) = clip_rect(er, feed_rect) {
+                hits.push((HIT_TITLE, i, 0, hr));
+            }
+        }
+
+        let fy_mid = cy1 - 8.0 - 8.0;
+        let lbl_rx = draw_pills(rx, fy_mid);
+        let up = card.label.to_uppercase();
+        draw_text(
+            dc,
+            brush,
+            &fmt.label_todo,
+            &up,
+            rect_f(lx + 20.0, fy_mid - 8.0, lbl_rx.max(lx + 22.0), fy_mid + 8.0),
+            rgba(t.on_card, 0.75 * op),
+        );
+        (cur_y.max(ty + 16.0), er)
+    };
+
+    let lx = cx0 + if card.is_note { 12.0 } else { 10.0 };
+    let rx = cx1 - if card.is_note { 12.0 } else { 10.0 };
+    let mut next_sub_y = sub_top + 12.0;
+    if !card.subs.is_empty() {
+        let div_sy = sub_top + 6.0;
+        // SAFETY: dc and brush valid.
+        unsafe {
+            brush.SetColor(&rgba(t.on_card, 0.10 * op));
+            dc.FillRectangle(&rect_f(lx, div_sy, rx, div_sy + 1.0), brush);
+        }
+        let mut sy = div_sy + 6.0;
+        for (si, sub) in card.subs.iter().enumerate() {
+            let (ref sl, sh) = mc.subs[si];
+            let scx = lx + 6.0;
+            let scy = sy + 8.0;
+            // SAFETY: dc and brush valid.
+            unsafe {
+                brush.SetColor(&rgba(t.on_card, if sub.done { op } else { 0.18 * op }));
+                dc.FillEllipse(
+                    &D2D1_ELLIPSE {
+                        point: Vector2 { X: scx, Y: scy },
+                        radiusX: 6.0,
+                        radiusY: 6.0,
+                    },
+                    brush,
+                );
+            }
+            if sub.done {
+                // SAFETY: brush valid.
+                unsafe { brush.SetColor(&rgba(0xffffff, op)) };
+                icons::draw(dc, brush, Icon::Check, scx - 4.0, scy - 4.0, 8.0);
+            }
+            if !ctx.arranging && !ctx.is_floating {
+                if let Some(hr) = clip_rect(min_hit_box(scx, scy, 12.0), feed_rect) {
+                    hits.push((HIT_SUB_CHECK, i, si, hr));
+                }
+            }
+            let stx = lx + 18.0;
+            let sop = if sub.done { 0.75 * op } else { op };
+            draw_layout(dc, brush, sl, sub.title.encode_utf16().count(), stx, sy + 1.0, rgba(t.on_card, sop), sub.done)?;
+            if !ctx.arranging && !ctx.is_floating {
+                if let Some(hr) = clip_rect([stx, sy, rx, sy + sh], feed_rect) {
+                    hits.push((HIT_SUB_TITLE, i, si, hr));
+                }
+                let sub_hov = matches!(
+                    hovered,
+                    Some((HIT_SUB_CHECK | HIT_SUB_TITLE | HIT_SUB_DELETE, ci, s_idx))
+                        if ci == i && s_idx == si
+                );
+                if sub_hov {
+                    let bx = rx - 7.0;
+                    let by = sy + 8.0;
+                    let del_hov = hovered == Some((HIT_SUB_DELETE, i, si));
+                    // SAFETY: dc and brush valid.
+                    unsafe {
+                        brush.SetColor(&rgba(t.on_card, if del_hov { 0.92 } else { 0.72 }));
+                        dc.FillEllipse(
+                            &D2D1_ELLIPSE {
+                                point: Vector2 { X: bx, Y: by },
+                                radiusX: 7.0,
+                                radiusY: 7.0,
+                            },
+                            brush,
+                        );
+                    }
+                    draw_text(
+                        dc,
+                        brush,
+                        &fmt.btn_x,
+                        "×",
+                        rect_f(bx - 7.0, by - 8.0, bx + 7.0, by + 7.0),
+                        rgba(0xffffff, 1.0),
+                    );
+                    if let Some(hr) = clip_rect(min_hit_box(bx, by, 14.0), feed_rect) {
+                        hits.push((HIT_SUB_DELETE, i, si, hr));
+                    }
+                }
+            }
+            sy += sh + 4.0;
+        }
+        next_sub_y = sy;
+    }
+
+    if ctx.arranging && !card.done {
+        // Registered after HIT_DRAG so clicking the size pill does not start a drag.
+        let bx1 = cx1 - 6.0;
+        let bx0 = bx1 - SIZE_BTN_W;
+        let by0 = cy0 + 6.0;
+        let by1 = by0 + SIZE_BTN_H;
+        let size_hov = !ctx.is_floating && hovered == Some((HIT_SIZE, i, 0));
+        let lbl = format!("{}x{}", card.col_span, card.row_span);
+        // SAFETY: dc and brush valid.
+        unsafe {
+            brush.SetColor(&rgba(t.on_card, if size_hov { 1.0 } else { 0.88 * op }));
+            dc.FillRoundedRectangle(&rrect(bx0, by0, bx1, by1, SIZE_BTN_H * 0.5), brush);
+        }
+        draw_text(
+            dc,
+            brush,
+            &fmt.size_pill,
+            &lbl,
+            rect_f(bx0, by0, bx1, by1),
+            rgba(0xffffff, 1.0),
+        );
+        if !ctx.is_floating {
+            if let Some(hr) = clip_rect([bx0, by0, bx1, by1], feed_rect) {
+                hits.push((HIT_SIZE, i, 0, hr));
+            }
+        }
+    } else if !ctx.arranging && !ctx.is_floating && (card_hov || is_sel) {
+        let btn_cy = cy0 + 6.0 + 10.0;
+        let mut bx = if has_star { cx1 - 38.0 } else { cx1 - 15.0 };
+        let del_hov = hovered == Some((HIT_DELETE, i, 0));
+        // SAFETY: dc and brush valid.
+        unsafe {
+            brush.SetColor(&rgba(t.on_card, if del_hov { 1.0 } else { 0.86 }));
+            dc.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: Vector2 { X: bx, Y: btn_cy },
+                    radiusX: 9.0,
+                    radiusY: 9.0,
+                },
+                brush,
+            );
+        }
+        draw_text(
+            dc,
+            brush,
+            &fmt.btn_x,
+            "×",
+            rect_f(bx - 9.0, btn_cy - 10.0, bx + 9.0, btn_cy + 9.0),
+            rgba(0xffffff, 1.0),
+        );
+        if let Some(hr) = clip_rect(min_hit_box(bx, btn_cy, 18.0), feed_rect) {
+            hits.push((HIT_DELETE, i, 0, hr));
+        }
+
+        if !card.done {
+            bx -= 22.0;
+            let snz_hov = hovered == Some((HIT_SNOOZE, i, 0));
+            // SAFETY: dc and brush valid.
+            unsafe {
+                brush.SetColor(&rgba(t.on_card, if snz_hov { 1.0 } else { 0.86 }));
+                dc.FillEllipse(
+                    &D2D1_ELLIPSE {
+                        point: Vector2 { X: bx, Y: btn_cy },
+                        radiusX: 9.0,
+                        radiusY: 9.0,
+                    },
+                    brush,
+                );
+                brush.SetColor(&rgba(0xffffff, 1.0));
+            }
+            icons::draw(dc, brush, Icon::Clock, bx - 5.0, btn_cy - 5.0, 10.0);
+            if let Some(hr) = clip_rect(min_hit_box(bx, btn_cy, 18.0), feed_rect) {
+                hits.push((HIT_SNOOZE, i, 0, hr));
+            }
+        }
+    }
+
+    Ok(CardRects {
+        edit: edit_rect,
+        next_sub: [lx + 18.0, next_sub_y, rx, next_sub_y + SUB_EDIT_H],
+    })
+}
+
 impl Feature for Cards {
     fn data_changed(&mut self, data: &Shared) {
+        self.in_completed = data.active == "completed";
+        if self.in_completed {
+            self.arranging = false;
+            self.drag = None;
+        }
+        let prev_idx = self.selected_index();
         let visible_done: HashSet<String> = if data.active == "completed" {
             HashSet::new()
         } else {
@@ -239,15 +848,116 @@ impl Feature for Cards {
                 .collect()
         };
         self.cards = view::rebuild_cards(data, &visible_done);
+        if let Some(id) = self.selected.as_deref() {
+            if !self.cards.iter().any(|c| c.id == id) {
+                self.selected = prev_idx
+                    .filter(|_| !self.cards.is_empty())
+                    .map(|idx| self.cards[idx.min(self.cards.len() - 1)].id.clone());
+            }
+        }
     }
 
     fn tab_changed(&mut self, data: &Shared) {
+        self.in_completed = data.active == "completed";
+        if self.in_completed {
+            self.arranging = false;
+        }
+        self.drag = None;
         self.scroll = 0.0;
+        self.selected = None;
+        self.prev_rects.clear();
+        self.anims.clear();
+        self.skip_anim = true;
         self.cards = view::rebuild_cards(data, &HashSet::new());
     }
 
     fn task_changed(&mut self, change: &TaskChange) {
         view::apply_task_change(&mut self.cards, change);
+    }
+
+    fn animating(&self) -> bool {
+        let now = Instant::now();
+        self.anims
+            .values()
+            .any(|a| now.saturating_duration_since(a.start).as_secs_f32() < ANIM_SECS)
+    }
+
+    fn start_arrange(&mut self) {
+        if self.in_completed {
+            return;
+        }
+        self.arranging = true;
+        self.selected = None;
+        self.drag = None;
+    }
+
+    fn holds_open(&self) -> bool {
+        self.arranging
+    }
+
+    fn press(&mut self, hit: Hit, x: f32, y: f32, data: &Shared) -> bool {
+        if !self.arranging || data.active != "all" || hit.kind != HIT_DRAG {
+            return false;
+        }
+        let Some(card) = self.cards.get(hit.a) else {
+            return false;
+        };
+        if card.done {
+            return false;
+        }
+        let Some(&rect) = self.card_rects.get(hit.a) else {
+            return false;
+        };
+        let order: Vec<String> = self.cards.iter().map(|c| c.id.clone()).collect();
+        let card_win_y = self.feed[1] + rect[1] - self.scroll;
+        self.drag = Some(DragState {
+            id: card.id.clone(),
+            grab_dx: rect[0] - x,
+            grab_dy: card_win_y - y,
+            ptr_x: x,
+            ptr_y: y,
+            preview_order: order.clone(),
+            start_order: order,
+        });
+        true
+    }
+
+    fn drag(&mut self, x: f32, y: f32) -> bool {
+        let Some(ref mut drag) = self.drag else {
+            return false;
+        };
+        drag.ptr_x = x;
+        drag.ptr_y = y;
+        let cx = x;
+        let cy = y - self.feed[1] + self.scroll;
+        let target_id = self
+            .cards
+            .iter()
+            .enumerate()
+            .find(|(i, c)| {
+                c.id != drag.id
+                    && !c.done
+                    && self
+                        .card_rects
+                        .get(*i)
+                        .is_some_and(|r| cx >= r[0] && cx <= r[2] && cy >= r[1] && cy <= r[3])
+            })
+            .map(|(_, c)| c.id.clone());
+        if let Some(target) = target_id {
+            let next = view::reorder_ids(&drag.preview_order, &drag.id, &target);
+            if next != drag.preview_order {
+                drag.preview_order = next;
+            }
+        }
+        true
+    }
+
+    fn release(&mut self, _x: f32, _y: f32, data: &Shared) -> Option<Action> {
+        let drag = self.drag.take()?;
+        if data.active != "all" || drag.preview_order == drag.start_order {
+            return None;
+        }
+        Some(Action::SetOrder(drag.preview_order))
     }
 
     fn draw(&mut self, f: &mut Frame, data: &Shared) -> Result<()> {
@@ -258,15 +968,80 @@ impl Feature for Cards {
         let t = f.theme;
         let hovered = f.hovered();
 
+        self.in_completed = data.active == "completed";
+        if self.in_completed {
+            self.arranging = false;
+            self.drag = None;
+        }
+        let arranging = self.arranging && !self.in_completed;
+        let allow_drag = arranging && data.active == "all";
+
         let feed_top = f.top;
-        let feed_bot = data.panel_h - PANEL_PAD;
+        let feed_bot = f.bottom;
         let inner_w = f.x1 - f.x0;
-        let feed_rect = [f.x0, feed_top + FEED_PAD_TOP, f.x1, feed_bot - FEED_PAD_BOT];
-        self.feed = feed_rect;
         let gx0 = f.x0 + FEED_PAD_X;
         let grid_w = inner_w - FEED_PAD_X * 2.0;
         let col_w = (grid_w - GAP) * 0.5;
-        let view_h = feed_bot - feed_top;
+        let bar_space = if arranging { ARRANGE_BAR_H + ARRANGE_BAR_GAP } else { 0.0 };
+        let feed_rect = [f.x0, feed_top + FEED_PAD_TOP + bar_space, f.x1, feed_bot - FEED_PAD_BOT];
+        self.feed = feed_rect;
+        self.view_h = (feed_rect[3] - feed_rect[1]).max(0.0);
+        let view_h = (feed_bot - feed_top - bar_space).max(0.0);
+
+        let mut done_btn_rect: Option<[f32; 4]> = None;
+        if arranging {
+            let bx0 = gx0;
+            let bx1 = gx0 + grid_w;
+            let by0 = feed_top + 6.0;
+            let by1 = by0 + ARRANGE_BAR_H;
+            let rr = rrect(bx0, by0, bx1, by1, 8.0);
+            // SAFETY: dc and brush valid.
+            unsafe {
+                brush.SetColor(&rgba(t.surface, 1.0));
+                dc.FillRoundedRectangle(&rr, brush);
+                brush.SetColor(&rgba(t.hairline.0, t.hairline.1));
+                dc.DrawRoundedRectangle(&rr, brush, 1.0, None);
+            }
+            let btn_w = 56.0;
+            let sbx1 = bx1 - 4.0;
+            let sbx0 = sbx1 - btn_w;
+            let sby0 = by0 + 4.0;
+            let sby1 = by1 - 4.0;
+            let btn_hov = hovered == Some((HIT_ARRANGE_DONE, 0, 0));
+            draw_text(
+                dc,
+                brush,
+                &fmt.bar_label,
+                "Atur Tata Letak",
+                rect_f(bx0 + 10.0, by0, sbx0 - 6.0, by1),
+                rgba(t.ink, 1.0),
+            );
+            // SAFETY: dc and brush valid.
+            unsafe {
+                brush.SetColor(&rgba(t.ink, if btn_hov { 0.85 } else { 1.0 }));
+                dc.FillRoundedRectangle(&rrect(sbx0, sby0, sbx1, sby1, 6.0), brush);
+            }
+            draw_text(
+                dc,
+                brush,
+                &fmt.bar_btn,
+                "Selesai",
+                rect_f(sbx0, sby0, sbx1, sby1),
+                rgba(t.canvas, 1.0),
+            );
+            done_btn_rect = Some([sbx0, sby0, sbx1, sby1]);
+        }
+
+        let now = Instant::now();
+        let live_ids: HashSet<&str> = self.cards.iter().map(|c| c.id.as_str()).collect();
+        if !data.animate || self.skip_anim {
+            self.anims.clear();
+        } else {
+            self.anims.retain(|id, a| {
+                live_ids.contains(id.as_str())
+                    && now.saturating_duration_since(a.start).as_secs_f32() < ANIM_SECS
+            });
+        }
 
         // SAFETY: balanced by PopAxisAlignedClip below.
         unsafe {
@@ -279,11 +1054,13 @@ impl Feature for Cards {
         let mut content_max_scroll = 0.0_f32;
         let mut clamped_scroll = 0.0_f32;
         let mut hits: Vec<(u8, usize, usize, [f32; 4])> = Vec::new();
+        let mut card_rects: Vec<[f32; 4]> = vec![[0.0; 4]; self.cards.len()];
+        let mut edit_rects: Vec<Option<CardRects>> = vec![None; self.cards.len()];
         let mut faded = None;
 
         let feed_res = (|| -> Result<()> {
             if self.cards.is_empty() {
-                let ey = feed_top + FEED_PAD_TOP;
+                let ey = feed_rect[1];
                 let eh = if data.active == "completed" { 52.0 } else { 72.0 };
                 let box_rr = rrect(gx0, ey, gx0 + grid_w, ey + eh, CARD_R);
                 // SAFETY: dc and brush valid.
@@ -331,17 +1108,40 @@ impl Feature for Cards {
                 return Ok(());
             }
 
+            // Build display order: live drag preview order when dragging, else natural order.
+            let order_indices: Vec<usize> = if let Some(ref d) = self.drag {
+                let mut seen = vec![false; self.cards.len()];
+                let mut out = Vec::with_capacity(self.cards.len());
+                for id in &d.preview_order {
+                    if let Some(idx) = self.cards.iter().position(|c| &c.id == id) {
+                        if !seen[idx] {
+                            seen[idx] = true;
+                            out.push(idx);
+                        }
+                    }
+                }
+                for (idx, used) in seen.into_iter().enumerate() {
+                    if !used {
+                        out.push(idx);
+                    }
+                }
+                out
+            } else {
+                (0..self.cards.len()).collect()
+            };
+
             // CSS-grid 2-column placement.
             let mut occ: Vec<[bool; 2]> = Vec::new();
-            let mut places: Vec<(usize, usize, usize, usize, MeasuredCard)> =
+            let mut places: Vec<(usize, usize, usize, usize, usize, MeasuredCard)> =
                 Vec::with_capacity(self.cards.len());
             let mut num_rows = 0usize;
 
-            for card in &self.cards {
+            for &card_idx in &order_indices {
+                let card = &self.cards[card_idx];
                 let cs = usize::from(card.col_span.clamp(1, 2));
                 let rs = usize::from(card.row_span.clamp(1, 2));
                 let cw = if cs == 2 { grid_w } else { col_w };
-                let mc = measure_card(dw, &fmt, card, cw)?;
+                let mc = measure_card(dw, &fmt, card, cw, arranging)?;
 
                 let mut found = (0, 0);
                 'search: for r in 0..=occ.len() + 2 {
@@ -362,16 +1162,16 @@ impl Feature for Cards {
                     }
                 }
                 num_rows = num_rows.max(found.0 + rs);
-                places.push((found.0, found.1, cs, rs, mc));
+                places.push((card_idx, found.0, found.1, cs, rs, mc));
             }
 
             let mut row_h = vec![0.0_f32; num_rows];
-            for (r, _, _, rs, mc) in &places {
+            for (_, r, _, _, rs, mc) in &places {
                 if *rs == 1 {
                     row_h[*r] = row_h[*r].max(mc.height);
                 }
             }
-            for (r, _, _, rs, mc) in &places {
+            for (_, r, _, _, rs, mc) in &places {
                 if *rs == 2 {
                     let cur = row_h[*r] + GAP + row_h[*r + 1];
                     if cur < mc.height {
@@ -389,291 +1189,117 @@ impl Feature for Cards {
             content_max_scroll = (total_h - view_h).max(0.0);
             clamped_scroll = self.scroll.clamp(0.0, content_max_scroll);
 
+            let ctx = DrawCtx {
+                dc,
+                dw,
+                brush,
+                theme: t,
+                fmt: &fmt,
+                hovered,
+                feed_rect,
+                arranging,
+                allow_drag,
+                is_floating: false,
+                selected: self.selected.as_deref(),
+            };
+
+            let mut floating: Option<(usize, &MeasuredCard, f32, f32)> = None;
             faded = push_fade(dc, feed_rect, clamped_scroll > 0.5, clamped_scroll < content_max_scroll - 0.5)?;
-            for (i, (r, c, cs, rs, mc)) in places.iter().enumerate() {
+            for (card_idx, r, c, cs, rs, mc) in &places {
+                let i = *card_idx;
                 let card = &self.cards[i];
-                let cx0 = gx0 + (*c as f32) * (col_w + GAP);
-                let cw = if *cs == 2 { grid_w } else { col_w };
-                let cx1 = cx0 + cw;
-                let cy0 = feed_top + FEED_PAD_TOP + row_y[*r] - clamped_scroll;
-                let ch = if *rs == 2 {
+                let tx0 = gx0 + (*c as f32) * (col_w + GAP);
+                let tw = if *cs == 2 { grid_w } else { col_w };
+                let th = if *rs == 2 {
                     row_h[*r] + GAP + row_h[*r + 1]
                 } else {
                     row_h[*r]
                 };
-                let cy1 = cy0 + ch;
-                if cy1 < feed_rect[1] || cy0 > feed_rect[3] {
+                let target = [tx0, row_y[*r], tx0 + tw, row_y[*r] + th];
+                card_rects[i] = target;
+
+                let is_dragged = self.drag.as_ref().is_some_and(|d| d.id == card.id);
+                let draw_c = if data.animate && !self.skip_anim && !is_dragged {
+                    let cur_vis = target[1] + feed_rect[1] - clamped_scroll <= feed_rect[3]
+                        && target[3] + feed_rect[1] - clamped_scroll >= feed_rect[1];
+                    if let Some(prev) = self.prev_rects.get(&card.id).copied() {
+                        let prev_vis = prev[1] + feed_rect[1] - clamped_scroll <= feed_rect[3]
+                            && prev[3] + feed_rect[1] - clamped_scroll >= feed_rect[1];
+                        if view::rect_moved(prev, target) && (cur_vis || prev_vis) {
+                            let from = self
+                                .anims
+                                .get(&card.id)
+                                .map(|a| {
+                                    let p = now.saturating_duration_since(a.start).as_secs_f32() / ANIM_SECS;
+                                    view::lerp_rect(a.from, a.to, p)
+                                })
+                                .unwrap_or(prev);
+                            self.anims.insert(
+                                card.id.clone(),
+                                CardAnim { from, to: target, start: now },
+                            );
+                        }
+                    }
+                    self.prev_rects.insert(card.id.clone(), target);
+                    if let Some(a) = self.anims.get(&card.id) {
+                        let p = now.saturating_duration_since(a.start).as_secs_f32() / ANIM_SECS;
+                        if p < 1.0 {
+                            view::lerp_rect(a.from, a.to, p)
+                        } else {
+                            target
+                        }
+                    } else {
+                        target
+                    }
+                } else {
+                    self.prev_rects.insert(card.id.clone(), target);
+                    target
+                };
+
+                let win_rect = [
+                    draw_c[0],
+                    feed_rect[1] + draw_c[1] - clamped_scroll,
+                    draw_c[2],
+                    feed_rect[1] + draw_c[3] - clamped_scroll,
+                ];
+
+                if is_dragged {
+                    // Draw slot placeholder; the dragged card itself floats on top after the fade layer.
+                    let ph = rrect(win_rect[0], win_rect[1], win_rect[2], win_rect[3], CARD_R);
+                    // SAFETY: dc and brush valid.
+                    unsafe {
+                        brush.SetColor(&rgba(t.on_card, 0.08));
+                        dc.FillRoundedRectangle(&ph, brush);
+                        brush.SetColor(&rgba(t.ink, 0.25));
+                        dc.DrawRoundedRectangle(&ph, brush, 1.0, None);
+                    }
+                    floating = Some((i, mc, tw, th));
                     continue;
                 }
 
-                let op = if card.done { 0.75 } else { 1.0 };
-                let ink_on = rgba(t.on_card, op);
-                let card_hov = matches!(
-                    hovered,
-                    Some((HIT_CARD | HIT_CHECK | HIT_TITLE | HIT_SUB_CHECK | HIT_SUB_TITLE, ci, _)) if ci == i
-                );
-
-                let rr = rrect(cx0, cy0, cx1, cy1, CARD_R);
-                // SAFETY: dc and brush valid.
-                unsafe {
-                    brush.SetColor(&rgba(card.color, op));
-                    dc.FillRoundedRectangle(&rr, brush);
-                    if card_hov {
-                        brush.SetColor(&rgba(t.on_card, 0.16));
-                        dc.DrawRoundedRectangle(&rr, brush, 1.0, None);
-                    }
-                }
-                if let Some(hr) = clip_rect([cx0, cy0, cx1, cy1], feed_rect) {
-                    hits.push((HIT_CARD, i, 0, hr));
+                if win_rect[3] < feed_rect[1] || win_rect[1] > feed_rect[3] {
+                    continue;
                 }
 
-                let has_star = card.starred && !card.done;
-                if has_star {
-                    let sx = cx1 - 6.0 - 10.0;
-                    let sy = cy0 + 6.0 + 10.0;
-                    // SAFETY: dc and brush valid.
-                    unsafe {
-                        brush.SetColor(&rgba(t.on_card, 1.0));
-                        dc.FillEllipse(
-                            &D2D1_ELLIPSE {
-                                point: Vector2 { X: sx, Y: sy },
-                                radiusX: 9.0,
-                                radiusY: 9.0,
-                            },
-                            brush,
-                        );
-                        brush.SetColor(&rgba(0xf4d18c, 1.0));
-                    }
-                    icons::draw(dc, brush, Icon::Star, sx - 5.0, sy - 5.0, 10.0);
-                }
-
-                let draw_pills = |rx_end: f32, mid_y: f32| -> f32 {
-                    let mut rx = rx_end;
-                    if let Some(days) = card.days_left {
-                        let lbl = format!("{days}h");
-                        let tw = measure_text(dw, &fmt.badge, &lbl, 48.0).map(|x| x.1).unwrap_or(14.0);
-                        let pw = tw + 22.0;
-                        let px0 = rx - pw;
-                        let py0 = mid_y - 7.5;
-                        let py1 = mid_y + 7.5;
-                        // SAFETY: dc and brush valid.
-                        unsafe {
-                            brush.SetColor(&rgba(t.on_card, 0.15 * op));
-                            dc.FillRoundedRectangle(&rrect(px0, py0, rx, py1, 7.5), brush);
-                            brush.SetColor(&ink_on);
-                        }
-                        icons::draw(dc, brush, Icon::Clock, px0 + 5.0, mid_y - 5.0, 10.0);
-                        draw_text(dc, brush, &fmt.badge, &lbl, rect_f(px0 + 15.0, py0, rx - 4.0, py1), ink_on);
-                        rx = px0 - 4.0;
-                    }
-                    if !card.done {
-                        if let Some((ref lbl, urg)) = card.due {
-                            let tw = measure_text(dw, &fmt.badge, lbl, 80.0).map(|x| x.1).unwrap_or(30.0);
-                            let pw = tw + 12.0;
-                            let px0 = rx - pw;
-                            let py0 = mid_y - 7.5;
-                            let py1 = mid_y + 7.5;
-                            let (bg_c, fg_c) = if urg == Urgency::Overdue {
-                                (rgba(0x991b1b, op), rgba(0xffffff, op))
-                            } else {
-                                (rgba(t.on_card, 0.15 * op), ink_on)
-                            };
-                            // SAFETY: dc and brush valid.
-                            unsafe {
-                                brush.SetColor(&bg_c);
-                                dc.FillRoundedRectangle(&rrect(px0, py0, rx, py1, 7.5), brush);
-                            }
-                            draw_text(dc, brush, &fmt.badge, lbl, rect_f(px0, py0, rx, py1), fg_c);
-                            rx = px0 - 4.0;
-                        }
-                    }
-                    if !card.subs.is_empty() {
-                        let done_s = card.subs.iter().filter(|s| s.done).count();
-                        let lbl = format!("{done_s}/{}", card.subs.len());
-                        let tw = measure_text(dw, &fmt.badge, &lbl, 40.0).map(|x| x.1).unwrap_or(18.0);
-                        let pw = tw + 24.0;
-                        let px0 = rx - pw;
-                        let py0 = mid_y - 7.5;
-                        let py1 = mid_y + 7.5;
-                        // SAFETY: dc and brush valid.
-                        unsafe {
-                            brush.SetColor(&rgba(t.on_card, 0.14 * op));
-                            dc.FillRoundedRectangle(&rrect(px0, py0, rx, py1, 7.5), brush);
-                        }
-                        let ratio = done_s as f32 / card.subs.len() as f32;
-                        draw_ring(dc, brush, px0 + 10.0, mid_y, ratio, rgba(t.on_card, 0.22 * op), ink_on);
-                        draw_text(dc, brush, &fmt.badge, &lbl, rect_f(px0 + 16.0, py0, rx - 3.0, py1), ink_on);
-                        rx = px0 - 4.0;
-                    }
-                    rx
-                };
-
-                let sub_top = if card.is_note {
-                    let lx = cx0 + 12.0;
-                    let rx = cx1 - 12.0 - if has_star { 18.0 } else { 0.0 };
-                    let chk_cx = lx + 8.0;
-                    let chk_cy = cy0 + 8.0 + 8.0;
-                    // SAFETY: dc and brush valid.
-                    unsafe {
-                        brush.SetColor(&rgba(t.on_card, if card.done { op } else { 0.20 }));
-                        dc.FillEllipse(
-                            &D2D1_ELLIPSE {
-                                point: Vector2 { X: chk_cx, Y: chk_cy },
-                                radiusX: 8.0,
-                                radiusY: 8.0,
-                            },
-                            brush,
-                        );
-                    }
-                    if card.done {
-                        // SAFETY: brush valid.
-                        unsafe { brush.SetColor(&rgba(0xffffff, op)) };
-                        icons::draw(dc, brush, Icon::Check, chk_cx - 5.0, chk_cy - 5.0, 10.0);
-                    }
-                    if let Some(hr) = clip_rect(min_hit_box(chk_cx, chk_cy, 16.0), feed_rect) {
-                        hits.push((HIT_CHECK, i, 0, hr));
-                    }
-
-                    let up = card.label.to_uppercase();
-                    let lbl_rx = draw_pills(rx, chk_cy);
-                    draw_text(
-                        dc,
-                        brush,
-                        &fmt.label_note,
-                        &up,
-                        rect_f(lx + 22.0, cy0 + 8.0, lbl_rx.max(lx + 24.0), cy0 + 24.0),
-                        rgba(t.on_card, 0.75 * op),
-                    );
-
-                    let ty = cy0 + 28.0;
-                    draw_layout(dc, brush, &mc.title, card.title.encode_utf16().count(), lx, ty, ink_on, card.done)?;
-                    if let Some(hr) = clip_rect([lx, ty, rx, ty + mc.title_h], feed_rect) {
-                        hits.push((HIT_TITLE, i, 0, hr));
-                    }
-                    let mut cur_y = ty + mc.title_h;
-                    if let Some((ref nl, nh)) = mc.notes {
-                        cur_y += 2.0;
-                        draw_layout(
-                            dc,
-                            brush,
-                            nl,
-                            card.notes.encode_utf16().count(),
-                            lx,
-                            cur_y,
-                            rgba(t.on_card, 0.90 * op),
-                            card.done,
-                        )?;
-                        cur_y += nh;
-                    }
-                    cur_y
-                } else {
-                    let lx = cx0 + 10.0;
-                    let rx = cx1 - 10.0;
-                    let chk_cx = lx + 7.0;
-                    let chk_cy = cy0 + 10.0 + 7.0;
-                    // SAFETY: dc and brush valid.
-                    unsafe {
-                        brush.SetColor(&rgba(t.on_card, if card.done { op } else { 0.20 }));
-                        dc.FillEllipse(
-                            &D2D1_ELLIPSE {
-                                point: Vector2 { X: chk_cx, Y: chk_cy },
-                                radiusX: 7.0,
-                                radiusY: 7.0,
-                            },
-                            brush,
-                        );
-                    }
-                    if card.done {
-                        // SAFETY: brush valid.
-                        unsafe { brush.SetColor(&rgba(0xffffff, op)) };
-                        icons::draw(dc, brush, Icon::Check, chk_cx - 4.0, chk_cy - 4.0, 8.0);
-                    }
-                    if let Some(hr) = clip_rect(min_hit_box(chk_cx, chk_cy, 14.0), feed_rect) {
-                        hits.push((HIT_CHECK, i, 0, hr));
-                    }
-
-                    let tx = lx + 22.0;
-                    let ty = cy0 + 8.0;
-                    let trx = rx - if has_star { 20.0 } else { 0.0 };
-                    draw_layout(dc, brush, &mc.title, card.title.encode_utf16().count(), tx, ty, ink_on, card.done)?;
-                    if let Some(hr) = clip_rect([tx, ty, trx, ty + mc.title_h], feed_rect) {
-                        hits.push((HIT_TITLE, i, 0, hr));
-                    }
-                    let mut cur_y = ty + mc.title_h;
-                    if let Some((ref nl, nh)) = mc.notes {
-                        cur_y += 2.0;
-                        draw_layout(
-                            dc,
-                            brush,
-                            nl,
-                            card.notes.encode_utf16().count(),
-                            tx,
-                            cur_y,
-                            rgba(t.on_card, 0.80 * op),
-                            card.done,
-                        )?;
-                        cur_y += nh;
-                    }
-
-                    // Footer row anchored to bottom of card.
-                    let fy_mid = cy1 - 8.0 - 8.0;
-                    let lbl_rx = draw_pills(rx, fy_mid);
-                    let up = card.label.to_uppercase();
-                    draw_text(
-                        dc,
-                        brush,
-                        &fmt.label_todo,
-                        &up,
-                        rect_f(lx + 20.0, fy_mid - 8.0, lbl_rx.max(lx + 22.0), fy_mid + 8.0),
-                        rgba(t.on_card, 0.75 * op),
-                    );
-                    cur_y.max(ty + 16.0)
-                };
-
-                if !card.subs.is_empty() {
-                    let lx = cx0 + if card.is_note { 12.0 } else { 10.0 };
-                    let rx = cx1 - if card.is_note { 12.0 } else { 10.0 };
-                    let div_sy = sub_top + 6.0;
-                    // SAFETY: dc and brush valid.
-                    unsafe {
-                        brush.SetColor(&rgba(t.on_card, 0.10 * op));
-                        dc.FillRectangle(&rect_f(lx, div_sy, rx, div_sy + 1.0), brush);
-                    }
-                    let mut sy = div_sy + 6.0;
-                    for (si, sub) in card.subs.iter().enumerate() {
-                        let (ref sl, sh) = mc.subs[si];
-                        let scx = lx + 6.0;
-                        let scy = sy + 8.0;
-                        // SAFETY: dc and brush valid.
-                        unsafe {
-                            brush.SetColor(&rgba(t.on_card, if sub.done { op } else { 0.18 }));
-                            dc.FillEllipse(
-                                &D2D1_ELLIPSE {
-                                    point: Vector2 { X: scx, Y: scy },
-                                    radiusX: 6.0,
-                                    radiusY: 6.0,
-                                },
-                                brush,
-                            );
-                        }
-                        if sub.done {
-                            // SAFETY: brush valid.
-                            unsafe { brush.SetColor(&rgba(0xffffff, op)) };
-                            icons::draw(dc, brush, Icon::Check, scx - 4.0, scy - 4.0, 8.0);
-                        }
-                        if let Some(hr) = clip_rect(min_hit_box(scx, scy, 12.0), feed_rect) {
-                            hits.push((HIT_SUB_CHECK, i, si, hr));
-                        }
-                        let stx = lx + 18.0;
-                        let sop = if sub.done { 0.75 * op } else { op };
-                        draw_layout(dc, brush, sl, sub.title.encode_utf16().count(), stx, sy + 1.0, rgba(t.on_card, sop), sub.done)?;
-                        if let Some(hr) = clip_rect([stx, sy, rx, sy + sh], feed_rect) {
-                            hits.push((HIT_SUB_TITLE, i, si, hr));
-                        }
-                        sy += sh + 4.0;
-                    }
-                }
+                edit_rects[i] = Some(draw_card_body(&ctx, i, card, mc, win_rect, &mut hits)?);
             }
+
+            if let Some(mask) = faded.take() {
+                // SAFETY: balances PushLayer in push_fade.
+                unsafe { dc.PopLayer() };
+                drop(ManuallyDrop::into_inner(mask));
+            }
+
+            if let (Some((i, mc, fw, fh)), Some(ref d)) = (floating, &self.drag) {
+                let fx0 = d.ptr_x + d.grab_dx;
+                let fy0 = d.ptr_y + d.grab_dy;
+                let float_ctx = DrawCtx {
+                    is_floating: true,
+                    ..ctx
+                };
+                let _ = draw_card_body(&float_ctx, i, &self.cards[i], mc, [fx0, fy0, fx0 + fw, fy0 + fh], &mut hits)?;
+            }
+
             Ok(())
         })();
 
@@ -686,15 +1312,41 @@ impl Feature for Cards {
         unsafe { dc.PopAxisAlignedClip() };
         feed_res?;
 
+        self.prev_rects.retain(|id, _| live_ids.contains(id.as_str()));
+        self.skip_anim = false;
         self.max_scroll = content_max_scroll;
         self.scroll = clamped_scroll;
+        self.card_rects = card_rects;
+        self.edit_rects = edit_rects;
+        if let Some(btn_r) = done_btn_rect {
+            f.hit(HIT_ARRANGE_DONE, 0, 0, btn_r);
+        }
         for (kind, a, b, rect) in hits {
             f.hit(kind, a, b, rect);
         }
         Ok(())
     }
 
-    fn click(&mut self, hit: Hit, rect: [f32; 4], _data: &Shared) -> Option<Action> {
+    fn click(&mut self, hit: Hit, rect: [f32; 4], data: &Shared) -> Option<Action> {
+        if hit.kind == HIT_ARRANGE_DONE {
+            self.arranging = false;
+            self.drag = None;
+            return None;
+        }
+        if self.arranging {
+            if hit.kind == HIT_SIZE {
+                let c = self.cards.get(hit.a)?;
+                if c.done || data.active == "completed" {
+                    return None;
+                }
+                return Some(Action::SetLayout {
+                    tab: data.active.clone(),
+                    task_id: c.id.clone(),
+                    layout: Some(view::next_layout_preset(c.col_span, c.row_span)),
+                });
+            }
+            return None;
+        }
         let clip_v = |r: [f32; 4]| [r[0], r[1].max(self.feed[1]), r[2], r[3].min(self.feed[3])];
         match hit.kind {
             HIT_CHECK => {
@@ -716,22 +1368,20 @@ impl Feature for Cards {
             }
             HIT_TITLE => {
                 let c = self.cards.get(hit.a)?;
-                Some(Action::Edit(EditRequest {
-                    project_id: c.project_id.clone(),
-                    task_id: c.id.clone(),
-                    text: c.title.clone(),
-                    rect: clip_v(rect),
-                    color: c.color,
-                    display: true,
-                    size: if c.is_note { 12.5 } else { 11.5 },
-                }))
+                let r = self
+                    .edit_rects
+                    .get(hit.a)
+                    .copied()
+                    .flatten()
+                    .map(|rs| clamp_rect_y(rs.edit, self.feed))
+                    .unwrap_or_else(|| clamp_rect_y(rect, self.feed));
+                Some(Action::Edit(card_edit_request(c, r)))
             }
             HIT_SUB_TITLE => {
                 let c = self.cards.get(hit.a)?;
                 let s = c.subs.get(hit.b)?;
                 Some(Action::Edit(EditRequest {
-                    project_id: c.project_id.clone(),
-                    task_id: s.id.clone(),
+                    target: EditTarget::Title { project_id: c.project_id.clone(), task_id: s.id.clone() },
                     text: s.title.clone(),
                     // sub titles are drawn 1 DIP below their row
                     rect: clip_v([rect[0], rect[1] + 1.0, rect[2], rect[3]]),
@@ -740,7 +1390,133 @@ impl Feature for Cards {
                     size: 10.5,
                 }))
             }
+            HIT_DELETE => {
+                let c = self.cards.get(hit.a)?;
+                Some(Action::Delete {
+                    project_id: c.project_id.clone(),
+                    task_id: c.id.clone(),
+                })
+            }
+            HIT_SNOOZE => {
+                let c = self.cards.get(hit.a)?;
+                (!c.done).then(|| Action::Snooze {
+                    project_id: c.project_id.clone(),
+                    task_id: c.id.clone(),
+                })
+            }
+            HIT_SUB_DELETE => {
+                let c = self.cards.get(hit.a)?;
+                let s = c.subs.get(hit.b)?;
+                Some(Action::Delete {
+                    project_id: c.project_id.clone(),
+                    task_id: s.id.clone(),
+                })
+            }
             _ => None,
+        }
+    }
+
+    fn context(&mut self, hit: Hit, data: &Shared) -> Option<Action> {
+        if self.arranging {
+            return None;
+        }
+        let c = self.cards.get(hit.a)?;
+        let rects = self.edit_rects.get(hit.a).copied().flatten()?;
+        let size = data
+            .cache
+            .card_layouts
+            .get(&data.active)
+            .and_then(|m| m.get(&c.id))
+            .map(|l| (l.col_span, l.row_span));
+        let add_subtask = (!c.done).then(|| EditRequest {
+            target: EditTarget::NewSubtask {
+                project_id: c.project_id.clone(),
+                parent_id: c.id.clone(),
+            },
+            text: String::new(),
+            rect: clamp_rect_y(rects.next_sub, self.feed),
+            // lighter than the card, or the empty input is invisible
+            color: mix_hex(c.color, 0xffffff, 0.65),
+            display: false,
+            size: 10.5,
+        });
+        Some(Action::Menu(MenuRequest {
+            project_id: c.project_id.clone(),
+            task_id: c.id.clone(),
+            done: c.done,
+            copy: view::card_copy_text(c),
+            edit: card_edit_request(c, clamp_rect_y(rects.edit, self.feed)),
+            add_subtask,
+            size,
+        }))
+    }
+
+    fn key(&mut self, key: Key, _data: &Shared) -> Option<Option<Action>> {
+        if self.arranging {
+            return match key {
+                Key::Escape => {
+                    self.arranging = false;
+                    self.drag = None;
+                    Some(None)
+                }
+                _ => Some(None),
+            };
+        }
+        match key {
+            Key::Escape => None,
+            Key::Left | Key::Right | Key::Up | Key::Down => {
+                if self.cards.is_empty() {
+                    return None;
+                }
+                let next_idx = match self.selected_index() {
+                    Some(cur) => navigate_card(&self.card_rects, cur, key),
+                    None => self
+                        .card_rects
+                        .iter()
+                        .position(|r| r[3] > self.scroll && r[1] < self.scroll + self.view_h)
+                        .or(Some(0)),
+                };
+                if let Some(idx) = next_idx {
+                    if let Some(c) = self.cards.get(idx) {
+                        self.selected = Some(c.id.clone());
+                    }
+                    if let Some(&r) = self.card_rects.get(idx) {
+                        self.scroll_into_view(r);
+                    }
+                }
+                Some(None)
+            }
+            Key::Space => {
+                let c = self.cards.get(self.selected_index()?)?;
+                Some(Some(Action::SetDone {
+                    project_id: c.project_id.clone(),
+                    task_id: c.id.clone(),
+                    done: !c.done,
+                }))
+            }
+            Key::Enter => {
+                let idx = self.selected_index()?;
+                let c = &self.cards[idx];
+                match self.edit_rects.get(idx).copied().flatten() {
+                    Some(rects) => Some(Some(Action::Edit(card_edit_request(
+                        c,
+                        clamp_rect_y(rects.edit, self.feed),
+                    )))),
+                    None => {
+                        if let Some(&r) = self.card_rects.get(idx) {
+                            self.scroll_into_view(r);
+                        }
+                        Some(None)
+                    }
+                }
+            }
+            Key::Delete => {
+                let c = self.cards.get(self.selected_index()?)?;
+                Some(Some(Action::Delete {
+                    project_id: c.project_id.clone(),
+                    task_id: c.id.clone(),
+                }))
+            }
         }
     }
 
@@ -752,5 +1528,170 @@ impl Feature for Cards {
         let changed = next != self.scroll;
         self.scroll = next;
         Some(changed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn navigate_2col_and_span() {
+        // [0] left top, [1] right top, [2] full-width below
+        let rects = [
+            [0.0, 0.0, 100.0, 50.0],
+            [106.0, 0.0, 206.0, 50.0],
+            [0.0, 56.0, 206.0, 106.0],
+        ];
+        assert_eq!(navigate_card(&rects, 0, Key::Right), Some(1));
+        assert_eq!(navigate_card(&rects, 0, Key::Left), None);
+        assert_eq!(navigate_card(&rects, 1, Key::Left), Some(0));
+        assert_eq!(navigate_card(&rects, 0, Key::Down), Some(2));
+        assert_eq!(navigate_card(&rects, 1, Key::Down), Some(2));
+        assert_eq!(navigate_card(&rects, 2, Key::Left), None);
+        assert_eq!(navigate_card(&rects, 2, Key::Right), None);
+        assert_eq!(navigate_card(&rects, 2, Key::Up), Some(0));
+        assert_eq!(navigate_card(&rects, 2, Key::Down), None);
+    }
+
+    #[test]
+    fn navigate_tall_neighbor() {
+        // [0] left top, [1] right spanning 2 rows, [2] left bottom
+        let rects = [
+            [0.0, 0.0, 100.0, 50.0],
+            [106.0, 0.0, 206.0, 106.0],
+            [0.0, 56.0, 100.0, 106.0],
+        ];
+        assert_eq!(navigate_card(&rects, 0, Key::Right), Some(1));
+        assert_eq!(navigate_card(&rects, 2, Key::Right), Some(1));
+        assert_eq!(navigate_card(&rects, 0, Key::Down), Some(2));
+        assert_eq!(navigate_card(&rects, 2, Key::Up), Some(0));
+        assert_eq!(navigate_card(&rects, 1, Key::Left), Some(0));
+    }
+
+    #[test]
+    fn clamp_rect_preserves_height() {
+        let feed = [10.0, 100.0, 300.0, 200.0];
+        // Inside feed
+        assert_eq!(clamp_rect_y([20.0, 120.0, 150.0, 140.0], feed), [20.0, 120.0, 150.0, 140.0]);
+        // Above feed
+        assert_eq!(clamp_rect_y([20.0, 80.0, 150.0, 100.0], feed), [20.0, 100.0, 150.0, 120.0]);
+        // Below feed
+        assert_eq!(clamp_rect_y([20.0, 190.0, 150.0, 210.0], feed), [20.0, 180.0, 150.0, 200.0]);
+        // Taller than feed: pin to top, keep height
+        assert_eq!(clamp_rect_y([20.0, 80.0, 150.0, 230.0], feed), [20.0, 100.0, 150.0, 250.0]);
+    }
+
+    fn sample_shared() -> Shared {
+        use see_core::models::{AppCache, CardLayout, Project, TaskItem};
+        let mut cache = AppCache::default();
+        cache.projects = vec![Project { id: "p1".into(), title: "Kerja".into() }];
+        cache.tasks = vec![
+            TaskItem {
+                id: "t1".into(),
+                project_id: "p1".into(),
+                title: "Satu".into(),
+                notes: None,
+                due_date: None,
+                parent_id: None,
+                completed: false,
+                completed_at: None,
+            },
+            TaskItem {
+                id: "t2".into(),
+                project_id: "p1".into(),
+                title: "Dua".into(),
+                notes: None,
+                due_date: None,
+                parent_id: None,
+                completed: false,
+                completed_at: None,
+            },
+        ];
+        cache.card_layouts.insert(
+            "all".into(),
+            HashMap::from([("t1".into(), CardLayout { col_span: 2, row_span: 1 })]),
+        );
+        let mut d = Shared::new(700.0);
+        d.set_data(&cache, "2026-12-20");
+        d
+    }
+
+    #[test]
+    fn context_includes_saved_size() {
+        let d = sample_shared();
+        let mut cards = Cards::default();
+        cards.data_changed(&d);
+        cards.edit_rects = vec![
+            Some(CardRects { edit: [0.0, 0.0, 10.0, 10.0], next_sub: [0.0, 10.0, 10.0, 20.0] }),
+            Some(CardRects { edit: [0.0, 0.0, 10.0, 10.0], next_sub: [0.0, 10.0, 10.0, 20.0] }),
+        ];
+        let hit0 = Hit { owner: 0, kind: HIT_CARD, a: 0, b: 0 };
+        let hit1 = Hit { owner: 0, kind: HIT_CARD, a: 1, b: 0 };
+        match cards.context(hit0, &d) {
+            Some(Action::Menu(m)) => assert_eq!(m.size, Some((2, 1))),
+            _ => panic!("expected menu action"),
+        }
+        match cards.context(hit1, &d) {
+            Some(Action::Menu(m)) => assert_eq!(m.size, None),
+            _ => panic!("expected menu action"),
+        }
+    }
+
+    #[test]
+    fn arrange_mode_lifecycle_and_drag() {
+        let mut d = sample_shared();
+        let mut cards = Cards::default();
+        cards.data_changed(&d);
+        cards.feed = [0.0, 100.0, 300.0, 500.0];
+        cards.card_rects = vec![[10.0, 0.0, 140.0, 60.0], [150.0, 0.0, 280.0, 60.0]];
+
+        // Escape outside arrange mode does not consume key.
+        assert!(cards.key(Key::Escape, &d).is_none());
+        assert!(!cards.holds_open());
+
+        cards.start_arrange();
+        assert!(cards.holds_open());
+        // Other keys do not trigger actions while arranging.
+        assert!(matches!(cards.key(Key::Space, &d), Some(None)));
+        assert!(matches!(cards.key(Key::Delete, &d), Some(None)));
+        // Size button does not start drag, cycles layout on click.
+        let size_hit = Hit { owner: 0, kind: HIT_SIZE, a: 0, b: 0 };
+        assert!(!cards.press(size_hit, 120.0, 110.0, &d));
+        match cards.click(size_hit, [0.0; 4], &d) {
+            Some(Action::SetLayout { tab, task_id, layout }) => {
+                assert_eq!(tab, "all");
+                assert_eq!(task_id, "t1");
+                assert_eq!(layout, Some(see_core::models::CardLayout { col_span: 1, row_span: 2 }));
+            }
+            _ => panic!("expected SetLayout"),
+        }
+
+        // Drag card 0 over card 1 (window y = feed[1] + content_y - scroll).
+        let drag_hit = Hit { owner: 0, kind: HIT_DRAG, a: 0, b: 0 };
+        assert!(cards.press(drag_hit, 50.0, 120.0, &d));
+        assert!(cards.drag(200.0, 120.0));
+        match cards.release(200.0, 120.0, &d) {
+            Some(Action::SetOrder(order)) => assert_eq!(order, vec!["t2", "t1"]),
+            _ => panic!("expected SetOrder"),
+        }
+
+        // No-op drag returns None.
+        assert!(cards.press(drag_hit, 50.0, 120.0, &d));
+        assert!(cards.release(50.0, 120.0, &d).is_none());
+
+        // Switching to completed exits arrange mode.
+        assert!(d.select_tab("completed"));
+        cards.tab_changed(&d);
+        assert!(!cards.holds_open());
+        cards.start_arrange();
+        assert!(!cards.holds_open());
+
+        // Escape exits arrange mode when active.
+        assert!(d.select_tab("all"));
+        cards.tab_changed(&d);
+        cards.start_arrange();
+        assert!(matches!(cards.key(Key::Escape, &d), Some(None)));
+        assert!(!cards.holds_open());
     }
 }

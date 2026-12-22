@@ -15,7 +15,7 @@ use windows::Win32::UI::Controls::RichEdit::{
     SCF_DEFAULT, TM_PLAINTEXT,
 };
 use windows::Win32::UI::Controls::{EM_GETLINECOUNT, EM_SETMARGINS, EM_SETSEL};
-use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VIRTUAL_KEY, VK_ESCAPE, VK_RETURN};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VIRTUAL_KEY, VK_ESCAPE, VK_RETURN, VK_SHIFT};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, RegisterClassExW,
@@ -29,10 +29,21 @@ use crate::window::{push_event, Event};
 const POPUP_CLASS: PCWSTR = w!("SeeProtoD2DEditor");
 const SUBCLASS_ID: usize = 1;
 const MAX_CHARS: isize = 256;
+/// Title (1024) plus notes (8192) typed into the quick-add draft.
+const MAX_DRAFT_CHARS: isize = 9216;
 
 const fn rgb(hex: u32) -> COLORREF {
     let (r, g, b) = ((hex >> 16) & 0xFF, (hex >> 8) & 0xFF, hex & 0xFF);
     COLORREF((b << 16) | (g << 8) | r)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Mode {
+    Single,
+    /// Multi-line (Shift+Enter), grows downward.
+    Multi,
+    /// Quick-add draft: multi-line, reports EditChanged, grows upward.
+    Draft,
 }
 
 struct State {
@@ -43,6 +54,9 @@ struct State {
     /// Height of the covered title and of one text line.
     min_h: i32,
     line_h: i32,
+    mode: Mode,
+    left: i32,
+    bottom: i32,
 }
 
 /// Grow or shrink with the wrapped line count, never below the covered title.
@@ -51,7 +65,11 @@ fn fit(edit: HWND, state: &State) {
     unsafe {
         let lines = SendMessageW(edit, EM_GETLINECOUNT, None, None).0.max(1) as i32;
         let h = (lines * state.line_h).max(state.min_h);
-        let _ = SetWindowPos(state.popup, None, 0, 0, state.width, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        let _ = if state.mode == Mode::Draft {
+            SetWindowPos(state.popup, None, state.left, state.bottom - h, state.width, h, SWP_NOZORDER | SWP_NOACTIVATE)
+        } else {
+            SetWindowPos(state.popup, None, 0, 0, state.width, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
+        };
         let _ = SetWindowPos(edit, None, 0, 0, state.width, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 }
@@ -67,8 +85,9 @@ pub struct Editor {
 impl Editor {
     /// `rect` is in screen pixels. Takes keyboard focus, text preselected.
     /// Enter / losing activation -> Event::EditDone { commit: true }, Esc -> false,
-    /// queued with crate::window::push_event(owner, ..).
-    pub fn open(owner: HWND, rect: RECT, scale: f32, text: &str, (bg, fg): (u32, u32), display: bool, size: f32) -> Result<Editor> {
+    /// queued with crate::window::push_event(owner, ..). `enter` tells Enter apart from blur.
+    /// With `Mode::Multi` / `Mode::Draft`, Shift+Enter is a new line; `Mode::Draft` also grows upward and queues Event::EditChanged.
+    pub fn open(owner: HWND, rect: RECT, scale: f32, text: &str, (bg, fg): (u32, u32), display: bool, size: f32, mode: Mode) -> Result<Editor> {
         static INIT: Once = Once::new();
         INIT.call_once(|| {
             // SAFETY: loads system RichEdit library once for the process lifetime.
@@ -157,7 +176,7 @@ impl Editor {
         // SAFETY: edit is a valid RICHEDIT50W control on this thread; pointers stay alive for each SendMessageW.
         unsafe {
             SendMessageW(edit, EM_SETTEXTMODE, Some(WPARAM(TM_PLAINTEXT.0 as usize)), Some(LPARAM(0)));
-            SendMessageW(edit, EM_EXLIMITTEXT, Some(WPARAM(0)), Some(LPARAM(MAX_CHARS)));
+            SendMessageW(edit, EM_EXLIMITTEXT, Some(WPARAM(0)), Some(LPARAM(if mode != Mode::Single { MAX_DRAFT_CHARS } else { MAX_CHARS })));
             SendMessageW(edit, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
             SendMessageW(edit, EM_SETBKGNDCOLOR, Some(WPARAM(0)), Some(LPARAM(rgb(bg).0 as isize)));
             SendMessageW(
@@ -168,9 +187,22 @@ impl Editor {
             );
             SendMessageW(edit, WM_SETTEXT, Some(WPARAM(0)), Some(LPARAM(initial.as_ptr() as isize)));
             SendMessageW(edit, EM_SETMARGINS, Some(WPARAM(3)), Some(LPARAM(0)));
-            SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+            // title + notes: caret at the end, so typing cannot wipe both
+            let start = if mode == Mode::Multi { i32::MAX as usize } else { 0 };
+            let end = if mode == Mode::Multi { i32::MAX as isize } else { -1 };
+            SendMessageW(edit, EM_SETSEL, Some(WPARAM(start)), Some(LPARAM(end)));
         }
-        let mut state = Box::new(State { owner, done: Cell::new(false), popup, width: w, min_h: h, line_h: line_h.max(1) });
+        let mut state = Box::new(State {
+            owner,
+            done: Cell::new(false),
+            popup,
+            width: w,
+            min_h: h,
+            line_h: line_h.max(1),
+            mode,
+            left: rect.left,
+            bottom: rect.bottom,
+        });
         fit(edit, &state);
         // SAFETY: popup and edit are live windows on this thread.
         unsafe {
@@ -195,6 +227,14 @@ impl Editor {
         }
 
         Ok(Editor { popup, edit, font, prev_fg, state })
+    }
+
+    pub fn prev_fg(&self) -> HWND {
+        self.prev_fg
+    }
+
+    pub fn set_prev_fg(&mut self, hwnd: HWND) {
+        self.prev_fg = hwnd;
     }
 
     pub fn text(&self) -> String {
@@ -282,12 +322,18 @@ fn measure_line_height(hwnd: HWND, font: HFONT, fallback: i32) -> i32 {
     }
 }
 
-fn finish(ref_data: usize, commit: bool) {
+fn finish(ref_data: usize, commit: bool, enter: bool) {
     // SAFETY: ref_data points to Editor::state, alive until after RemoveWindowSubclass in Drop.
     let state = unsafe { &*(ref_data as *const State) };
     if !state.done.replace(true) {
-        push_event(state.owner, Event::EditDone { commit });
+        push_event(state.owner, Event::EditDone { commit, enter });
     }
+}
+
+/// Enter pressed now means a new line (Shift+Enter in multi-line modes).
+fn newline(ref_data: usize) -> bool {
+    // SAFETY: as in finish(); GetKeyState has no preconditions.
+    unsafe { (*(ref_data as *const State)).mode != Mode::Single && GetKeyState(VK_SHIFT.0 as i32) < 0 }
 }
 
 unsafe extern "system" fn subclass_proc(
@@ -300,21 +346,21 @@ unsafe extern "system" fn subclass_proc(
 ) -> LRESULT {
     match msg {
         WM_KEYDOWN => match VIRTUAL_KEY(wparam.0 as u16) {
-            VK_RETURN => {
-                finish(ref_data, true);
+            VK_RETURN if !newline(ref_data) => {
+                finish(ref_data, true, true);
                 LRESULT(0)
             }
             VK_ESCAPE => {
-                finish(ref_data, false);
+                finish(ref_data, false, false);
                 LRESULT(0)
             }
             // SAFETY: forwards unhandled key events to the original RichEdit proc.
             _ => unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) },
         },
         // Swallow Enter/Esc chars so RichEdit does not emit a system beep.
-        WM_CHAR if wparam.0 == '\r' as usize || wparam.0 == '\x1b' as usize => LRESULT(0),
+        WM_CHAR if (wparam.0 == '\r' as usize && !newline(ref_data)) || wparam.0 == '\x1b' as usize => LRESULT(0),
         WM_KILLFOCUS => {
-            finish(ref_data, true);
+            finish(ref_data, true, false);
             // SAFETY: lets RichEdit complete its own focus-loss cleanup.
             unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
         }
@@ -322,7 +368,11 @@ unsafe extern "system" fn subclass_proc(
             // SAFETY: forwards to the original proc; ref_data is Editor::state (see finish).
             unsafe {
                 let r = DefSubclassProc(hwnd, msg, wparam, lparam);
-                fit(hwnd, &*(ref_data as *const State));
+                let state = &*(ref_data as *const State);
+                fit(hwnd, state);
+                if state.mode == Mode::Draft && !state.done.get() {
+                    push_event(state.owner, Event::EditChanged);
+                }
                 r
             }
         }

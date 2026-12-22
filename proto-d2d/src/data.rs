@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use see_core::models::AppCache;
+use see_core::models::{AppCache, CardLayout};
 
 pub const COLOR_IDS: [&str; 6] = ["amber", "blue", "coral", "plum", "sage", "teal"];
 pub const COLOR_HEX: [u32; 6] = [0xf4d18c, 0xb7d4f6, 0xf3b9aa, 0xf4bdd3, 0xd9e3ac, 0xa7e3d6];
@@ -43,9 +43,19 @@ pub struct Shared {
     pub pinned: bool,
     pub dim: bool,
     pub panel_h: f32,
+    /// The quick-capture bar is up instead of the panel.
+    pub capture: bool,
+    /// Windows "Animation effects" is on.
+    pub animate: bool,
     pub done_today: usize,
     pub open_count: usize,
     pub urgency: Urgency,
+    /// Text of the undo toast; `None` = no toast.
+    pub toast: Option<String>,
+    /// The cache as received; `cache` is it minus `hidden`.
+    source: AppCache,
+    /// Tasks deleted here whose removal has not come back from the worker yet.
+    hidden: Vec<String>,
 }
 
 impl Shared {
@@ -60,15 +70,102 @@ impl Shared {
             pinned: false,
             dim: false,
             panel_h,
+            capture: false,
+            animate: true,
             done_today: 0,
             open_count: 0,
             urgency: Urgency::None,
+            toast: None,
+            source: AppCache::default(),
+            hidden: Vec::new(),
         }
     }
 
     pub fn set_data(&mut self, cache: &AppCache, today: &str) {
-        self.cache = cache.clone();
+        self.source = cache.clone();
+        self.hidden.retain(|id| cache.tasks.iter().any(|t| &t.id == id));
         self.today = today.to_owned();
+        self.refresh();
+    }
+
+    /// Remove a task and its subtasks from view until the delete lands or is undone.
+    pub fn hide(&mut self, task_id: &str) {
+        self.hidden.push(task_id.to_owned());
+        self.refresh();
+    }
+
+    pub fn unhide(&mut self, task_id: &str) {
+        self.hidden.retain(|id| id != task_id);
+        self.refresh();
+    }
+
+    pub fn set_due(&mut self, task_id: &str, due: Option<String>) {
+        for c in [&mut self.source, &mut self.cache] {
+            if let Some(t) = c.tasks.iter_mut().find(|t| t.id == task_id) {
+                t.due_date = due.clone();
+            }
+        }
+        self.compute_stats();
+    }
+
+    pub fn set_card(&mut self, task_id: &str, title: Option<&str>, notes: Option<&str>) {
+        for c in [&mut self.source, &mut self.cache] {
+            if let Some(t) = c.tasks.iter_mut().find(|t| t.id == task_id) {
+                if let Some(title) = title {
+                    t.title = title.to_owned();
+                }
+                if let Some(notes) = notes {
+                    t.notes = (!notes.is_empty()).then(|| notes.to_owned());
+                }
+            }
+        }
+    }
+
+    /// Local layout change, ahead of the cache write.
+    pub fn set_layout(&mut self, tab: &str, task_id: &str, layout: Option<CardLayout>) {
+        for c in [&mut self.source, &mut self.cache] {
+            match layout.clone() {
+                Some(l) => {
+                    c.card_layouts.entry(tab.to_owned()).or_default().insert(task_id.to_owned(), l);
+                }
+                None => {
+                    if let Some(m) = c.card_layouts.get_mut(tab) {
+                        m.remove(task_id);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn set_order(&mut self, order: &[String]) {
+        for c in [&mut self.source, &mut self.cache] {
+            c.all_tab_order = order.to_vec();
+        }
+    }
+
+    /// The size to pin on the active tab when an edit would flip the card between
+    /// note width and to-do width (old app's `getLayoutToLockOnTaskChange`).
+    pub fn layout_to_lock(&self, task_id: &str, notes: Option<&str>, due: Option<Option<&str>>) -> Option<CardLayout> {
+        if self.active == "completed" || self.cache.card_layouts.get(&self.active).is_some_and(|m| m.contains_key(task_id)) {
+            return None;
+        }
+        let t = self.cache.tasks.iter().find(|t| t.id == task_id)?;
+        if t.parent_id.is_some() {
+            return None;
+        }
+        let note = |n: Option<&str>, d: Option<&str>| n.is_some_and(|n| !n.trim().is_empty()) && d.is_none();
+        let before = note(t.notes.as_deref(), t.due_date.as_deref());
+        let after = note(notes.or(t.notes.as_deref()), due.unwrap_or(t.due_date.as_deref()));
+        (before != after).then_some(CardLayout { col_span: if before { 2 } else { 1 }, row_span: 1 })
+    }
+
+    fn refresh(&mut self) {
+        self.cache = self.source.clone();
+        let hidden = &self.hidden;
+        self.cache.tasks.retain(|t| {
+            !hidden.contains(&t.id) && !t.parent_id.as_ref().is_some_and(|p| hidden.contains(p))
+        });
+        let cache = &self.cache;
 
         let mut tabs = Vec::with_capacity(cache.projects.len() + 2);
         tabs.push(Tab { id: "all".into(), title: "Semua".into(), color: ALL_FILL });
@@ -96,12 +193,14 @@ impl Shared {
 
     /// Stats are refreshed by the next sync, not here.
     pub fn apply(&mut self, change: &TaskChange) {
-        if let Some(t) = self.cache.tasks.iter_mut().find(|t| t.id == change.task_id) {
-            if let Some(done) = change.done {
-                t.completed = done;
-            }
-            if let Some(title) = &change.title {
-                t.title = title.clone();
+        for c in [&mut self.source, &mut self.cache] {
+            if let Some(t) = c.tasks.iter_mut().find(|t| t.id == change.task_id) {
+                if let Some(done) = change.done {
+                    t.completed = done;
+                }
+                if let Some(title) = &change.title {
+                    t.title = title.clone();
+                }
             }
         }
     }
@@ -191,5 +290,38 @@ mod tests {
         assert_eq!((d.open_count, d.done_today, d.urgency), (2, 1, Urgency::Overdue));
         assert!(d.select_tab("p1"));
         assert!(!d.select_tab("p1") && !d.select_tab("nope"));
+    }
+
+    #[test]
+    fn lock_only_when_width_would_flip() {
+        let mut cache = AppCache::default();
+        cache.tasks = vec![task("t1", None, None, None)];
+        cache.tasks[0].notes = Some("isi".into());
+        let mut d = Shared::new(700.0);
+        d.set_data(&cache, "2026-12-20");
+        let wide = Some(CardLayout { col_span: 2, row_span: 1 });
+        assert_eq!(d.layout_to_lock("t1", Some(""), None), wide);
+        assert_eq!(d.layout_to_lock("t1", None, Some(Some("2026-12-21"))), wide);
+        assert_eq!(d.layout_to_lock("t1", Some("lain"), None), None);
+        d.set_layout("all", "t1", wide.clone());
+        assert_eq!(d.layout_to_lock("t1", Some(""), None), None);
+    }
+
+    #[test]
+    fn hide_survives_sync_until_gone() {
+        let mut cache = AppCache::default();
+        cache.tasks = vec![task("t1", None, None, None), task("s1", Some("t1"), None, None)];
+        let mut d = Shared::new(700.0);
+        d.set_data(&cache, "2026-12-20");
+        d.hide("t1");
+        assert!(d.cache.tasks.is_empty());
+        d.set_data(&cache, "2026-12-20");
+        assert!(d.cache.tasks.is_empty());
+        d.unhide("t1");
+        assert_eq!(d.cache.tasks.len(), 2);
+        d.hide("t1");
+        d.set_data(&AppCache::default(), "2026-12-20");
+        d.set_data(&cache, "2026-12-20");
+        assert_eq!(d.cache.tasks.len(), 2);
     }
 }
