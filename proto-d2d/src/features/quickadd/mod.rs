@@ -644,6 +644,8 @@ impl Feature for QuickAdd {
             let notes_s = clamp_chars(&parsed.notes, MAX_NOTES_LEN);
             let notes = (!notes_s.is_empty()).then_some(notes_s);
             self.clear_draft();
+            // `main` reopens the empty box
+            self.editing = true;
             Some(Action::Add(NewTask {
                 project_id,
                 title,
@@ -664,6 +666,8 @@ impl Feature for QuickAdd {
                 .map(|tok| tok.due_date)
                 .or_else(|| (!data.today.is_empty()).then(|| data.today.clone()));
             self.clear_draft();
+            // `main` reopens the empty box
+            self.editing = true;
             Some(Action::Add(NewTask {
                 project_id,
                 title,

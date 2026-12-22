@@ -59,7 +59,7 @@ struct Editing {
     editor: editor::Editor,
     target: EditTarget,
     old: String,
-    next_subtask: Option<SubtaskEditor>,
+    next_box: Option<SubtaskEditor>,
 }
 
 const MAX_TITLE_CHARS: usize = 1024;
@@ -120,12 +120,15 @@ fn data_changed(data: &Shared, list: &mut [Box<dyn Feature>]) {
 }
 
 /// Hand the draft text to quick-add; on submit it asks for a new task.
-fn draft(text: &str, submit: bool, data: &Shared, list: &mut [Box<dyn Feature>], tx: &Sender<Cmd>) {
+fn draft(text: &str, submit: bool, data: &Shared, list: &mut [Box<dyn Feature>], tx: &Sender<Cmd>) -> bool {
+    let mut sent = false;
     for f in list.iter_mut().filter(|f| !f.capture()) {
         if let Some(Action::Add(task)) = f.draft(text, submit, data) {
             let _ = tx.send(Cmd::Create(task));
+            sent = true;
         }
     }
+    sent
 }
 
 /// Apply a local edit to the shared data and let every feature update its view.
@@ -155,7 +158,18 @@ fn finish_edit(
     *closing = Some(e.editor);
     match e.target {
         // the draft is kept whatever closed the editor; only Enter sends it
-        EditTarget::Draft => draft(&text, enter, data, list, tx),
+        EditTarget::Draft => {
+            // a sent task leaves an empty box open for the next one; closing it would hand
+            // focus back to the other app, which closes the panel
+            if draft(&text, enter, data, list, tx) {
+                if let Some(next) = e.next_box {
+                    if let Ok(mut editor) = editor::Editor::open(hwnd, next.rect, scale, "", (next.color, theme::DARK.on_card), next.display, next.size, editor::Mode::Draft) {
+                        editor.set_prev_fg(prev_fg);
+                        *editing = Some(Editing { editor, target: EditTarget::Draft, old: String::new(), next_box: Some(next) });
+                    }
+                }
+            }
+        }
         EditTarget::Capture => {
             for f in list.iter_mut().filter(|f| f.capture()) {
                 if let Some(Action::Add(task)) = f.draft(&text, commit && enter, data) {
@@ -196,7 +210,7 @@ fn finish_edit(
                     parent_id: parent_id.clone(),
                     title: title.to_owned(),
                 });
-                if let Some(mut next) = e.next_subtask {
+                if let Some(mut next) = e.next_box {
                     let step = (SUBTASK_ROW_STEP * scale).round() as i32;
                     next.rect.top += step;
                     next.rect.bottom += step;
@@ -215,7 +229,7 @@ fn finish_edit(
                             editor,
                             target: EditTarget::NewSubtask { project_id, parent_id },
                             old: String::new(),
-                            next_subtask: Some(next),
+                            next_box: Some(next),
                         });
                     }
                 }
@@ -393,6 +407,7 @@ fn main() -> Result<()> {
         dragging: None,
         pending: None,
         closing: None,
+        blur_is_ours: None,
         editing: None,
         pointer: None,
         hits: Vec::new(),
