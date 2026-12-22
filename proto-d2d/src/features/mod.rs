@@ -104,8 +104,6 @@ pub enum Action {
     Menu(MenuRequest),
     /// The user chose something in the card menu.
     Picked(Box<MenuRequest>, Pick),
-    /// The user chose a date in the snooze menu (clock button of a card).
-    Snoozed { project_id: String, task_id: String, choice: snooze::Choice },
     /// Show the settings page.
     OpenSettings,
     /// "system", "light" or "dark".
