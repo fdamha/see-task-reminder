@@ -30,7 +30,7 @@ impl Feature for Notch {
             false,
         )?;
         let nx = ui::WIN_W - ui::NOTCH_W;
-        let ny = ui::notch_top(data.win_h);
+        let ny = data.notch_y;
         let body_top = ny + ui::NOTCH_FILLET;
         let body_bot = body_top + ui::NOTCH_BODY_H;
         // Focus mode dims the whole notch.

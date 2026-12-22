@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Settings {
-    /// Resting on the notch opens the panel; off = click only.
+    /// Resting on the notch also opens the panel; off (default) = click only.
     pub hover_open: bool,
     /// Animations (also needs the Windows "Animation effects" setting).
     pub effects: bool,
@@ -16,7 +16,7 @@ pub const ZOOMS: [u8; 3] = [100, 115, 130];
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { hover_open: true, effects: true, zoom: 100 }
+        Self { hover_open: false, effects: true, zoom: 100 }
     }
 }
 
@@ -31,11 +31,12 @@ fn parse(text: &str) -> Settings {
         .find_map(|l| l.trim().strip_prefix("zoom=")?.parse().ok())
         .filter(|z| ZOOMS.contains(z))
         .unwrap_or(100);
-    Settings { hover_open: on("hover_open"), effects: on("effects"), zoom }
+    let hover_open = text.lines().any(|l| l.trim() == "hover_peek=1");
+    Settings { hover_open, effects: on("effects"), zoom }
 }
 
 fn serialize(s: Settings) -> String {
-    format!("hover_open={}\neffects={}\nzoom={}\n", s.hover_open as u8, s.effects as u8, s.zoom)
+    format!("hover_peek={}\neffects={}\nzoom={}\n", s.hover_open as u8, s.effects as u8, s.zoom)
 }
 
 pub fn load() -> Settings {
@@ -54,9 +55,11 @@ mod tests {
 
     #[test]
     fn roundtrip() {
-        for s in [Settings::default(), Settings { hover_open: false, effects: false, zoom: 130 }] {
+        for s in [Settings::default(), Settings { hover_open: true, effects: false, zoom: 130 }] {
             assert_eq!(parse(&serialize(s)), s);
         }
         assert_eq!(parse(""), Settings::default());
+        // the old key was on by default: it must not turn hover back on
+        assert!(!parse("hover_open=1").hover_open);
     }
 }

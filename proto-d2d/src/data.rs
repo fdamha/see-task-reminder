@@ -64,8 +64,8 @@ pub struct Shared {
     pub editing_task: Option<String>,
     /// Task ids the last sync changed or added from somewhere else.
     pub changed: Vec<String>,
-    /// Vertical room for the panel inside the window (DIPs), when the notch was moved.
-    pub room: (f32, f32),
+    /// Top of the notch inside the window (DIPs).
+    pub notch_y: f32,
     /// The quick-capture bar is up instead of the panel.
     pub capture: bool,
     /// Windows "Animation effects" is on (and not switched off in settings).
@@ -118,7 +118,7 @@ impl Shared {
             drop_hover: None,
             editing_task: None,
             changed: Vec::new(),
-            room: (0.0, panel_h),
+            notch_y: (panel_h - crate::ui::NOTCH_H) * 0.5,
             capture: false,
             animate: true,
             settings: Settings::default(),

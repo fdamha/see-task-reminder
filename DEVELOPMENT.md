@@ -320,6 +320,7 @@ src/
 * **15.4a** Struktur per fitur (wajib sebelum 15.5, setelah 15.3 selesai; lihat di bawah). Tidak mengubah perilaku.
 * **15.5** Interaksi: Quick-Add, Quick Capture, subtask, keterangan, snooze, hapus/Undo, menu konteks, atur tata letak, animasi.
 * **15.6** Installer dan jalur update dari v0.5.0 (auto-updater Tauri).
+* **15.7** Perbaikan v0.6.1 (diputuskan 2026-12-22): notch dibuka dengan klik (hover hanya bila dipilih di Pengaturan "Arahkan"); jendela selalu di dalam area kerja monitor, sehingga di posisi atas/bawah notch yang bergeser di dalam jendela dan panel tidak terpotong.
 
 **Struktur per fitur (diputuskan 2026-12-20):** tujuannya menambah atau mengubah satu fitur tanpa menyentuh fitur lain.
 * **Induk:** jendela, render, data bersama (`core/`), dan daftar fitur.

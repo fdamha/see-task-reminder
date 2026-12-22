@@ -68,7 +68,7 @@ pub const UNDO_DELETE_MS: u32 = 4000;
 pub const UNDO_DONE_MS: u32 = 3000;
 
 /// Physical pixels.
-pub struct Placement { pub x: i32, pub y: i32, pub w: i32, pub h: i32, pub scale: f32, pub panel_h: f32, pub room: (f32, f32) }
+pub struct Placement { pub x: i32, pub y: i32, pub w: i32, pub h: i32, pub scale: f32, pub panel_h: f32, pub notch_y: f32 }
 
 pub enum Event {
     Click { x: i32, y: i32 },
@@ -178,13 +178,21 @@ pub fn placement(zoom: f32, ratio: f64) -> Placement {
     // tall enough for the longest list; the panel itself is drawn shorter
     let h = ((work_h as f32 * 0.8) as i32).max((ui::MIN_H * scale).round() as i32).min(work_h);
     let x = work.right - w;
-    // the window is centred on the notch and may hang off the screen; the panel stays inside `room`
-    let half = ((ui::NOTCH_H * scale) as i32 / 2).min(work_h / 2);
-    let centre = (work.top + (work_h as f64 * ratio) as i32).clamp(work.top + half, work.bottom - half);
-    let y = centre - h / 2;
-    let dip = |px: i32| (px as f32 / scale).clamp(0.0, h as f32 / scale);
+    // the window never leaves the work area (the panel would be cut off): near the top or
+    // bottom the notch sits off-centre inside it instead
+    let (y, notch_y) = vertical(work.top, work.bottom, h, ratio, scale);
 
-    Placement { x, y, w, h, scale, panel_h: h as f32 / scale, room: (dip(work.top - y), dip(work.bottom - y)) }
+    Placement { x, y, w, h, scale, panel_h: h as f32 / scale, notch_y }
+}
+
+/// (window top in pixels, notch top inside the window in DIPs) for a window `h` pixels tall.
+fn vertical(top: i32, bottom: i32, h: i32, ratio: f64, scale: f32) -> (i32, f32) {
+    let work_h = (bottom - top).max(1);
+    let half = ((ui::NOTCH_H * scale) as i32 / 2).min(work_h / 2);
+    let centre = (top + (work_h as f64 * ratio) as i32).clamp(top + half, bottom - half);
+    let y = (centre - h / 2).min(bottom - h).max(top);
+    let notch_y = (centre - y) as f32 / scale - ui::NOTCH_H * 0.5;
+    (y, notch_y.clamp(0.0, (h as f32 / scale - ui::NOTCH_H).max(0.0)))
 }
 
 pub fn create(p: &Placement) -> Result<HWND> {
@@ -597,5 +605,22 @@ unsafe extern "system" fn wndproc(
         }
         // SAFETY: forwards all unhandled messages to the default window procedure.
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_stays_in_the_work_area() {
+        // 1040 px work area at 125 %, window 80 % of it
+        for ratio in [0.0, 0.5, 1.0] {
+            let (y, notch) = vertical(0, 1040, 832, ratio, 1.25);
+            assert!(y >= 0 && y + 832 <= 1040, "{ratio}: {y}");
+            let notch_px = y as f32 + notch * 1.25;
+            assert!(notch_px >= -1.0 && notch_px + ui::NOTCH_H * 1.25 <= 1041.0, "{ratio}: {notch_px}");
+        }
+        assert_eq!(vertical(0, 1040, 832, 1.0, 1.25).0, 208);
     }
 }

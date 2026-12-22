@@ -53,19 +53,19 @@ fn normalize_line(s: &str) -> String {
         .collect()
 }
 
-fn bar_top(panel_h: f32) -> f32 {
-    (panel_h - H) * 0.5
+fn bar_top(data: &Shared) -> f32 {
+    crate::ui::capture_top(data.notch_y, data.panel_h)
 }
 
-fn input_box_rect(x0: f32, x1: f32, panel_h: f32) -> [f32; 4] {
-    let y0 = bar_top(panel_h) + PAD_Y;
+fn input_box_rect(x0: f32, x1: f32, top: f32) -> [f32; 4] {
+    let y0 = top + PAD_Y;
     [x0, y0, x1, y0 + INPUT_H]
 }
 
-fn input_text_rect(panel_h: f32) -> [f32; 4] {
+fn input_text_rect(top: f32) -> [f32; 4] {
     let x0 = BOUNCE + PANEL_PAD;
     let x1 = BOUNCE + PANEL_W - PANEL_PAD;
-    let b = input_box_rect(x0, x1, panel_h);
+    let b = input_box_rect(x0, x1, top);
     [
         b[0] + INPUT_PAD_X,
         b[1] + INPUT_TEXT_PAD_Y,
@@ -121,7 +121,7 @@ impl Capture {
         Some(Action::Edit(EditRequest {
             target: EditTarget::Capture,
             text: self.draft.clone(),
-            rect: input_text_rect(data.panel_h),
+            rect: input_text_rect(bar_top(data)),
             color: DEFAULT_FILL,
             display: false,
             size: 12.0,
@@ -157,7 +157,7 @@ impl Feature for Capture {
 
     fn draw(&mut self, f: &mut Frame, data: &Shared) -> Result<()> {
         let t = f.theme;
-        let top = bar_top(data.panel_h);
+        let top = bar_top(data);
         let bot = top + H;
         let px0 = f.x0 - PANEL_PAD;
         let px1 = f.x1 + PANEL_PAD;
@@ -175,7 +175,7 @@ impl Feature for Capture {
         let target_color = target_project.map_or(DEFAULT_FILL, |p| Self::project_color(data, &p.id));
 
         // One fixed fill: the open editor cannot change color while typing.
-        let ib = input_box_rect(f.x0, f.x1, data.panel_h);
+        let ib = input_box_rect(f.x0, f.x1, top);
         let in_rr = rrect(ib[0], ib[1], ib[2], ib[3], INPUT_R);
         // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
         unsafe {
@@ -388,9 +388,9 @@ mod tests {
         assert_eq!(req.text, "tersimpan baris2");
         assert!(!req.display);
         assert_eq!(req.size, 12.0);
-        assert_eq!(req.rect, input_text_rect(data.panel_h));
-        assert!(req.rect[1] > bar_top(data.panel_h));
-        assert!(req.rect[3] < bar_top(data.panel_h) + H);
+        assert_eq!(req.rect, input_text_rect(bar_top(&data)));
+        assert!(req.rect[1] > bar_top(&data));
+        assert!(req.rect[3] < bar_top(&data) + H);
 
         // Consumed once.
         let Some(Action::Edit(req2)) = cap.open_capture("", &data) else {

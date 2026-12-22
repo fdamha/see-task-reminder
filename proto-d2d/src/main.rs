@@ -332,7 +332,9 @@ impl Panel {
 
 /// Centred on the notch, pushed back inside the work area.
 fn panel_top(data: &Shared, h: f32, scale: f32) -> f32 {
-    let y = ((data.win_h - h) * 0.5).clamp(data.room.0, (data.room.1 - h).max(data.room.0));
+    // the curves that join the screen edge need a fillet above and below
+    let lo = ui::NOTCH_FILLET;
+    let y = (data.notch_y + (ui::NOTCH_H - h) * 0.5).min(data.win_h - lo - h).max(lo);
     (y * scale).round() / scale
 }
 
@@ -412,7 +414,7 @@ fn main() -> Result<()> {
     let mut data = Shared::new(place.panel_h);
     let list = features::all();
     data.settings = settings;
-    data.room = place.room;
+    data.notch_y = place.notch_y;
     data.dark = is_dark(&data.theme_mode);
     let fonts = fonts::Fonts::load(&gfx.dw_factory());
     data.animate = system::animations_enabled() && data.settings.effects;
@@ -420,7 +422,7 @@ fn main() -> Result<()> {
     let (tx, rx, worker) = sync::start(move || window::post_data(raw));
     let mut height = anim::HeightAnim::default();
     height.reset(data.panel_h);
-    window::set_region(hwnd, &ui::region_rects(false, place.scale, 0.0, data.win_h));
+    window::set_region(hwnd, &ui::region_rects(false, place.scale, data.notch_y, 0.0));
     window::show(hwnd);
     let mut panel = Panel { hwnd, anim: anim::Anim::new(), behavior: Behavior::new(), prev_focus: None, tx: tx.clone(), needs_login: false };
     panel.anim.set_enabled(data.animate);

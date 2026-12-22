@@ -87,7 +87,7 @@ impl App {
         // pointer positions reach the features relative to the panel's top
         let off = (self.data.panel_y * self.place.scale).round() as i32;
         let event = match event {
-            window::Event::Press { x, y } => window::Event::Press { x, y: y - off },
+            window::Event::Press { x, y } if self.panel.is_open() => window::Event::Press { x, y: y - off },
             window::Event::Click { x, y } if self.panel.is_open() => window::Event::Click { x, y: y - off },
             window::Event::RClick { x, y } => window::Event::RClick { x, y: y - off },
             window::Event::Move { x, y } => window::Event::Move { x, y: y - off },
@@ -110,7 +110,7 @@ impl App {
             self.finish_edit(false, false);
             self.data.capture = false;
             self.hover = None;
-            window::set_region(self.hwnd, &ui::region_rects(false, self.place.scale, 0.0, self.data.win_h));
+            window::set_region(self.hwnd, &ui::region_rects(false, self.place.scale, self.data.notch_y, 0.0));
             self.dirty = true;
         }
         // the bar has no open animation: it is fully there
@@ -210,7 +210,9 @@ impl App {
                     window::watch(self.hwnd, false);
                     self.data.capture = true;
                     self.hover = None;
-                    window::set_region(self.hwnd, &ui::capture_region(self.place.scale, self.data.win_h));
+                    // the editor opens before the next update(): drop the open panel's size now
+                    (self.data.panel_h, self.data.panel_y) = (self.data.win_h, 0.0);
+                    window::set_region(self.hwnd, &ui::capture_region(self.place.scale, self.data.notch_y, self.data.win_h));
                     let prefill = menu::paste(self.hwnd);
                     self.capture_prev = system::take_focus(self.hwnd);
                     action = self.list.iter_mut().filter(|f| f.capture()).find_map(|f| f.open_capture(&prefill, &self.data));
@@ -439,7 +441,7 @@ impl App {
             self.data.capture = false;
             self.capture_text.clear();
             self.hover = None;
-            window::set_region(self.hwnd, &ui::region_rects(false, self.place.scale, 0.0, self.data.win_h));
+            window::set_region(self.hwnd, &ui::region_rects(false, self.place.scale, self.data.notch_y, 0.0));
             system::restore_focus(self.hwnd, self.capture_prev);
             self.dirty = true;
         }
@@ -460,7 +462,7 @@ impl App {
     }
 
     fn on_press(&mut self, x: i32, y: i32, shown: f32) {
-        if !self.panel.is_open() && self.value <= 0.0 && ui::hit_notch(x, y, self.place.scale, self.data.win_h) {
+        if !self.panel.is_open() && !self.data.capture && self.value <= 0.0 && ui::hit_notch(x, y, self.place.scale, self.data.notch_y) {
             self.grab = window::cursor_ratio().map(|(cy, _)| (Instant::now(), cy, false));
             self.panel.behavior.leave_notch();
         }
@@ -507,7 +509,7 @@ impl App {
             let _ = self.tx.send(Cmd::SetNotchY(self.notch_y));
         } else if !self.panel.is_open() {
             self.grab = None;
-            if self.value <= 0.0 && ui::hit_notch(x, y, self.place.scale, self.data.win_h) {
+            if self.value <= 0.0 && ui::hit_notch(x, y, self.place.scale, self.data.notch_y) {
                 self.panel.open(OpenReason::Click, self.data.win_h, self.place.scale);
             }
         } else {
@@ -543,8 +545,11 @@ impl App {
                     self.grab = Some((since, from, true));
                     self.notch_y = ratio;
                     self.place = window::placement(self.settings.zoom as f32 / 100.0, self.notch_y);
-                    self.data.room = self.place.room;
+                    self.data.notch_y = self.place.notch_y;
                     window::place(self.hwnd, &self.place);
+                    // near the ends the window stops and the notch moves inside it
+                    window::set_region(self.hwnd, &ui::region_rects(false, self.place.scale, self.data.notch_y, 0.0));
+                    self.dirty = true;
                 }
             }
         }
@@ -567,13 +572,14 @@ impl App {
         self.panel.anim.set_enabled(self.data.animate);
         self.finish_edit(true, false);
         self.place = window::placement(self.settings.zoom as f32 / 100.0, self.notch_y);
-        self.data.room = self.place.room;
+        self.data.notch_y = self.place.notch_y;
         (self.data.panel_h, self.data.win_h, self.data.panel_y) = (self.place.panel_h, self.place.panel_h, 0.0);
         self.height.reset(self.place.panel_h);
         window::place(self.hwnd, &self.place);
         self.rebuild_gfx()?;
         let open = self.panel.is_open() || self.panel.anim.is_running();
-        window::set_region(self.hwnd, &ui::region_rects(open, self.place.scale, 0.0, self.data.panel_h));
+        let top = if open { 0.0 } else { self.data.notch_y };
+        window::set_region(self.hwnd, &ui::region_rects(open, self.place.scale, top, self.data.panel_h));
         self.dirty = true;
         Ok(())
     }
@@ -1025,7 +1031,7 @@ impl App {
                 self.height.reset(self.data.win_h);
                 (self.data.panel_h, self.data.panel_y) = (self.data.win_h, 0.0);
                 if !self.data.capture {
-                    window::set_region(self.hwnd, &ui::region_rects(false, self.place.scale, 0.0, self.data.win_h));
+                    window::set_region(self.hwnd, &ui::region_rects(false, self.place.scale, self.data.notch_y, 0.0));
                 }
                 self.dirty = true;
             }
@@ -1106,7 +1112,7 @@ impl App {
                 self.hover = now;
             }
             if finished && !self.panel.is_open() {
-                window::set_region(self.hwnd, &ui::region_rects(false, self.place.scale, 0.0, self.data.win_h));
+                window::set_region(self.hwnd, &ui::region_rects(false, self.place.scale, self.data.notch_y, 0.0));
             }
             if !self.panel.is_open() && !self.panel.anim.is_running() && !self.data.capture {
                 paint::clear_cache();

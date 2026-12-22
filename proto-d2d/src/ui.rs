@@ -33,8 +33,13 @@ pub const NOTCH_BG: u32 = 0x0a0a0a;
 /// Height of the quick-capture bar, centred on the notch.
 const CAPTURE_H: f32 = 88.0;
 
-pub fn capture_region(scale: f32, panel_h: f32) -> Vec<RECT> {
-    let y = (panel_h - CAPTURE_H) * 0.5;
+/// Top of the quick-capture bar: centred on the notch, inside the window.
+pub fn capture_top(notch_y: f32, win_h: f32) -> f32 {
+    (notch_y + (NOTCH_H - CAPTURE_H) * 0.5).min(win_h - CAPTURE_H).max(0.0)
+}
+
+pub fn capture_region(scale: f32, notch_y: f32, win_h: f32) -> Vec<RECT> {
+    let y = capture_top(notch_y, win_h);
     vec![px_rect(BOUNCE, y, BOUNCE + PANEL_W, y + CAPTURE_H, scale)]
 }
 
@@ -47,14 +52,10 @@ fn px_rect(left: f32, top: f32, right: f32, bottom: f32, scale: f32) -> RECT {
     }
 }
 
-pub fn notch_top(panel_h: f32) -> f32 {
-    (panel_h - NOTCH_H) * 0.5
-}
-
-/// `panel_h` is the window height when closed, the panel height (at `panel_y`) when open.
+/// Open: the panel is at `panel_y`, `panel_h` tall. Closed: `panel_y` is the notch top.
 pub fn region_rects(open: bool, scale: f32, panel_y: f32, panel_h: f32) -> Vec<RECT> {
     if !open {
-        let ny = notch_top(panel_h);
+        let ny = panel_y;
         return vec![px_rect(WIN_W - NOTCH_W, ny, WIN_W, ny + NOTCH_H, scale)];
     }
     let ear = |top: f32| px_rect(WIN_W - NOTCH_FILLET, top, WIN_W, top + NOTCH_FILLET, scale);
@@ -65,13 +66,12 @@ pub fn region_rects(open: bool, scale: f32, panel_y: f32, panel_h: f32) -> Vec<R
     ]
 }
 
-pub fn hit_notch(x: i32, y: i32, scale: f32, panel_h: f32) -> bool {
+pub fn hit_notch(x: i32, y: i32, scale: f32, ny: f32) -> bool {
     if scale <= 0.0 {
         return false;
     }
     let dx = x as f32 / scale;
     let dy = y as f32 / scale;
-    let ny = notch_top(panel_h);
     dx >= WIN_W - NOTCH_W && dx <= WIN_W && dy >= ny && dy <= ny + NOTCH_H
 }
 
@@ -144,7 +144,7 @@ pub fn draw(
     let morph = !collapsed && !data.capture;
     let shape = morph.then(|| {
         let mix = |from: f32, to: f32| from + (to - from) * v;
-        let notch_y = notch_top(data.win_h) + NOTCH_FILLET;
+        let notch_y = data.notch_y + NOTCH_FILLET;
         let top = mix(notch_y, data.panel_y);
         let bottom = mix(notch_y + NOTCH_BODY_H, data.panel_y + data.panel_h);
         let left = mix(WIN_W - NOTCH_W, PANEL_X);
