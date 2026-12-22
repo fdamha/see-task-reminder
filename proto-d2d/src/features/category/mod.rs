@@ -4,6 +4,7 @@
 use std::time::{Duration, Instant};
 
 use windows::core::Result;
+use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE;
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_WEIGHT_SEMI_BOLD,
@@ -17,7 +18,6 @@ use crate::features::{Action, Face, Feature, Frame, Hit, Key};
 use crate::paint::{draw_text, measure_text, rect_f, rgba, rrect};
 
 const NEW_W: f32 = 220.0;
-const EDIT_W: f32 = 180.0;
 const PAD: f32 = 8.0;
 const GAP: f32 = 8.0;
 const LABEL_H: f32 = 16.0;
@@ -37,6 +37,7 @@ const HIT_ITEM: u8 = 2;
 enum Item {
     Cancel,
     Create,
+    Rename,
     Color(usize),
     Delete,
     Confirm,
@@ -50,6 +51,7 @@ impl Item {
             Self::Color(i) => (2, i),
             Self::Delete => (3, 0),
             Self::Confirm => (4, 0),
+            Self::Rename => (5, 0),
         }
     }
 
@@ -60,6 +62,7 @@ impl Item {
             2 if b < COLOR_IDS.len() => Some(Self::Color(b)),
             3 => Some(Self::Delete),
             4 => Some(Self::Confirm),
+            5 => Some(Self::Rename),
             _ => None,
         }
     }
@@ -71,6 +74,9 @@ pub struct Category {
     /// `None` = new category.
     project: Option<String>,
     name: String,
+    /// Initial title of the existing category, to skip no-op renames.
+    orig_name: String,
+    name_loaded: bool,
     /// When "Hapus kategori" was activated; `None` = not confirming.
     armed: Option<Instant>,
     focus: Option<usize>,
@@ -79,11 +85,15 @@ pub struct Category {
 
 impl Category {
     fn items(&self) -> Vec<Item> {
-        // Buat first: Tab and arrows land on it before Batal, so Enter never discards the name by accident
+        // Buat/Simpan first: Tab and arrows land on it before Batal, so Enter never discards the name by accident
         if self.project.is_none() {
             return vec![Item::Create, Item::Cancel];
         }
-        let mut out: Vec<Item> = (0..COLOR_IDS.len()).map(Item::Color).collect();
+        let mut out = Vec::new();
+        if self.armed.is_none() {
+            out.push(Item::Rename);
+        }
+        out.extend((0..COLOR_IDS.len()).map(Item::Color));
         if self.armed.is_some() {
             out.extend([Item::Cancel, Item::Confirm]);
         } else {
@@ -96,7 +106,7 @@ impl Category {
         if self.project.is_none() {
             PAD * 2.0 + LABEL_H + GAP + INPUT_H + GAP + BTN_H
         } else if self.armed.is_none() {
-            PAD * 2.0 + DOT + GAP * 2.0 + BTN_H
+            PAD * 2.0 + DOT + GAP * 2.0 + INPUT_H + GAP + BTN_H
         } else {
             PAD * 2.0 + DOT + GAP * 2.0 + LABEL_H * 2.0 + GAP + BTN_H
         }
@@ -120,6 +130,19 @@ impl Category {
                 self.dismiss();
                 Some(Action::CreateProject(title))
             }
+            Item::Rename => {
+                let project_id = self.project.clone()?;
+                let title = self.name.trim().to_owned();
+                if title.is_empty() {
+                    return None;
+                }
+                let unchanged = title == self.orig_name.trim();
+                self.dismiss();
+                if unchanged {
+                    return None;
+                }
+                Some(Action::RenameProject { project_id, title })
+            }
             Item::Color(i) => {
                 let project_id = self.project.clone()?;
                 let color = (*COLOR_IDS.get(i)?).to_owned();
@@ -141,6 +164,45 @@ impl Category {
                 Some(Action::DeleteProject(id))
             }
         }
+    }
+
+    fn draw_name_field(&self, f: &mut Frame, rect: [f32; 4]) -> Result<()> {
+        let t = f.theme;
+        let fmt_input = f.format(
+            Face::Body,
+            DWRITE_FONT_WEIGHT_REGULAR,
+            12.0,
+            DWRITE_TEXT_ALIGNMENT_LEADING,
+            DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+            false,
+            false,
+        )?;
+        // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
+        unsafe {
+            f.brush.SetColor(&rgba(t.surface, 1.0));
+            f.dc.FillRoundedRectangle(&rrect(rect[0], rect[1], rect[2], rect[3], 8.0), &f.brush);
+        }
+        let (text, color) = if self.name.is_empty() {
+            ("Nama kategori...".to_owned(), t.muted)
+        } else {
+            // show the end of a long name, where the typing happens
+            let mut shown = format!("{}|", self.name);
+            while measure_text(f.dw, &fmt_input, &shown, 4000.0)?.1 > rect[2] - rect[0] - 20.0 && shown.len() > 1 {
+                if let Some(ch) = shown.chars().next() {
+                    shown.drain(..ch.len_utf8());
+                }
+            }
+            (shown, t.ink)
+        };
+        draw_text(
+            f.dc,
+            &f.brush,
+            &fmt_input,
+            &text,
+            rect_f(rect[0] + 10.0, rect[1], rect[2] - 10.0, rect[3]),
+            rgba(color, 1.0),
+        );
+        Ok(())
     }
 
     fn button(&self, f: &mut Frame, item: Item, label: &str, r: [f32; 4], bg: u32, fg: u32) -> Result<()> {
@@ -207,7 +269,16 @@ impl Feature for Category {
             return Ok(());
         }
         let t = f.theme;
-        let w = if self.project.is_none() { NEW_W } else { EDIT_W };
+        if !self.name_loaded {
+            if let Some(id) = self.project.as_deref() {
+                if let Some(project) = data.cache.projects.iter().find(|p| p.id == id) {
+                    self.name = project.title.clone();
+                    self.orig_name = project.title.clone();
+                }
+            }
+            self.name_loaded = true;
+        }
+        let w = NEW_W;
         let h = self.height();
         let left = self.cursor.0.min(f.x1 + 10.0 - MARGIN - w).max(f.x0 - 10.0 + MARGIN);
         let top = self.cursor.1.min(data.panel_h - MARGIN - h).max(MARGIN);
@@ -223,25 +294,9 @@ impl Feature for Category {
         let fmt_label = f.format(Face::Body, DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.0, lead, mid, false, true)?;
 
         let Some(id) = self.project.as_deref() else {
-            let fmt_input = f.format(Face::Body, DWRITE_FONT_WEIGHT_REGULAR, 12.0, lead, mid, false, false)?;
             draw_text(f.dc, &f.brush, &fmt_label, "Kategori baru", rect_f(l, y, r, y + LABEL_H), rgba(t.ink, 1.0));
             y += LABEL_H + GAP;
-            // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
-            unsafe {
-                f.brush.SetColor(&rgba(t.surface, 1.0));
-                f.dc.FillRoundedRectangle(&rrect(l, y, r, y + INPUT_H, 8.0), &f.brush);
-            }
-            let (text, color) = if self.name.is_empty() {
-                ("Nama kategori...".to_owned(), t.muted)
-            } else {
-                // show the end of a long name, where the typing happens
-                let mut shown = format!("{}|", self.name);
-                while measure_text(f.dw, &fmt_input, &shown, 4000.0)?.1 > r - l - 20.0 && shown.len() > 1 {
-                    shown.remove(0);
-                }
-                (shown, t.ink)
-            };
-            draw_text(f.dc, &f.brush, &fmt_input, &text, rect_f(l + 10.0, y, r - 10.0, y + INPUT_H), rgba(color, 1.0));
+            self.draw_name_field(f, [l, y, r, y + INPUT_H])?;
             y += INPUT_H + GAP;
             self.button(f, Item::Create, "Buat", [r - BTN_W, y, r, y + BTN_H], ACCENT, t.on_card)?;
             let cx = r - BTN_W - 6.0;
@@ -284,6 +339,10 @@ impl Feature for Category {
         y += GAP;
 
         if self.armed.is_none() {
+            let ir = r - BTN_W - 6.0;
+            self.draw_name_field(f, [l, y, ir, y + INPUT_H])?;
+            self.button(f, Item::Rename, "Simpan", [r - BTN_W, y, r, y + INPUT_H], ACCENT, t.on_card)?;
+            y += INPUT_H + GAP;
             return self.button(f, Item::Delete, "Hapus kategori", [l, y, r, y + BTN_H], t.surface_hover, t.st_danger);
         }
         let fmt_note = f.format(Face::Body, DWRITE_FONT_WEIGHT_MEDIUM, 10.5, lead, mid, false, true)?;
@@ -324,11 +383,18 @@ impl Feature for Category {
         if !self.open {
             return None;
         }
-        if self.project.is_none() {
-            // typing returns focus to the field, so the next Enter creates instead of pressing a stale button
-            self.focus = None;
+        if self.project.is_none() || self.armed.is_none() {
+            // typing returns focus to the field, so the next Enter saves instead of pressing a stale button
+            // Tab also arrives here as a character: only real edits drop the button focus
+            if c == '\u{8}' || c == '\u{16}' || !c.is_control() {
+                self.focus = None;
+            }
             if c == '\u{8}' {
                 self.name.pop();
+            } else if c == '\u{16}' {
+                let clip = crate::menu::paste(HWND::default());
+                let room = MAX_NAME.saturating_sub(self.name.chars().count());
+                self.name.extend(clip.chars().filter(|ch| !ch.is_control()).take(room));
             } else if !c.is_control() && self.name.chars().count() < MAX_NAME {
                 self.name.push(c);
             }
@@ -348,12 +414,19 @@ impl Feature for Category {
             Key::Down | Key::Right => self.focus = Some(self.focus.map_or(0, |i| (i + 1) % len)),
             Key::Up | Key::Left => self.focus = Some(self.focus.map_or(len - 1, |i| (i + len - 1) % len)),
             Key::Enter => {
-                // in the name field, Enter without a focused button creates
-                let item = focused.or_else(|| self.project.is_none().then_some(Item::Create));
+                // in a name field, Enter without a focused button saves
+                let default_item = if self.project.is_none() {
+                    Some(Item::Create)
+                } else if self.armed.is_none() {
+                    Some(Item::Rename)
+                } else {
+                    None
+                };
+                let item = focused.or(default_item);
                 return Some(item.and_then(|item| self.activate(item, Instant::now())));
             }
             // while naming, Space is a character (it arrives through char_input)
-            Key::Space if self.project.is_some() => {
+            Key::Space if self.armed.is_some() => {
                 return Some(focused.and_then(|item| self.activate(item, Instant::now())));
             }
             _ => {}
@@ -376,6 +449,32 @@ mod tests {
         assert!(c.focus.is_none());
         assert!(c.activate(Item::Confirm, t0 + Duration::from_millis(100)).is_none(), "double click");
         assert!(matches!(c.activate(Item::Confirm, t0 + ARM_DELAY), Some(Action::DeleteProject(id)) if id == "p1"));
+        assert!(!c.open);
+    }
+
+    #[test]
+    fn rename_emits_only_for_non_empty_change() {
+        let mut c = Category::default();
+        c.open_category(Some("p1".into()), 0.0, 0.0);
+        c.name = "Lama".into();
+        c.orig_name = "Lama".into();
+        c.name_loaded = true;
+        let t0 = Instant::now();
+        assert!(c.activate(Item::Rename, t0).is_none(), "unchanged title");
+        assert!(!c.open);
+
+        c.open_category(Some("p1".into()), 0.0, 0.0);
+        c.name = "   ".into();
+        c.orig_name = "Lama".into();
+        c.name_loaded = true;
+        assert!(c.activate(Item::Rename, t0).is_none(), "blank title");
+        assert!(c.open);
+
+        c.name = "  Baru  ".into();
+        assert!(matches!(
+            c.activate(Item::Rename, t0),
+            Some(Action::RenameProject { project_id, title }) if project_id == "p1" && title == "Baru"
+        ));
         assert!(!c.open);
     }
 }

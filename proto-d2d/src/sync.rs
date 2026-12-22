@@ -69,6 +69,7 @@ pub enum Cmd {
     },
     CreateProject(String),
     DeleteProject(String),
+    RenameProject { project_id: String, title: String },
     SetProjectColor { project_id: String, color: String },
 }
 
@@ -470,6 +471,14 @@ fn worker_loop(
                 if guard_old_app(&mut last_cache, &mut needs_login, &send) {
                     let res = rt.block_on(google_api::create_project(title)).map(local);
                     if !report(res, "Gagal buat kategori", &mut last_cache, &mut needs_login, &send) {
+                        return;
+                    }
+                }
+            }
+            Ok(Cmd::RenameProject { project_id, title }) => {
+                if guard_old_app(&mut last_cache, &mut needs_login, &send) {
+                    let res = rt.block_on(google_api::rename_project(project_id, title)).map(local);
+                    if !report(res, "Gagal ganti nama", &mut last_cache, &mut needs_login, &send) {
                         return;
                     }
                 }

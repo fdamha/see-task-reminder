@@ -129,6 +129,7 @@ pub enum Action {
     DropCard { project_id: String, task_id: String },
     CreateProject(String),
     DeleteProject(String),
+    RenameProject { project_id: String, title: String },
     SetProjectColor { project_id: String, color: String },
     SetDue { project_id: String, task_id: String, due: Option<String> },
     /// Open the calendar for one task.
@@ -202,6 +203,10 @@ pub enum Key {
     Space,
     Enter,
     Delete,
+    /// Apps key or Shift+F10: the context menu of the selected card.
+    Menu,
+    /// `S`: star the selected card.
+    Star,
     /// Offered to features before Esc closes the panel.
     Escape,
 }

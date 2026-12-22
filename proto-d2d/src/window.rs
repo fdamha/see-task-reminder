@@ -15,7 +15,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY, VK_CONTROL, VK_DELETE,
+    GetAsyncKeyState, GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY, VK_APPS, VK_CONTROL, VK_DELETE, VK_F10, VK_NEXT, VK_PRIOR, VK_S, VK_SHIFT,
     VK_DOWN, VK_ESCAPE, VK_LBUTTON, VK_LEFT, VK_MBUTTON, VK_RBUTTON, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -27,12 +27,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_PAINT, WM_SETTINGCHANGE,
     WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_POPUP, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER, WM_ACTIVATE, WM_DISPLAYCHANGE, WM_DPICHANGED,
-    WM_HOTKEY, WM_KEYDOWN, WM_POWERBROADCAST, WM_WTSSESSION_CHANGE,
+    WM_HOTKEY, WM_KEYDOWN, WM_SYSKEYDOWN, WM_POWERBROADCAST, WM_WTSSESSION_CHANGE,
 };
 
 use crate::features::Key;
 use crate::system::{self, Power};
 use crate::{tray, ui};
+
+/// PageUp / PageDown arrive as these characters: only the calendar reads them.
+pub const PAGE_UP: char = '\u{1e}';
+pub const PAGE_DOWN: char = '\u{1f}';
 
 /// Window class name; ukur.ps1 finds the window by it.
 pub const CLASS: &str = "SeeProtoD2D";
@@ -508,6 +512,14 @@ unsafe extern "system" fn wndproc(
             }
             LRESULT(0)
         }
+        // Shift+F10 is a system key; the others (Alt+F4...) keep their default handling
+        // SAFETY: GetKeyState has no preconditions.
+        WM_SYSKEYDOWN if wparam.0 == VK_F10.0 as usize && unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0 => {
+            if lparam.0 & (1 << 30) == 0 {
+                push_event(hwnd, Event::Key(Key::Menu));
+            }
+            LRESULT(0)
+        }
         WM_KEYDOWN => {
             // bit 30: auto-repeat. Only the arrows may repeat.
             let repeat = lparam.0 & (1 << 30) != 0;
@@ -522,6 +534,16 @@ unsafe extern "system" fn wndproc(
                 VK_RETURN if !repeat => Some(Key::Enter),
                 VK_DELETE if !repeat => Some(Key::Delete),
                 VK_TAB => Some(Key::Down),
+                VK_APPS if !repeat => Some(Key::Menu),
+                VK_S if !ctrl && !repeat => Some(Key::Star),
+                VK_PRIOR => {
+                    push_event(hwnd, Event::Char(PAGE_UP));
+                    None
+                }
+                VK_NEXT => {
+                    push_event(hwnd, Event::Char(PAGE_DOWN));
+                    None
+                }
                 VK_Z if ctrl && !repeat => {
                     push_event(hwnd, Event::Undo);
                     None

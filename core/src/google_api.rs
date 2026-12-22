@@ -623,6 +623,39 @@ pub(crate) async fn create_task_list_remote(
         .ok_or_else(|| ApiError::Other("Respons kategori baru Google tidak memiliki ID.".to_string()))
 }
 
+pub(crate) async fn rename_task_list_remote(
+    token: &str,
+    project_id: &str,
+    title: &str,
+) -> Result<Project, ApiError> {
+    let url = task_list_url(project_id)?;
+    let payload = CreateTaskListPayload { title };
+
+    let response = http_client()
+        .patch(url)
+        .bearer_auth(token)
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| ApiError::Network(format!("Gagal mengganti nama kategori di Google: {e}")))?;
+
+    let status = response.status();
+    let body = response
+        .text()
+        .await
+        .map_err(|e| ApiError::Network(format!("Gagal membaca respons ganti nama kategori: {e}")))?;
+
+    if !status.is_success() {
+        return Err(classify_http_error(status, &body));
+    }
+
+    let updated: GoogleTaskList = serde_json::from_str(&body)
+        .map_err(|_| ApiError::Other("Respons ganti nama kategori Google tidak valid.".to_string()))?;
+
+    map_google_task_list(updated)
+        .ok_or_else(|| ApiError::Other("Respons ganti nama kategori Google tidak memiliki ID.".to_string()))
+}
+
 pub(crate) async fn delete_task_list_remote(
     token: &str,
     project_id: &str,
@@ -2175,6 +2208,53 @@ pub async fn create_project(title: String) -> Result<AppCache, String> {
         with_auth_retry(move |token| {
             let trimmed_title = trimmed_title.clone();
             async move { create_task_list_remote(&token, &trimmed_title).await }
+        })
+        .await
+    })
+    .await
+}
+
+async fn rename_project_in_dir_with<F, Fut>(
+    dir: &Path,
+    project_id: String,
+    title: &str,
+    rename_remote: F,
+) -> Result<AppCache, String>
+where
+    F: FnOnce(String, String) -> Fut,
+    Fut: Future<Output = Result<Project, ApiError>>,
+{
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        return Err("Nama kategori tidak boleh kosong.".to_string());
+    }
+    if trimmed.chars().count() > MAX_PROJECT_TITLE_CHARS {
+        return Err(format!(
+            "Nama kategori maksimal {MAX_PROJECT_TITLE_CHARS} karakter."
+        ));
+    }
+    let updated = rename_remote(project_id.clone(), trimmed.to_string())
+        .await
+        .map_err(|err| err.to_string())?;
+    storage::update_cache_in_dir(dir, |cache| {
+        if let Some(existing) = cache.projects.iter_mut().find(|p| p.id == project_id) {
+            existing.title = updated.title;
+        } else {
+            cache.projects.push(updated);
+        }
+        cache.auth_expired = false;
+    })
+}
+
+pub async fn rename_project(project_id: String, title: String) -> Result<AppCache, String> {
+    let _sync_guard = sync_lock().lock().await;
+    let dir = storage::app_data_dir()?;
+    let _file_lock = acquire_sync_file_lock(&dir).await?;
+    rename_project_in_dir_with(&dir, project_id, &title, |pid, trimmed_title| async move {
+        with_auth_retry(move |token| {
+            let pid = pid.clone();
+            let trimmed_title = trimmed_title.clone();
+            async move { rename_task_list_remote(&token, &pid, &trimmed_title).await }
         })
         .await
     })
@@ -4977,6 +5057,38 @@ mod tests {
             })
         );
         assert_eq!(flushed.all_tab_order, vec!["real-r2", "real-r1"]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rename_project_validates_title_and_updates_cache() {
+        let dir = make_temp_dir("rename_project");
+        let mut cache = AppCache::default();
+        cache.projects.push(Project {
+            id: "list-1".to_string(),
+            title: "Lama".to_string(),
+        });
+        cache.auth_expired = true;
+        storage::save_cache_to_dir(&dir, &cache).expect("save seed cache");
+
+        let empty = block_on(rename_project_in_dir_with(&dir, "list-1".into(), "   ", |_, _| async {
+            panic!("remote must not be called")
+        }));
+        assert!(empty.is_err());
+
+        let too_long = "x".repeat(MAX_PROJECT_TITLE_CHARS + 1);
+        let over = block_on(rename_project_in_dir_with(&dir, "list-1".into(), &too_long, |_, _| async {
+            panic!("remote must not be called")
+        }));
+        assert!(over.is_err());
+
+        let updated = block_on(rename_project_in_dir_with(&dir, "list-1".into(), "  Baru  ", |pid, title| async move {
+            Ok(Project { id: pid, title })
+        }))
+        .expect("rename project");
+        assert!(!updated.auth_expired);
+        assert_eq!(updated.projects[0].title, "Baru");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
