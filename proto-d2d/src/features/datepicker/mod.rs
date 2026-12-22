@@ -1,6 +1,6 @@
 //! Calendar popover for one task's due date (webview: ProjectList.tsx date picker).
 
-use std::time::{Duration as StdDuration, Instant};
+use std::time::Instant;
 
 use chrono::{Datelike, Duration, Months, NaiveDate};
 use windows::core::Result;
@@ -8,18 +8,16 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_WEIGHT_SEMI_BOLD,
     DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
 };
-use windows_numerics::{Matrix3x2, Vector2};
+use windows_numerics::Vector2;
 
-use crate::anim::ease_out;
 use crate::data::Shared;
+use crate::features::popover::{self, EDGE, HIT_BACKDROP};
 use crate::features::{Action, Face, Feature, Frame, Hit, Key};
 use crate::paint::{draw_text, rect_f, rgba, rrect};
 use crate::snooze;
 
 const W: f32 = 232.0;
 const PAD: f32 = 8.0;
-const RADIUS: f32 = 12.0;
-const EDGE: f32 = 8.0;
 const CHIP_H: f32 = 18.0;
 const NAV: f32 = 24.0;
 const WEEKDAY_H: f32 = 14.0;
@@ -27,11 +25,8 @@ const CELL_H: f32 = 24.0;
 const GAP: f32 = 2.0;
 /// Everything above the day grid: padding, two chip rows, divider, month row, weekday row.
 const GRID_TOP: f32 = PAD + CHIP_H * 2.0 + 4.0 + 8.0 + 9.0 + NAV + 6.0 + WEEKDAY_H + 4.0;
-const ANIM: StdDuration = StdDuration::from_millis(160);
 const SELECTED_BG: u32 = 0xf4d18c;
 
-const HIT_BACKDROP: u8 = 0;
-const HIT_BOX: u8 = 1;
 const HIT_CHIP: u8 = 2;
 const HIT_PREV: u8 = 3;
 const HIT_NEXT: u8 = 4;
@@ -114,7 +109,7 @@ impl Feature for DatePicker {
     }
 
     fn animating(&self) -> bool {
-        self.open.as_ref().is_some_and(|o| o.since.elapsed() < ANIM)
+        self.open.as_ref().is_some_and(|o| popover::animating(o.since))
     }
 
     fn min_height(&self) -> f32 {
@@ -132,21 +127,13 @@ impl Feature for DatePicker {
         let t = f.theme;
         let days = month_grid(cursor);
         let h = height(days.len() / 7);
-        let progress = if data.animate {
-            ease_out((o.since.elapsed().as_secs_f32() / ANIM.as_secs_f32()).min(1.0))
-        } else {
-            1.0
-        };
-
-        // below the pointer, or above it when there is no room, always inside the panel
-        let min_x = f.x0 - 10.0 + EDGE;
-        let left = o.at.0.clamp(min_x, (f.x1 + 10.0 - EDGE - W).max(min_x));
-        let y = if o.at.1 + h > data.panel_h - EDGE { o.at.1 - h } else { o.at.1 };
-        let top = y.clamp(EDGE, (data.panel_h - EDGE - h).max(EDGE));
+        let progress = popover::progress(o.since, data.animate);
+        let panel = [f.x0 - 10.0, 0.0, f.x1 + 10.0, data.panel_h];
+        let (left, top) = popover::place(o.at.0, o.at.1, W, h, panel, EDGE);
         let (right, bottom) = (left + W, top + h);
+        let rect = [left, top, right, bottom];
 
-        f.hit(HIT_BACKDROP, 0, 0, [0.0, 0.0, 10_000.0, 10_000.0]);
-        f.hit(HIT_BOX, 0, 0, [left, top, right, bottom]);
+        popover::hit_frame(f, rect);
         let hover = f.hovered();
 
         let fmt = |f: &Frame, weight: DWRITE_FONT_WEIGHT, size: f32| {
@@ -158,26 +145,8 @@ impl Feature for DatePicker {
         let fmt_day = fmt(f, DWRITE_FONT_WEIGHT_REGULAR, 10.5)?;
         let fmt_sel = fmt(f, DWRITE_FONT_WEIGHT_BOLD, 10.5)?;
 
-        // popoverIn: -4 -> 0, 0.98 -> 1; hit areas stay at the final position
-        let mut prev = Matrix3x2::default();
-        let s = 0.98 + 0.02 * progress;
-        let local = Matrix3x2 {
-            M11: s,
-            M12: 0.0,
-            M21: 0.0,
-            M22: s,
-            M31: (left + W * 0.5) * (1.0 - s),
-            M32: (top + h * 0.5) * (1.0 - s) - 4.0 * (1.0 - progress),
-        };
-        // SAFETY: dc and brush are valid inside BeginDraw/EndDraw; the transform is restored below.
-        unsafe {
-            f.dc.GetTransform(&mut prev);
-            f.dc.SetTransform(&(local * prev));
-            f.brush.SetColor(&rgba(t.popover, progress));
-            f.dc.FillRoundedRectangle(&rrect(left, top, right, bottom, RADIUS), &f.brush);
-            f.brush.SetColor(&rgba(t.hairline.0, t.hairline.1 * progress));
-            f.dc.DrawRoundedRectangle(&rrect(left + 0.5, top + 0.5, right - 0.5, bottom - 0.5, RADIUS), &f.brush, 1.0, None);
-        }
+        let prev = popover::begin_anim(f, rect, progress);
+        popover::draw_box(f, rect, progress);
 
         let fill = |f: &Frame, r: [f32; 4], rad: f32, color: u32| {
             // SAFETY: as above.
@@ -279,8 +248,7 @@ impl Feature for DatePicker {
             text(f, if selected { &fmt_sel } else { &fmt_day }, &day.day().to_string(), r, color);
         }
 
-        // SAFETY: restoring the transform saved above.
-        unsafe { f.dc.SetTransform(&prev) };
+        popover::end_anim(f, prev);
         Ok(())
     }
 

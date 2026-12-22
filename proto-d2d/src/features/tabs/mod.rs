@@ -332,7 +332,6 @@ impl Feature for Tabs {
                 f.hit(0, idx, 0, [tx0.max(x0), ty0, tx1.min(x0 + scroll_area_w), ty1]);
             }
             if tab.id != "all" {
-                f.tip("Klik kanan untuk warna dan hapus");
             }
         }
         let fade_res = (|| -> Result<()> {

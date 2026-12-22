@@ -12,7 +12,7 @@ use windows::Win32::Graphics::DirectWrite::{
 
 use crate::anim::Smooth;
 use crate::data::Shared;
-use crate::features::{Action, Face, Feature, Frame, Hit, Key};
+use crate::features::{Action, Face, Feature, FocusPick, Frame, Hit, Key};
 use crate::paint::{clip_rect, draw_text, measure_text, rect_f, rgba, rrect};
 
 const HIT_BACKDROP: u8 = 0;
@@ -116,8 +116,24 @@ fn command_rows(query: &str, data: &Shared) -> Vec<Row> {
             out.push(Row { label, hint, notes: None, color, done: false, act });
         }
     };
+    add("Atur Layout".into(), "atur layout bento grid ukuran susun arrange", String::new(), None, Action::ArrangeLayout);
     let pin = if data.pinned { "Lepas pin panel" } else { "Pin panel" };
     add(pin.into(), "pin sematkan tahan panel", String::new(), None, Action::TogglePin);
+    add("Mode Fokus (1 jam)".into(), "focus mode fokus 1 jam mute", String::new(), None, Action::Focus(FocusPick::Hour));
+    add(
+        "Mode Fokus (Aktif terus)".into(),
+        "focus mode fokus aktif terus sampai dimatikan",
+        String::new(),
+        None,
+        Action::Focus(FocusPick::Always),
+    );
+    add(
+        "Matikan Mode Fokus".into(),
+        "focus mode fokus off matikan nonaktif",
+        String::new(),
+        None,
+        Action::Focus(FocusPick::Off),
+    );
     for (mode, name, words) in [
         ("system", "Ikuti sistem", "sistem system otomatis auto"),
         ("light", "Terang", "terang light cerah siang"),
@@ -142,6 +158,14 @@ fn command_rows(query: &str, data: &Shared) -> Vec<Row> {
             Action::SelectTab(tab.id.clone()),
         );
     }
+    add("Buka folder data".into(), "appdata cache explorer folder data", String::new(), None, Action::OpenDataDir);
+    add(
+        "Cek update".into(),
+        "update pembaruan versi terbaru",
+        "Buka halaman unduhan".into(),
+        None,
+        Action::CheckUpdate,
+    );
     add("Kategori baru".into(), "tambah buat kategori daftar list", String::new(), None, Action::CategoryMenu(None));
     add("Pengaturan".into(), "setting settings opsi", String::new(), None, Action::OpenSettings);
     add("Tutup panel".into(), "tutup close sembunyikan", "Esc".into(), None, Action::Close);

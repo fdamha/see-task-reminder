@@ -1,6 +1,6 @@
 //! Custom-drawn card context menu and inline snooze popover matching the webview UI.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use windows::core::Result;
 use windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE;
@@ -9,10 +9,10 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
     DWRITE_TEXT_ALIGNMENT_LEADING,
 };
-use windows_numerics::{Matrix3x2, Vector2};
+use windows_numerics::Vector2;
 
-use crate::anim::ease_out;
 use crate::data::Shared;
+use crate::features::popover::{self, EDGE, HIT_BACKDROP};
 use crate::features::{Action, Face, Feature, Frame, Hit, Key, MenuRequest, Pick};
 use crate::icons::{self, Icon};
 use crate::paint::{draw_text, mix_hex, rect_f, rgba, rrect};
@@ -20,7 +20,6 @@ use crate::snooze;
 
 const MENU_W: f32 = 200.0;
 const PAD: f32 = 4.0;
-const RADIUS: f32 = 12.0;
 const ITEM_H: f32 = 28.0;
 const ITEM_R: f32 = 8.0;
 const ITEM_PAD_L: f32 = 10.0;
@@ -39,12 +38,7 @@ const SIZE_H: f32 = 32.0;
 const RESET_W: f32 = 40.0;
 const RESET_H: f32 = 16.0;
 const RESET_R: f32 = 4.0;
-const EDGE_MARGIN: f32 = 8.0;
-const ANIM_MS: f32 = 160.0;
-const ANIM_DURATION: Duration = Duration::from_millis(160);
 
-const HIT_BACKDROP: u8 = 0;
-const HIT_BOX: u8 = 1;
 const HIT_ITEM: u8 = 2;
 
 const CIRCLE_DONE: u32 = 0xd9e3ac;
@@ -67,7 +61,6 @@ const SIZE_TIPS: [&str; 4] = [
 
 enum Mode {
     Card(MenuRequest),
-    Snooze { project_id: String, task_id: String },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -118,11 +111,6 @@ impl Item {
 fn focus_items(mode: &Mode) -> Vec<Item> {
     let mut out = Vec::with_capacity(16);
     match mode {
-        Mode::Snooze { .. } => {
-            for i in 0..snooze::ITEMS.len() {
-                out.push(Item::Snooze(i as u8));
-            }
-        }
         Mode::Card(req) => {
             out.push(Item::ToggleDone);
             out.push(Item::Edit);
@@ -152,7 +140,6 @@ fn focus_items(mode: &Mode) -> Vec<Item> {
 
 fn menu_height(mode: &Mode) -> f32 {
     match mode {
-        Mode::Snooze { .. } => PAD + GROUP_PY + LABEL_H + LABEL_MB + SNOOZE_H * 2.0 + GRID_GAP + GROUP_PY + PAD,
         Mode::Card(req) => {
             let mut h = PAD + ITEM_H * 2.0; // ToggleDone, Edit
             if req.add_subtask.is_some() {
@@ -171,25 +158,6 @@ fn menu_height(mode: &Mode) -> f32 {
     }
 }
 
-/// Clamp a menu of size `(w, h)` so it stays `margin` DIPs inside `bounds = [left, top, right, bottom]`.
-fn clamp_menu(x: f32, y: f32, w: f32, h: f32, bounds: [f32; 4], margin: f32) -> (f32, f32) {
-    let [bl, bt, br, bb] = bounds;
-    let min_x = bl + margin;
-    let max_x = (br - margin - w).max(min_x);
-    let left = x.clamp(min_x, max_x);
-
-    let min_y = bt + margin;
-    let max_y = (bb - margin - h).max(min_y);
-    let top = if h > (bb - bt - 2.0 * margin) {
-        min_y
-    } else if y + h > bb - margin {
-        (y - h).clamp(min_y, max_y)
-    } else {
-        y.clamp(min_y, max_y)
-    };
-    (left, top)
-}
-
 #[derive(Default)]
 pub struct CtxMenu {
     mode: Option<Mode>,
@@ -206,32 +174,11 @@ impl CtxMenu {
         self.opened = Some(Instant::now());
     }
 
-    fn anim_progress(&mut self, animate: bool) -> f32 {
-        if !animate {
-            self.opened = None;
-            return 1.0;
-        }
-        let Some(t0) = self.opened else { return 1.0 };
-        let t = (t0.elapsed().as_secs_f32() * 1000.0 / ANIM_MS).clamp(0.0, 1.0);
-        if t >= 1.0 {
-            self.opened = None;
-            return 1.0;
-        }
-        ease_out(t)
-    }
-
     fn pick(&mut self, item: Item) -> Option<Action> {
         let mode = self.mode.take()?;
         self.focus = None;
         self.opened = None;
         match mode {
-            Mode::Snooze { project_id, task_id } => match item {
-                Item::Snooze(i) => {
-                    let choice = snooze::ITEMS.get(i as usize)?.0;
-                    Some(Action::Snoozed { project_id, task_id, choice })
-                }
-                _ => None,
-            },
             Mode::Card(req) => {
                 let pick = match item {
                     Item::ToggleDone => Pick::ToggleDone,
@@ -264,11 +211,11 @@ impl Feature for CtxMenu {
     }
 
     fn animating(&self) -> bool {
-        self.opened.is_some_and(|t| t.elapsed() < ANIM_DURATION)
+        self.opened.is_some_and(popover::animating)
     }
 
     fn min_height(&self) -> f32 {
-        self.mode.as_ref().map_or(0.0, |m| menu_height(m) + EDGE_MARGIN * 2.0)
+        self.mode.as_ref().map_or(0.0, |m| menu_height(m) + EDGE * 2.0)
     }
 
     fn dismiss(&mut self) {
@@ -281,27 +228,24 @@ impl Feature for CtxMenu {
         self.open(Mode::Card(req), x, y);
     }
 
-    fn open_snooze(&mut self, project_id: String, task_id: String, x: f32, y: f32) {
-        self.open(Mode::Snooze { project_id, task_id }, x, y);
-    }
-
     fn draw(&mut self, f: &mut Frame, data: &Shared) -> Result<()> {
         if self.mode.is_none() {
             return Ok(());
         }
-        let progress = self.anim_progress(data.animate);
-        let dy = -4.0 * (1.0 - progress);
-        let scale = 0.98 + 0.02 * progress;
-        let fade = progress;
+        let fade = self.opened.map_or(1.0, |t0| popover::progress(t0, data.animate));
+        if fade >= 1.0 {
+            self.opened = None;
+        }
         let Some(mode) = self.mode.as_ref() else {
             return Ok(());
         };
         let t = f.theme;
         let h = menu_height(mode);
         let panel = [f.x0 - 10.0, 0.0, f.x1 + 10.0, data.panel_h];
-        let (left, top) = clamp_menu(self.cursor.0, self.cursor.1, MENU_W, h, panel, EDGE_MARGIN);
+        let (left, top) = popover::place(self.cursor.0, self.cursor.1, MENU_W, h, panel, EDGE);
         let right = left + MENU_W;
         let bottom = top + h;
+        let rect = [left, top, right, bottom];
         let inner_l = left + PAD;
         let inner_r = right - PAD;
         let inner_w = inner_r - inner_l;
@@ -313,9 +257,7 @@ impl Feature for CtxMenu {
             .filter(|(k, _, _)| *k == HIT_ITEM)
             .and_then(|(_, a, b)| Item::from_ab(a, b));
 
-        // Backdrop hit covers the whole window, then the box swallows gaps, then items win on top.
-        f.hit(HIT_BACKDROP, 0, 0, [0.0, 0.0, 10_000.0, 10_000.0]);
-        f.hit(HIT_BOX, 0, 0, [left, top, right, bottom]);
+        popover::hit_frame(f, rect);
 
         let mid = DWRITE_PARAGRAPH_ALIGNMENT_CENTER;
         let lead = DWRITE_TEXT_ALIGNMENT_LEADING;
@@ -325,36 +267,10 @@ impl Feature for CtxMenu {
         let fmt_snooze = f.format(Face::Body, DWRITE_FONT_WEIGHT_MEDIUM, 10.5, lead, mid, false, true)?;
         let fmt_reset = f.format(Face::Body, DWRITE_FONT_WEIGHT_SEMI_BOLD, 9.5, ctr, mid, false, false)?;
 
-        // Shift and scale visual draw (popoverIn: -4 -> 0, 0.98 -> 1) while keeping hit rects at final position.
-        let mut prev_xf = Matrix3x2::default();
-        let animating = progress < 1.0;
-        if animating {
-            let cx = left + MENU_W * 0.5;
-            let cy = top + h * 0.5;
-            let local = Matrix3x2 {
-                M11: scale,
-                M12: 0.0,
-                M21: 0.0,
-                M22: scale,
-                M31: cx * (1.0 - scale),
-                M32: cy * (1.0 - scale) + dy,
-            };
-            // SAFETY: f.dc is valid inside BeginDraw/EndDraw.
-            unsafe {
-                f.dc.GetTransform(&mut prev_xf);
-                f.dc.SetTransform(&(local * prev_xf));
-            }
-        }
+        let prev_xf = popover::begin_anim(f, rect, fade);
 
         let draw_res = (|| -> Result<()> {
-            // Popover container
-            // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
-            unsafe {
-                f.brush.SetColor(&rgba(t.popover, fade));
-                f.dc.FillRoundedRectangle(&rrect(left, top, right, bottom, RADIUS), &f.brush);
-                f.brush.SetColor(&rgba(t.hairline.0, t.hairline.1 * fade));
-                f.dc.DrawRoundedRectangle(&rrect(left + 0.5, top + 0.5, right - 0.5, bottom - 0.5, RADIUS), &f.brush, 1.0, None);
-            }
+            popover::draw_box(f, rect, fade);
 
             let draw_focus = |f: &Frame, r: [f32; 4], rad: f32| {
                 // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
@@ -443,10 +359,6 @@ impl Feature for CtxMenu {
 
             let mut y = top + PAD;
             match mode {
-                Mode::Snooze { .. } => {
-                    y += GROUP_PY;
-                    draw_snooze_grid(f, y);
-                }
                 Mode::Card(req) => {
                     let toggle_label = if req.done { "Kembalikan ke Aktif" } else { "Tandai Selesai" };
                     draw_row(f, y, Item::ToggleDone, CIRCLE_DONE, Icon::Check, toggle_label, false);
@@ -544,12 +456,7 @@ impl Feature for CtxMenu {
             Ok(())
         })();
 
-        if animating {
-            // SAFETY: restoring the exact transform saved above.
-            unsafe {
-                f.dc.SetTransform(&prev_xf);
-            }
-        }
+        popover::end_anim(f, prev_xf);
         draw_res
     }
 
@@ -677,7 +584,7 @@ fn draw_size_glyph(f: &Frame, rect: [f32; 4], col: u8, row: u8, hex: u32, fade: 
 
 #[cfg(test)]
 mod tests {
-    use super::clamp_menu;
+    use crate::features::popover::place as clamp_menu;
 
     #[test]
     fn clamp_keeps_menu_inside_panel() {

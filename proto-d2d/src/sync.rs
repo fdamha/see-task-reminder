@@ -682,6 +682,15 @@ fn open_target(url: &str) -> Option<Target<'_>> {
 }
 
 /// Web links open in the browser; files are only shown in Explorer (as the webview does).
+/// Show one of the app's own folders (never a path that came from note text).
+pub fn open_folder(dir: &std::path::Path) {
+    let path: Vec<u16> = dir.to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: the path is null-terminated and outlives the call.
+    unsafe {
+        ShellExecuteW(None, w!("explore"), PCWSTR(path.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+    }
+}
+
 pub fn open_url(url: &str) {
     let _ = match open_target(url) {
         Some(Target::Web(u)) => open_url_shell(u),

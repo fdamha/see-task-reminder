@@ -161,6 +161,16 @@ impl Behavior {
         };
     }
 
+    /// Set outright (the tray items toggle instead).
+    pub fn set_focus(&mut self, pick: crate::features::FocusPick, now: Instant) {
+        use crate::features::FocusPick;
+        self.manual_focus = match pick {
+            FocusPick::Hour => ManualFocus::Until(now + FOCUS_HOUR),
+            FocusPick::Always => ManualFocus::Indefinite,
+            FocusPick::Off => ManualFocus::Off,
+        };
+    }
+
     pub fn manual_focus(&mut self, now: Instant) -> ManualFocus {
         if let ManualFocus::Until(until) = self.manual_focus {
             if now >= until {

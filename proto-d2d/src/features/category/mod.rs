@@ -12,6 +12,7 @@ use windows::Win32::Graphics::DirectWrite::{
 use windows_numerics::Vector2;
 
 use crate::data::{Shared, COLOR_HEX, COLOR_IDS};
+use crate::features::popover::{self, EDGE as MARGIN, HIT_BACKDROP};
 use crate::features::{Action, Face, Feature, Frame, Hit, Key};
 use crate::paint::{draw_text, measure_text, rect_f, rgba, rrect};
 
@@ -24,15 +25,12 @@ const INPUT_H: f32 = 28.0;
 const BTN_H: f32 = 24.0;
 const BTN_W: f32 = 60.0;
 const DOT: f32 = 20.0;
-const MARGIN: f32 = 8.0;
 const MAX_NAME: usize = 100;
 /// A double click or double Enter must not reach the confirm button.
 const ARM_DELAY: Duration = Duration::from_millis(500);
 const ACCENT: u32 = 0xf4d18c;
 const DELETE_BG: u32 = 0x991b1b;
 
-const HIT_BACKDROP: u8 = 0;
-const HIT_BOX: u8 = 1;
 const HIT_ITEM: u8 = 2;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -215,15 +213,9 @@ impl Feature for Category {
         let (l, r) = (left + PAD, left + w - PAD);
         let mut y = top + PAD;
 
-        f.hit(HIT_BACKDROP, 0, 0, [0.0, 0.0, 10_000.0, 10_000.0]);
-        f.hit(HIT_BOX, 0, 0, [left, top, left + w, top + h]);
-        // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
-        unsafe {
-            f.brush.SetColor(&rgba(t.popover, 1.0));
-            f.dc.FillRoundedRectangle(&rrect(left, top, left + w, top + h, 12.0), &f.brush);
-            f.brush.SetColor(&rgba(t.hairline.0, t.hairline.1));
-            f.dc.DrawRoundedRectangle(&rrect(left + 0.5, top + 0.5, left + w - 0.5, top + h - 0.5, 12.0), &f.brush, 1.0, None);
-        }
+        let rect = [left, top, left + w, top + h];
+        popover::hit_frame(f, rect);
+        popover::draw_box(f, rect, 1.0);
 
         let lead = DWRITE_TEXT_ALIGNMENT_LEADING;
         let mid = DWRITE_PARAGRAPH_ALIGNMENT_CENTER;
@@ -267,7 +259,6 @@ impl Feature for Category {
             let (a, b) = item.to_ab();
             let hovered = f.hovered() == Some((HIT_ITEM, a, b));
             f.hit(HIT_ITEM, a, b, [x, y, x + DOT, y + DOT]);
-            f.tip(["Amber", "Biru", "Koral", "Plum", "Sage", "Teal"][i]);
             let point = Vector2 { X: x + DOT * 0.5, Y: y + DOT * 0.5 };
             let radius = DOT * 0.5 + if hovered { 1.0 } else { 0.0 };
             // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.

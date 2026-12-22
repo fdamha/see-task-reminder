@@ -202,10 +202,32 @@ impl Shared {
         }
     }
 
-    pub fn set_order(&mut self, order: &[String]) {
-        for c in [&mut self.source, &mut self.cache] {
-            c.all_tab_order = order.to_vec();
+    /// `order` may be one category's cards: they trade places among themselves in the
+    /// global order. Returns the whole order, which is what gets saved.
+    pub fn set_order(&mut self, order: &[String]) -> Vec<String> {
+        let known = &self.cache.all_tab_order;
+        // unlisted cards are shown first, so that is where they sit
+        let mut full: Vec<String> = self
+            .cache
+            .tasks
+            .iter()
+            .filter(|t| t.parent_id.is_none() && !t.completed && !known.contains(&t.id))
+            .map(|t| t.id.clone())
+            .collect();
+        full.extend(known.iter().cloned());
+        let mut next = order.iter();
+        for slot in &mut full {
+            if order.contains(slot) {
+                if let Some(id) = next.next() {
+                    *slot = id.clone();
+                }
+            }
         }
+        full.extend(next.cloned());
+        for c in [&mut self.source, &mut self.cache] {
+            c.all_tab_order = full.clone();
+        }
+        full
     }
 
     /// The size to pin on the active tab when an edit would flip the card between

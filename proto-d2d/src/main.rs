@@ -365,6 +365,7 @@ fn main() -> Result<()> {
     let mut pending: Option<Pending> = None;
     // feature that owns the pressed-and-dragged pointer
     let mut dragging: Option<usize> = None;
+    let mut pressed: Option<(Hit, [f32; 4])> = None;
     // window that had the keyboard before the capture bar
     let mut capture_prev = HWND::default();
     data.animate = system::animations_enabled() && data.settings.effects;
@@ -456,7 +457,8 @@ fn main() -> Result<()> {
                         panel.behavior.leave_notch();
                     }
                     if panel.is_open() {
-                        if let Some((hit, _)) = hit_at(&hits, (x, y), shown, place.scale) {
+                        if let Some((hit, r)) = hit_at(&hits, (x, y), shown, place.scale) {
+                            pressed = Some((hit, r));
                             let (px, py) = (x as f32 / place.scale, y as f32 / place.scale);
                             if list[hit.owner].press(hit, px, py, &data) {
                                 dragging = Some(hit.owner);
@@ -476,7 +478,11 @@ fn main() -> Result<()> {
                 }
                 window::Event::Click { x, y } if dragging.is_some() => {
                     if let Some(owner) = dragging.take() {
+                        let click = list[owner].clicks_through().then_some(pressed).flatten();
                         action = list[owner].release(x as f32 / place.scale, y as f32 / place.scale, &data);
+                        if let Some((hit, r)) = click {
+                            action = list[owner].click(hit, r, &data);
+                        }
                         if !matches!(action, Some(Action::DropCard { .. })) {
                             data.drop_hover = None;
                         }
@@ -785,13 +791,6 @@ fn main() -> Result<()> {
                     dirty = true;
                     None
                 }
-                Some(Action::Snooze { project_id, task_id }) => {
-                    for f in list.iter_mut().filter(|f| f.modal_host()) {
-                        f.open_snooze(project_id.clone(), task_id.clone(), at.0, at.1);
-                    }
-                    dirty = true;
-                    None
-                }
                 Some(Action::Snoozed { project_id, task_id, choice }) => {
                     snooze_choice = Some((project_id, task_id, choice));
                     None
@@ -846,7 +845,7 @@ fn main() -> Result<()> {
 
             match action {
                 None
-                | Some(Action::Menu(_) | Action::Picked(..) | Action::Snooze { .. } | Action::Snoozed { .. }) => {}
+                | Some(Action::Menu(_) | Action::Picked(..) | Action::Snoozed { .. }) => {}
                 Some(Action::SetStarred(ids)) => {
                     data.set_starred(&ids);
                     data_changed(&data, &mut list);
@@ -912,6 +911,23 @@ fn main() -> Result<()> {
                     }
                     dirty = true;
                 }
+                Some(Action::ArrangeLayout) => {
+                    for f in &mut list {
+                        f.start_arrange();
+                    }
+                    dirty = true;
+                }
+                Some(Action::Focus(pick)) => {
+                    panel.behavior.set_focus(pick, Instant::now());
+                    dirty = true;
+                }
+                Some(Action::OpenDataDir) => {
+                    if let Ok(dir) = see_core::storage::app_data_dir() {
+                        sync::open_folder(&dir);
+                    }
+                }
+                // the native app has no updater of its own: the download page is the honest answer
+                Some(Action::CheckUpdate) => sync::open_url("https://github.com/fdamha/see-task-reminder/releases/latest"),
                 Some(Action::OpenPalette) => {
                     for f in &mut list {
                         f.open_palette();
@@ -989,7 +1005,7 @@ fn main() -> Result<()> {
                     dirty = true;
                 }
                 Some(Action::SetOrder(order)) => {
-                    data.set_order(&order);
+                    let order = data.set_order(&order);
                     data_changed(&data, &mut list);
                     let _ = tx.send(Cmd::SetOrder(order));
                     dirty = true;

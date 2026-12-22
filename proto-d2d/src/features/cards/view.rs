@@ -132,8 +132,15 @@ pub fn rebuild_cards(data: &Shared, visible_done: &HashSet<String>) -> Vec<Card>
             .filter_map(|id| by_id.get(id).copied())
             .collect()
     } else {
-        top.into_iter()
+        let mine: Vec<&TaskItem> = top
+            .into_iter()
             .filter(|t| t.project_id == data.active && (!t.completed || visible_done.contains(&t.id)))
+            .collect();
+        // a category shows its cards in the same relative order as "Semua"
+        let ids: Vec<&str> = mine.iter().map(|t| t.id.as_str()).collect();
+        merge_all_tab_order(&cache.all_tab_order, &ids)
+            .into_iter()
+            .filter_map(|id| mine.iter().find(|t| t.id == id).copied())
             .collect()
     };
 

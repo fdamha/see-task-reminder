@@ -24,6 +24,7 @@ mod palette;
 mod focus;
 mod header;
 mod notch;
+mod popover;
 mod quickadd;
 mod settings;
 mod tabs;
@@ -99,8 +100,6 @@ pub enum Action {
     Delete { project_id: String, task_id: String },
     /// Bring the just-deleted task back.
     Undo,
-    /// Show the snooze menu for a top-level task.
-    Snooze { project_id: String, task_id: String },
     /// Show the context menu of a card.
     Menu(MenuRequest),
     /// The user chose something in the card menu.
@@ -135,6 +134,10 @@ pub enum Action {
     /// Open the calendar for one task.
     PickDate { project_id: String, task_id: String, current: Option<String> },
     OpenPalette,
+    ArrangeLayout,
+    Focus(FocusPick),
+    OpenDataDir,
+    CheckUpdate,
     /// Category popover: `None` = new category, else colour and delete for that project.
     CategoryMenu(Option<String>),
 }
@@ -150,6 +153,14 @@ pub enum Pick {
     /// `None` = automatic.
     Size(Option<(u8, u8)>),
     Arrange,
+}
+
+/// Focus mode as picked in the palette.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum FocusPick {
+    Hour,
+    Always,
+    Off,
 }
 
 /// A right-clicked card: what its menu needs to act.
@@ -347,9 +358,6 @@ pub trait Feature {
     /// Show the card menu with its top-left near (x, y), window DIPs.
     fn open_menu(&mut self, _req: MenuRequest, _x: f32, _y: f32) {}
 
-    /// Show only the snooze choices for one task near (x, y).
-    fn open_snooze(&mut self, _project_id: String, _task_id: String, _x: f32, _y: f32) {}
-
     /// Show the settings page.
     fn open_settings(&mut self) {}
 
@@ -368,6 +376,11 @@ pub trait Feature {
 
     /// Enter "Atur Tata Letak" mode.
     fn start_arrange(&mut self) {}
+
+    /// True when the held press is still a plain click (the pointer never moved).
+    fn clicks_through(&self) -> bool {
+        false
+    }
 
     /// True while the panel must not auto-close (arrange mode).
     fn holds_open(&self) -> bool {
