@@ -79,6 +79,8 @@ pub enum Event {
     EditDone { commit: bool, enter: bool },
     /// The quick-add draft text changed.
     EditChanged,
+    /// A key the quick-add box hands to its open category list.
+    SuggestKey(Key),
     /// A navigation key while the panel has focus.
     Key(Key),
     /// Ctrl+Z while the panel has focus.

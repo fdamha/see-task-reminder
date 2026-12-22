@@ -424,6 +424,19 @@ pub trait Feature {
         None
     }
 
+    /// A list under the draft box is up and takes the arrows, Enter, Tab and Esc.
+    fn suggesting(&self, _data: &Shared) -> bool {
+        false
+    }
+
+    /// One of those keys (Tab arrives as `Enter`).
+    fn suggest_key(&mut self, _key: Key, _data: &Shared) {}
+
+    /// A click on `hit` must leave the draft editor open.
+    fn keeps_editor(&self, _hit: Hit) -> bool {
+        false
+    }
+
     /// A submitted draft could not be written; give the text back.
     fn draft_rejected(&mut self, _raw: &str) {}
 

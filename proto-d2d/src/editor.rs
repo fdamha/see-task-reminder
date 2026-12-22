@@ -15,7 +15,7 @@ use windows::Win32::UI::Controls::RichEdit::{
     SCF_DEFAULT, TM_PLAINTEXT,
 };
 use windows::Win32::UI::Controls::{EM_GETLINECOUNT, EM_SETMARGINS, EM_SETSEL};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VIRTUAL_KEY, VK_ESCAPE, VK_RETURN, VK_SHIFT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VIRTUAL_KEY, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_TAB, VK_UP};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, RegisterClassExW,
@@ -24,6 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 
+use crate::features::Key;
 use crate::window::{push_event, Event};
 
 const POPUP_CLASS: PCWSTR = w!("SeeProtoD2DEditor");
@@ -49,6 +50,10 @@ pub enum Mode {
 struct State {
     owner: HWND,
     done: Cell<bool>,
+    /// The category list is up: arrows, Enter, Tab and Esc belong to it.
+    suggesting: Cell<bool>,
+    /// The Tab that picked must not also type a tab; the list is already gone by then.
+    eat_tab: Cell<bool>,
     popup: HWND,
     width: i32,
     /// Height of the covered title and of one text line.
@@ -195,6 +200,8 @@ impl Editor {
         let mut state = Box::new(State {
             owner,
             done: Cell::new(false),
+            suggesting: Cell::new(false),
+            eat_tab: Cell::new(false),
             popup,
             width: w,
             min_h: h,
@@ -235,6 +242,15 @@ impl Editor {
 
     pub fn set_prev_fg(&mut self, hwnd: HWND) {
         self.prev_fg = hwnd;
+    }
+
+    pub fn set_suggesting(&self, on: bool) {
+        self.state.suggesting.set(on);
+    }
+
+    pub fn caret_end(&self) {
+        // SAFETY: self.edit is a valid child window on this thread.
+        unsafe { SendMessageW(self.edit, EM_SETSEL, Some(WPARAM(i32::MAX as usize)), Some(LPARAM(i32::MAX as isize))) };
     }
 
     pub fn text(&self) -> String {
@@ -337,6 +353,26 @@ fn newline(ref_data: usize) -> bool {
     unsafe { (*(ref_data as *const State)).mode != Mode::Single && GetKeyState(VK_SHIFT.0 as i32) < 0 }
 }
 
+/// Hand the key to the category list if it is up; `false` = the editor keeps it.
+fn to_list(ref_data: usize, key: VIRTUAL_KEY) -> bool {
+    // SAFETY: as in finish(); GetKeyState has no preconditions.
+    let (state, shift) = unsafe { (&*(ref_data as *const State), GetKeyState(VK_SHIFT.0 as i32) < 0) };
+    let key_out = match key {
+        VK_UP if !shift => Key::Up,
+        VK_DOWN if !shift => Key::Down,
+        VK_RETURN if !shift => Key::Enter,
+        VK_TAB => Key::Enter,
+        VK_ESCAPE => Key::Escape,
+        _ => return false,
+    };
+    if !state.suggesting.get() {
+        return false;
+    }
+    state.eat_tab.set(key == VK_TAB);
+    push_event(state.owner, Event::SuggestKey(key_out));
+    true
+}
+
 unsafe extern "system" fn subclass_proc(
     hwnd: HWND,
     msg: u32,
@@ -347,6 +383,7 @@ unsafe extern "system" fn subclass_proc(
 ) -> LRESULT {
     match msg {
         WM_KEYDOWN => match VIRTUAL_KEY(wparam.0 as u16) {
+            key if to_list(ref_data, key) => LRESULT(0),
             VK_RETURN if !newline(ref_data) => {
                 finish(ref_data, true, true);
                 LRESULT(0)
@@ -358,6 +395,8 @@ unsafe extern "system" fn subclass_proc(
             // SAFETY: forwards unhandled key events to the original RichEdit proc.
             _ => unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) },
         },
+        // SAFETY: as in finish().
+        WM_CHAR if wparam.0 == '\t' as usize && unsafe { (*(ref_data as *const State)).eat_tab.replace(false) } => LRESULT(0),
         // Swallow Enter/Esc chars so RichEdit does not emit a system beep.
         WM_CHAR if (wparam.0 == '\r' as usize && !newline(ref_data)) || wparam.0 == '\x1b' as usize => LRESULT(0),
         WM_KILLFOCUS => {

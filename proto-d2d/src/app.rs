@@ -98,8 +98,11 @@ impl App {
         }
         // the bar has no open animation: it is fully there
         let shown = if self.data.capture { 1.0 } else { self.value };
+        // a pick from the category list belongs to the box being typed in
+        let picking = matches!(event, window::Event::Click { x, y }
+            if self.data.drafting && hit_at(&self.hits, (x, y), shown, self.place.scale).is_some_and(|(h, _)| self.list[h.owner].keeps_editor(h)));
         // anything that moves or re-targets the panel ends the edit first
-        if matches!(
+        if !picking && matches!(
             event,
             window::Event::Click { .. }
                 | window::Event::RClick { .. }
@@ -119,7 +122,21 @@ impl App {
         let mut action: Option<Action> = None;
         match event {
             window::Event::Press { x, y } => self.on_press(x, y, shown),
-            window::Event::Click { x, y } => action = self.on_click(x, y, shown),
+            window::Event::Click { x, y } => {
+                action = self.on_click(x, y, shown);
+                if let Some(e) = self.editing.as_ref().filter(|_| picking) {
+                    e.editor.caret_end();
+                }
+            }
+            window::Event::SuggestKey(key) => {
+                for f in &mut self.list {
+                    f.suggest_key(key, &self.data);
+                }
+                if let Some(e) = self.editing.as_ref().filter(|_| key == features::Key::Enter) {
+                    e.editor.caret_end();
+                }
+                self.dirty = true;
+            }
             window::Event::Capture => {
                 if self.data.capture {
                     close_capture = true;
@@ -340,6 +357,10 @@ impl App {
             window::set_region(self.hwnd, &ui::region_rects(false, self.place.scale, 0.0, self.data.win_h));
             system::restore_focus(self.hwnd, self.capture_prev);
             self.dirty = true;
+        }
+        // the box must know before the next key whether the list takes it
+        if let Some(e) = self.editing.as_ref().filter(|e| matches!(e.target, EditTarget::Draft)) {
+            e.editor.set_suggesting(self.list.iter().any(|f| f.suggesting(&self.data)));
         }
         Ok(())
     }
