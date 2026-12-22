@@ -31,7 +31,15 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
     DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
+use windows::Win32::System::Memory::{GetProcessHeap, HeapOptimizeResources, HeapSetInformation};
 use windows::Win32::System::Threading::WaitForSingleObjectEx;
+
+/// Same layout as the Win32 HEAP_OPTIMIZE_RESOURCES_INFORMATION (two u32).
+#[repr(C)]
+struct HeapOptimizeInfo {
+    version: u32,
+    flags: u32,
+}
 
 pub struct Gfx {
     d3d_ctx: ID3D11DeviceContext,
@@ -184,6 +192,20 @@ impl Gfx {
             self.d3d_ctx.ClearState();
             self.d3d_ctx.Flush();
             self.dxgi_device3.Trim();
+        }
+        // Return free process-heap pages to the OS; the result is ignored on purpose.
+        let info = HeapOptimizeInfo { version: 1, flags: 0 };
+        // SAFETY: the process heap handle is valid for the process; info is a local #[repr(C)]
+        // struct that lives across the call, and the length passed is its exact size.
+        unsafe {
+            if let Ok(heap) = GetProcessHeap() {
+                let _ = HeapSetInformation(
+                    Some(heap),
+                    HeapOptimizeResources,
+                    Some(&info as *const HeapOptimizeInfo as *const _),
+                    std::mem::size_of::<HeapOptimizeInfo>(),
+                );
+            }
         }
     }
 }

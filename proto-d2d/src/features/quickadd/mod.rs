@@ -1,5 +1,5 @@
-//! Bottom quick-add bar: input preview on top; mode toggle, date and project pills below, where
-//! the editor (which grows upward) never covers them.
+//! Bottom quick-add bar, one row: mode toggle, input preview and pills inside one box. The editor
+//! (which grows upward) only spans the text area between them.
 
 use crate::parse;
 
@@ -15,12 +15,18 @@ use crate::features::{Action, EditRequest, EditTarget, Face, Feature, Frame, Hit
 use crate::icons::{self, Icon};
 use crate::paint::{draw_text, measure_text, rect_f, rgba, rrect, CARD_R, GAP};
 
-const BAR_H: f32 = 64.0;
+const BAR_H: f32 = 40.0;
 const INPUT_H: f32 = 28.0;
 const BAR_PAD: f32 = 6.0;
 const BTN_SZ: f32 = 22.0;
 const PILL_H: f32 = 22.0;
 const PILL_PAD_X: f32 = 7.0;
+/// Gap between the input box edge and the button or pills inside it.
+const INSET: f32 = 3.0;
+/// Width the editor always leaves free for pills: they can appear while typing.
+const PILL_AREA: f32 = 150.0;
+/// Placeholder and line badge; 0.75 gives at least 5.3:1 on every project color.
+const HINT_ALPHA: f32 = 0.75;
 const MAX_PROJECT_PILL_W: f32 = 84.0;
 const MAX_TAG_PILL_W: f32 = 96.0;
 const MAX_DATE_PILL_W: f32 = 96.0;
@@ -48,6 +54,8 @@ pub struct QuickAdd {
     dismissed_project: Option<String>,
     dismissed_star: bool,
     text_rect: [f32; 4],
+    /// The editor is open, so the placeholder must stay under it.
+    editing: bool,
 }
 
 fn normalize_newlines(s: &str) -> String {
@@ -76,6 +84,27 @@ fn alloc_pill_widths(desired: &[f32], max_total: f32, gap: f32) -> Vec<f32> {
     desired.iter().map(|&w| (w * scale).floor()).collect()
 }
 
+/// Widths within `PILL_AREA`; with `keep_last` the last pill (Fokus) is not shrunk.
+fn fit_pills(desired: &[f32], keep_last: bool) -> Vec<f32> {
+    match desired.split_last() {
+        Some((&last, rest)) if keep_last => {
+            let mut w = alloc_pill_widths(rest, PILL_AREA - last - GAP, GAP);
+            w.push(last);
+            w
+        }
+        _ => alloc_pill_widths(desired, PILL_AREA, GAP),
+    }
+}
+
+/// White wash that sets a control apart from an input box of any color.
+fn wash_alpha(f: &Frame, hit: u8) -> f32 {
+    if f.hovered() == Some((hit, 0, 0)) {
+        0.55 + 0.2 * f.hover_t
+    } else {
+        0.55
+    }
+}
+
 struct Chip {
     hit: u8,
     label: String,
@@ -95,11 +124,14 @@ fn draw_pill(
     y1: f32,
 ) {
     let t = f.theme;
-    let alpha = if f.hovered() == Some((chip.hit, 0, 0)) { 0.86 } else { 1.0 };
+    let wash = wash_alpha(f, chip.hit);
+    let rr = rrect(x0, y0, x1, y1, PILL_H * 0.5);
     // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
     unsafe {
-        f.brush.SetColor(&rgba(chip.fill, alpha));
-        f.dc.FillRoundedRectangle(&rrect(x0, y0, x1, y1, PILL_H * 0.5), &f.brush);
+        f.brush.SetColor(&rgba(chip.fill, 1.0));
+        f.dc.FillRoundedRectangle(&rr, &f.brush);
+        f.brush.SetColor(&rgba(0xffffff, wash));
+        f.dc.FillRoundedRectangle(&rr, &f.brush);
     }
     let mut tx0 = x0 + PILL_PAD_X * 0.5;
     let tx1 = x1 - PILL_PAD_X * 0.5;
@@ -123,6 +155,7 @@ fn draw_pill(
         );
     }
     f.hit(chip.hit, 0, 0, [x0, y0, x1, y1]);
+    f.tip(if chip.hit == HIT_PROJECT { "Klik: ganti kategori" } else { "Klik: batalkan token" });
 }
 
 impl QuickAdd {
@@ -237,24 +270,38 @@ impl Feature for QuickAdd {
             f.dc.FillRoundedRectangle(&rrect(x0, top, x1, bot, CARD_R), &f.brush);
         }
 
-        let cy = bot - BAR_PAD - BTN_SZ * 0.5;
-        let left = x0 + BAR_PAD;
-        let mut right = x1 - BAR_PAD;
-
-        // Mode toggle button (Note / To-Do).
-        let bx0 = left;
-        let by0 = cy - BTN_SZ * 0.5;
-        let mode_fill = if self.note_mode { NOTE_FILL } else { TODO_FILL };
-        let mode_alpha = if hov == Some((HIT_MODE, 0, 0)) { 0.88 } else { 1.0 };
+        // Input box uses target project color so the dark editor text (`t.on_card`) stays legible.
+        let in_x0 = x0 + BAR_PAD;
+        let in_x1 = x1 - BAR_PAD;
+        let in_y0 = top + BAR_PAD;
+        let in_y1 = in_y0 + INPUT_H;
+        let in_rr = rrect(in_x0, in_y0, in_x1, in_y1, 8.0);
         // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
         unsafe {
-            f.brush.SetColor(&rgba(mode_fill, mode_alpha));
+            f.brush.SetColor(&rgba(target_color, 1.0));
+            f.dc.FillRoundedRectangle(&in_rr, &f.brush);
+            if hov == Some((HIT_INPUT, 0, 0)) {
+                f.brush.SetColor(&rgba(t.on_card, 0.28 * f.hover_t));
+                f.dc.DrawRoundedRectangle(&in_rr, &f.brush, 1.0, None);
+            }
+        }
+        // registered first: the button and pills inside the box win
+        f.hit(HIT_INPUT, 0, 0, [in_x0, in_y0, in_x1, in_y1]);
+
+        // Mode toggle button (Note / To-Do).
+        let bx0 = in_x0 + INSET;
+        let by0 = in_y0 + INSET;
+        let wash = wash_alpha(f, HIT_MODE);
+        // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
+        unsafe {
+            f.brush.SetColor(&rgba(0xffffff, wash));
             f.dc.FillRoundedRectangle(&rrect(bx0, by0, bx0 + BTN_SZ, by0 + BTN_SZ, BTN_SZ * 0.5), &f.brush);
             f.brush.SetColor(&rgba(t.on_card, 1.0));
         }
         let icon = if self.note_mode { Icon::Note } else { Icon::Check };
         icons::draw(f.dc, &f.brush, icon, bx0 + (BTN_SZ - 13.0) * 0.5, by0 + (BTN_SZ - 13.0) * 0.5, 13.0);
         f.hit(HIT_MODE, 0, 0, [bx0, by0, bx0 + BTN_SZ, by0 + BTN_SZ]);
+        f.tip(if self.note_mode { "Mode catatan. Klik: mode tugas" } else { "Mode tugas. Klik: mode catatan" });
 
         let pill_fmt = f.format(
             Face::Body,
@@ -309,39 +356,37 @@ impl Feature for QuickAdd {
             });
         }
 
+        // Three chips do not fit in full: Fokus keeps only its star, the date only its word.
+        if chips.len() >= 3 {
+            for chip in &mut chips {
+                if chip.hit == HIT_STAR {
+                    chip.label.clear();
+                } else if chip.hit == HIT_DATE {
+                    if let Some(i) = chip.label.find(" ·") {
+                        chip.label.truncate(i);
+                    }
+                }
+            }
+        }
+        // Leftmost edge taken on the right side of the box.
+        let mut right = in_x1 - INSET;
+        let mut text_end = in_x1 - 8.0;
         if !chips.is_empty() {
-            let min_left = bx0 + BTN_SZ + GAP;
             let mut desired = Vec::with_capacity(chips.len());
             for chip in &chips {
                 let (_, tw, _) = measure_text(f.dw, &pill_fmt, &chip.label, 200.0)?;
                 let icon_w = if chip.icon.is_some() { STAR_ICON_SZ + 3.0 } else { 0.0 };
                 desired.push((tw + icon_w + PILL_PAD_X * 2.0).min(chip.max_w));
             }
-            let widths = alloc_pill_widths(&desired, (right - min_left).max(0.0), GAP);
-            let py0 = cy - PILL_H * 0.5;
-            for (chip, pw) in chips.iter().zip(widths) {
+            let py0 = in_y0 + INSET;
+            for (chip, pw) in chips.iter().zip(fit_pills(&desired, active.starred)) {
                 if pw <= 0.0 {
                     continue;
                 }
                 let px0 = right - pw;
                 draw_pill(f, &pill_fmt, chip, px0, right, py0, py0 + PILL_H);
+                text_end = px0 - GAP;
                 right = px0 - GAP;
-            }
-        }
-
-        // Input box uses target project color so the dark editor text (`t.on_card`) stays legible.
-        let in_x0 = x0 + BAR_PAD;
-        let in_x1 = x1 - BAR_PAD;
-        let in_y0 = top + BAR_PAD;
-        let in_y1 = in_y0 + INPUT_H;
-        let in_rr = rrect(in_x0, in_y0, in_x1, in_y1, 8.0);
-        // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
-        unsafe {
-            f.brush.SetColor(&rgba(target_color, 1.0));
-            f.dc.FillRoundedRectangle(&in_rr, &f.brush);
-            if hov == Some((HIT_INPUT, 0, 0)) {
-                f.brush.SetColor(&rgba(t.on_card, 0.28));
-                f.dc.DrawRoundedRectangle(&in_rr, &f.brush, 1.0, None);
             }
         }
 
@@ -356,40 +401,43 @@ impl Feature for QuickAdd {
         )?;
 
         let extra_lines = self.draft.split('\n').count().saturating_sub(1);
-        let mut text_x1 = in_x1 - 8.0;
         if extra_lines > 0 {
             let badge = format!("+{extra_lines} baris");
             let (_, bw, _) = measure_text(f.dw, &pill_fmt, &badge, 80.0)?;
-            let bx = text_x1 - bw;
+            let bx = text_end - bw;
             draw_text(
                 f.dc,
                 &f.brush,
                 &pill_fmt,
                 &badge,
-                rect_f(bx, in_y0, text_x1, in_y1),
-                rgba(t.on_card, 0.7),
+                rect_f(bx, in_y0, text_end, in_y1),
+                rgba(t.on_card, HINT_ALPHA),
             );
-            text_x1 = bx - 6.0;
+            text_end = bx - GAP;
         }
 
-        let text_x0 = in_x0 + 8.0;
+        let text_x0 = bx0 + BTN_SZ + GAP;
+        let edit_x1 = (in_x1 - INSET - PILL_AREA - GAP).max(text_x0 + 8.0);
         // one text line, centred: the editor draws from the top of this rect
-        self.text_rect = [text_x0, in_y0 + 6.0, text_x1.max(text_x0 + 8.0), in_y1 - 6.0];
+        self.text_rect = [text_x0, in_y0 + 6.0, edit_x1, in_y1 - 6.0];
         let first_line = self.draft.split('\n').next().unwrap_or("");
-        let (display_text, alpha) = if first_line.is_empty() && extra_lines == 0 {
-            (if self.note_mode { "Tambah catatan…" } else { "Tambah tugas…" }, 0.55)
+        let empty = first_line.is_empty() && extra_lines == 0;
+        let (display_text, alpha) = if empty {
+            let hint = if self.note_mode { "Tambah catatan… #kategori !" } else { "Tambah tugas… #kategori besok !" };
+            (hint, HINT_ALPHA)
         } else {
             (first_line, 1.0)
         };
+        // Typed text never outruns the editor; an idle placeholder may use the free width.
+        let display_x1 = if empty && !self.editing { text_end } else { text_end.min(edit_x1) };
         draw_text(
             f.dc,
             &f.brush,
             &input_fmt,
             display_text,
-            rect_f(self.text_rect[0], in_y0, self.text_rect[2], in_y1),
+            rect_f(text_x0, in_y0, display_x1.max(text_x0), in_y1),
             rgba(t.on_card, alpha),
         );
-        f.hit(HIT_INPUT, 0, 0, [in_x0, in_y0, in_x1, in_y1]);
         Ok(())
     }
 
@@ -428,6 +476,7 @@ impl Feature for QuickAdd {
                 None
             }
             HIT_INPUT => {
+                self.editing = true;
                 let color = self
                     .target_project_index(data)
                     .map_or(DEFAULT_FILL, |i| Self::project_color(data, &data.cache.projects[i].id));
@@ -446,6 +495,9 @@ impl Feature for QuickAdd {
 
     fn draft(&mut self, text: &str, submit: bool, data: &Shared) -> Option<Action> {
         let normalized = normalize_newlines(text);
+        // Closing an editor that was already empty (or Enter) ends editing. Deleting everything
+        // while typing keeps it.
+        self.editing = !submit && self.editing && (!normalized.is_empty() || !self.draft.is_empty());
         self.draft = normalized.clone();
         self.sync_dismissals(data);
 
@@ -522,5 +574,12 @@ mod tests {
         assert!(total <= 150.0);
         assert_eq!(shrunk, vec![48.0, 54.0, 36.0]);
         assert!(alloc_pill_widths(&[], 100.0, 6.0).is_empty());
+    }
+
+    #[test]
+    fn pills_stay_in_area_and_fokus_keeps_its_width() {
+        let w = fit_pills(&[96.0, 90.0, 50.0], true);
+        assert_eq!(w[2], 50.0);
+        assert!(w.iter().sum::<f32>() + 2.0 * GAP <= PILL_AREA);
     }
 }

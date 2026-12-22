@@ -1,4 +1,4 @@
-//! Panel header (StatusBar): date badge, done-today chip, sync status, and pin/sync/close buttons.
+//! Panel header (StatusBar): date badge, done-today chip, sync status, and pin/sync/settings/close buttons.
 
 use windows::core::Result;
 use windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE;
@@ -11,13 +11,18 @@ use windows_numerics::Vector2;
 use crate::data::Shared;
 use crate::features::{Action, Face, Feature, Frame, Hit};
 use crate::icons::{self, Icon};
-use crate::paint::{draw_text, measure_text, rect_f, rgba, rrect, CARD_R, GAP};
+use crate::paint::{draw_text, measure_text, mix_hex, rect_f, rgba, rrect, CARD_R, GAP};
 use crate::theme::Theme;
 
 const HEADER_H: f32 = 36.0;
+const BTN_SIZE: f32 = 26.0;
+const BTN_GAP: f32 = 3.0;
+const BTN_R: f32 = BTN_SIZE * 0.5;
+const BTN_ICON: f32 = 13.0;
 const HIT_SYNC: u8 = 0;
 const HIT_PIN: u8 = 1;
 const HIT_CLOSE: u8 = 2;
+const HIT_SETTINGS: u8 = 3;
 
 const SHORT_DAYS: [&str; 7] = ["MIN", "SEN", "SEL", "RAB", "KAM", "JUM", "SAB"];
 const SHORT_MONTHS: [&str; 12] = [
@@ -96,7 +101,7 @@ impl Feature for Header {
         let fmt_status = f.format(Face::Body, DWRITE_FONT_WEIGHT_SEMI_BOLD, 10.5, lead, mid, false, true)?;
         let fmt_chip = f.format(Face::Display, DWRITE_FONT_WEIGHT_SEMI_BOLD, 10.0, ctr, mid, false, false)?;
 
-        let right_w = 4.0 + 3.0 * (28.0 + 4.0); // 100
+        let right_w = 4.0 + 4.0 * (BTN_SIZE + BTN_GAP) + 1.0; // 121
         let right_x = x1 - right_w;
         let left_w = right_x - GAP - x0;
 
@@ -163,71 +168,70 @@ impl Feature for Header {
             }
         }
 
-        // Right buttons: Pin, Refresh (Sync) & Close.
-        let btn_y = hy + 4.0;
+        // Right buttons: Pin, Refresh (Sync), Settings & Close.
+        let btn_y = hy + (HEADER_H - BTN_SIZE) * 0.5;
+        let icon_off = (BTN_SIZE - BTN_ICON) * 0.5;
         let pin_x = right_x + 4.0;
-        let sync_x = pin_x + 28.0 + 4.0;
-        let close_x = sync_x + 28.0 + 4.0;
+        let sync_x = pin_x + BTN_SIZE + BTN_GAP;
+        let set_x = sync_x + BTN_SIZE + BTN_GAP;
+        let close_x = set_x + BTN_SIZE + BTN_GAP;
         let hov = f.hovered().map(|h| h.0);
+
         let pin_bg = if data.pinned {
             t.st_warn
         } else if hov == Some(HIT_PIN) {
-            t.surface_hover
+            mix_hex(t.surface_hover, t.surface_strong, f.hover_t)
         } else {
             t.surface_strong
         };
-        // SAFETY: f.dc and f.brush are valid.
-        unsafe {
-            f.brush.SetColor(&rgba(pin_bg, 1.0));
-            f.dc.FillEllipse(
-                &D2D1_ELLIPSE {
-                    point: Vector2 { X: pin_x + 14.0, Y: btn_y + 14.0 },
-                    radiusX: 14.0,
-                    radiusY: 14.0,
-                },
-                &f.brush,
-            );
-            f.brush.SetColor(&rgba(if data.pinned { t.canvas } else { t.ink }, 1.0));
-        }
-        icons::draw(f.dc, &f.brush, Icon::Pin, pin_x + 7.0, btn_y + 7.0, 14.0);
-
-        let sync_hov = hov == Some(HIT_SYNC);
+        let sync_bg = if hov == Some(HIT_SYNC) {
+            mix_hex(t.surface_hover, t.surface_strong, f.hover_t)
+        } else {
+            t.surface_strong
+        };
+        let set_bg = if hov == Some(HIT_SETTINGS) {
+            mix_hex(t.surface_hover, t.surface_strong, f.hover_t)
+        } else {
+            t.surface_strong
+        };
         let close_hov = hov == Some(HIT_CLOSE);
-        // SAFETY: f.dc and f.brush are valid.
-        unsafe {
-            f.brush.SetColor(&rgba(
-                if sync_hov { t.surface_hover } else { t.surface_strong },
-                1.0,
-            ));
-            f.dc.FillEllipse(
-                &D2D1_ELLIPSE {
-                    point: Vector2 { X: sync_x + 14.0, Y: btn_y + 14.0 },
-                    radiusX: 14.0,
-                    radiusY: 14.0,
-                },
-                &f.brush,
-            );
-            f.brush.SetColor(&rgba(t.ink, 1.0));
-        }
-        icons::draw(f.dc, &f.brush, Icon::Refresh, sync_x + 7.0, btn_y + 7.0, 14.0);
+        let close_bg = if close_hov {
+            mix_hex(0xf3b9aa, t.surface_strong, f.hover_t)
+        } else {
+            t.surface_strong
+        };
+        let close_fg = if close_hov {
+            mix_hex(t.on_card, t.ink, f.hover_t)
+        } else {
+            t.ink
+        };
 
-        // SAFETY: f.dc and f.brush are valid.
-        unsafe {
-            f.brush.SetColor(&rgba(
-                if close_hov { 0xf3b9aa } else { t.surface_strong },
-                1.0,
-            ));
-            f.dc.FillEllipse(
-                &D2D1_ELLIPSE {
-                    point: Vector2 { X: close_x + 14.0, Y: btn_y + 14.0 },
-                    radiusX: 14.0,
-                    radiusY: 14.0,
-                },
-                &f.brush,
-            );
-            f.brush.SetColor(&rgba(if close_hov { t.on_card } else { t.ink }, 1.0));
-        }
-        icons::draw(f.dc, &f.brush, Icon::Close, close_x + 7.0, btn_y + 7.0, 14.0);
+        let draw_btn = |dc: &windows::Win32::Graphics::Direct2D::ID2D1DeviceContext,
+                        brush: &windows::Win32::Graphics::Direct2D::ID2D1SolidColorBrush,
+                        x: f32,
+                        bg: u32,
+                        fg: u32,
+                        icon: Icon| {
+            // SAFETY: dc and brush are valid inside BeginDraw/EndDraw.
+            unsafe {
+                brush.SetColor(&rgba(bg, 1.0));
+                dc.FillEllipse(
+                    &D2D1_ELLIPSE {
+                        point: Vector2 { X: x + BTN_R, Y: btn_y + BTN_R },
+                        radiusX: BTN_R,
+                        radiusY: BTN_R,
+                    },
+                    brush,
+                );
+                brush.SetColor(&rgba(fg, 1.0));
+            }
+            icons::draw(dc, brush, icon, x + icon_off, btn_y + icon_off, BTN_ICON);
+        };
+
+        draw_btn(f.dc, &f.brush, pin_x, pin_bg, if data.pinned { t.canvas } else { t.ink }, Icon::Pin);
+        draw_btn(f.dc, &f.brush, sync_x, sync_bg, t.ink, Icon::Refresh);
+        draw_btn(f.dc, &f.brush, set_x, set_bg, t.ink, Icon::Gear);
+        draw_btn(f.dc, &f.brush, close_x, close_bg, close_fg, Icon::Close);
 
         // Header bottom divider (pb-1.5 = 6px + 1px hairline_soft).
         let div_y = hy + HEADER_H + 6.0;
@@ -238,9 +242,15 @@ impl Feature for Header {
         }
 
         f.hit(HIT_SYNC, 0, 0, [st_x, hy, st_max_x.max(st_x + 20.0), hy + HEADER_H]);
-        f.hit(HIT_SYNC, 0, 0, [sync_x, btn_y, sync_x + 28.0, btn_y + 28.0]);
-        f.hit(HIT_PIN, 0, 0, [pin_x, btn_y, pin_x + 28.0, btn_y + 28.0]);
-        f.hit(HIT_CLOSE, 0, 0, [close_x, btn_y, close_x + 28.0, btn_y + 28.0]);
+        f.tip("Sinkron sekarang");
+        f.hit(HIT_PIN, 0, 0, [pin_x, btn_y, pin_x + BTN_SIZE, btn_y + BTN_SIZE]);
+        f.tip(if data.pinned { "Lepas sematan" } else { "Sematkan panel" });
+        f.hit(HIT_SYNC, 0, 0, [sync_x, btn_y, sync_x + BTN_SIZE, btn_y + BTN_SIZE]);
+        f.tip("Sinkron sekarang");
+        f.hit(HIT_SETTINGS, 0, 0, [set_x, btn_y, set_x + BTN_SIZE, btn_y + BTN_SIZE]);
+        f.tip("Pengaturan");
+        f.hit(HIT_CLOSE, 0, 0, [close_x, btn_y, close_x + BTN_SIZE, btn_y + BTN_SIZE]);
+        f.tip("Tutup (Esc)");
         f.top = div_y;
         Ok(())
     }
@@ -249,6 +259,7 @@ impl Feature for Header {
         match hit.kind {
             HIT_SYNC => Some(Action::Sync),
             HIT_PIN => Some(Action::TogglePin),
+            HIT_SETTINGS => Some(Action::OpenSettings),
             HIT_CLOSE => Some(Action::Close),
             _ => None,
         }

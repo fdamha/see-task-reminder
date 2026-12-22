@@ -16,7 +16,7 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY, VK_CONTROL, VK_DELETE,
-    VK_DOWN, VK_ESCAPE, VK_LBUTTON, VK_LEFT, VK_MBUTTON, VK_RBUTTON, VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP, VK_Z,
+    VK_DOWN, VK_ESCAPE, VK_LBUTTON, VK_LEFT, VK_MBUTTON, VK_RBUTTON, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetWindowRect, GetWindowThreadProcessId, KillTimer, SetTimer, WindowFromPoint,
@@ -46,6 +46,8 @@ pub const WM_OPEN: u32 = WM_APP + 4;
 const WATCH_TIMER: usize = 1;
 const FOCUS_TIMER: usize = 2;
 const DELETE_TIMER: usize = 3;
+const TIP_TIMER: usize = 4;
+const TIP_DELAY_MS: u32 = 500;
 /// How long a delete / a check can be undone.
 pub const UNDO_DELETE_MS: u32 = 4000;
 pub const UNDO_DONE_MS: u32 = 3000;
@@ -82,6 +84,8 @@ pub enum Event {
     Undo,
     /// The undo window of a delete ran out.
     DeleteDue,
+    /// The pointer rested on something long enough for its tooltip.
+    TipDue,
     /// Watch timer while the panel is open (auto-hide).
     Tick,
     /// Horizontal wheel/touchpad; positive = right.
@@ -120,7 +124,8 @@ pub fn push_event(hwnd: HWND, event: Event) {
 /// Make the process per-monitor-v2 DPI aware, then place the window flush to the
 /// right edge of the primary work area, vertically centered.
 /// Size = ui::WIN_W x ui::PANEL_H scaled, height clamped to the work area.
-pub fn placement() -> Placement {
+/// `zoom` (1.0 = 100 %) enlarges the whole panel on top of the monitor DPI.
+pub fn placement(zoom: f32) -> Placement {
     // SAFETY: sets process-wide DPI awareness before any window is created.
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -132,7 +137,7 @@ pub fn placement() -> Placement {
         let hmon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
         let _ = GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
     }
-    let scale = if dpi_x > 0 { dpi_x as f32 / 96.0 } else { 1.0 };
+    let scale = if dpi_x > 0 { dpi_x as f32 / 96.0 } else { 1.0 } * zoom;
 
     let mut work = RECT::default();
     // SAFETY: SPI_GETWORKAREA writes a RECT into the provided pointer.
@@ -269,6 +274,18 @@ pub fn undo_timer(hwnd: HWND, ms: Option<u32>) {
     }
 }
 
+/// (Re)start the tooltip delay, or cancel it.
+pub fn tip_timer(hwnd: HWND, on: bool) {
+    // SAFETY: hwnd is our window; timer id 4 is only used here.
+    unsafe {
+        if on {
+            SetTimer(Some(hwnd), TIP_TIMER, TIP_DELAY_MS, None);
+        } else {
+            let _ = KillTimer(Some(hwnd), TIP_TIMER);
+        }
+    }
+}
+
 /// Start or stop the 30 ms auto-hide watch (runs only while the panel is open).
 pub fn watch(hwnd: HWND, on: bool) {
     // SAFETY: hwnd is our window; timer id 1 is only used here.
@@ -377,6 +394,7 @@ unsafe extern "system" fn wndproc(
             push_event(hwnd, match wparam.0 {
                 FOCUS_TIMER => Event::FocusPoll,
                 DELETE_TIMER => Event::DeleteDue,
+                TIP_TIMER => Event::TipDue,
                 _ => Event::Tick,
             });
             LRESULT(0)
@@ -449,6 +467,7 @@ unsafe extern "system" fn wndproc(
                 VK_SPACE if !repeat => Some(Key::Space),
                 VK_RETURN if !repeat => Some(Key::Enter),
                 VK_DELETE if !repeat => Some(Key::Delete),
+                VK_TAB => Some(Key::Down),
                 VK_Z if ctrl && !repeat => {
                     push_event(hwnd, Event::Undo);
                     None

@@ -113,6 +113,7 @@ impl Feature for Focus {
             unsafe { f.brush.SetColor(&rgba(t.st_warn, 1.0)) };
             icons::draw(f.dc, &f.brush, Icon::Star, x1 - 27.0, cy - 5.0, 10.0);
             f.hit(0, i, 0, min_hit_box(x0 + 23.0, cy, 14.0));
+            f.tip("Tandai selesai");
         }
 
         f.top = sy + h + 9.0;

@@ -1,14 +1,17 @@
+use std::{cell::RefCell, collections::HashMap};
+use windows::core::Interface;
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_BEZIER_SEGMENT, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN,
     D2D1_FILL_MODE_ALTERNATE, D2D_SIZE_F,
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_SWEEP_DIRECTION_CLOCKWISE,
-    D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, ID2D1DeviceContext, ID2D1SolidColorBrush,
+    D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, ID2D1DeviceContext, ID2D1Factory, ID2D1PathGeometry,
+    ID2D1SolidColorBrush,
 };
 use windows_numerics::{Matrix3x2, Vector2};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Icon {
     Note,
     Pin,
@@ -25,6 +28,11 @@ pub enum Icon {
     Star,
     FilletTop,
     FilletBottom,
+    Pencil,
+    Copy,
+    Trash,
+    Grid,
+    Gear,
 }
 
 fn path_data(icon: Icon) -> &'static str {
@@ -44,6 +52,11 @@ fn path_data(icon: Icon) -> &'static str {
         Icon::Star => "M8 1.3l2.06 4.18 4.61.67-3.34 3.25.79 4.6L8 11.83 3.88 14l.79-4.6L1.33 6.15l4.61-.67L8 1.3z",
         Icon::FilletTop => "M16 0 C16 8.837 8.837 16 0 16 L16 16 Z",
         Icon::FilletBottom => "M0 0 C8.837 0 16 7.163 16 16 L16 0 Z",
+        Icon::Pencil => "M11.6 1.8l2.6 2.6-8.4 8.4-3.3.7.7-3.3 8.4-8.4z",
+        Icon::Copy => "M5 1h8v10h-2V3H5V1zM2 4h8v11H2V4z",
+        Icon::Trash => "M5 1h6v2h3v2H2V3h3V1zm-2 5h10v9H3V6z",
+        Icon::Grid => "M2 2h5v5H2V2zm7 0h5v5H9V2zM2 9h5v5H2V9zm7 0h5v5H9V9z",
+        Icon::Gear => "M6.55 2.59 L6.70 0.61 9.30 0.61 9.45 2.59 10.80 3.15 12.30 1.86 14.14 3.70 12.85 5.20 13.41 6.55 15.39 6.70 15.39 9.30 13.41 9.45 12.85 10.80 14.14 12.30 12.30 14.14 10.80 12.85 9.45 13.41 9.30 15.39 6.70 15.39 6.55 13.41 5.20 12.85 3.70 14.14 1.86 12.30 3.15 10.80 2.59 9.45 0.61 9.30 0.61 6.70 2.59 6.55 3.15 5.20 1.86 3.70 3.70 1.86 5.20 3.15 Z M8 5.4 A2.6 2.6 0 1 1 8 10.6 A2.6 2.6 0 1 1 8 5.4 Z",
     }
 }
 
@@ -212,12 +225,66 @@ pub fn draw(
     y: f32,
     size: f32,
 ) {
-    let Ok(cmds) = parse(path_data(icon)) else { return };
-    // SAFETY: dc and brush are valid COM pointers supplied by the caller.
+    // SAFETY: dc is a valid COM pointer supplied by the caller.
+    let Ok(factory) = (unsafe { dc.GetFactory() }) else { return };
+    let Some(geo) = geometry(&factory, icon) else { return };
+    // SAFETY: dc, brush and geo are valid; geo belongs to dc's factory.
     unsafe {
-        let Ok(factory) = dc.GetFactory() else { return };
-        let Ok(geo) = factory.CreatePathGeometry() else { return };
-        let Ok(sink) = geo.Open() else { return };
+        let mut prev = Matrix3x2::default();
+        dc.GetTransform(&mut prev);
+        let s = size / 16.0;
+        dc.SetTransform(&Matrix3x2 {
+            M11: s * prev.M11,
+            M12: s * prev.M12,
+            M21: s * prev.M21,
+            M22: s * prev.M22,
+            M31: x * prev.M11 + y * prev.M21 + prev.M31,
+            M32: x * prev.M12 + y * prev.M22 + prev.M32,
+        });
+        dc.FillGeometry(&geo, brush, None);
+        dc.SetTransform(&prev);
+    }
+}
+
+#[derive(Default)]
+struct Cache {
+    factory: usize,
+    geos: HashMap<Icon, ID2D1PathGeometry>,
+}
+
+thread_local! {
+    static CACHE: RefCell<Cache> = RefCell::default();
+}
+
+/// Drop cached geometries (call after the graphics chain is rebuilt).
+pub fn clear_cache() {
+    CACHE.with(|c| *c.borrow_mut() = Cache::default());
+}
+
+fn geometry(factory: &ID2D1Factory, icon: Icon) -> Option<ID2D1PathGeometry> {
+    CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        // Cached geometries keep their factory alive, so the pointer is not reused.
+        let id = factory.as_raw() as usize;
+        if c.factory != id {
+            c.geos.clear();
+            c.factory = id;
+        }
+        if let Some(geo) = c.geos.get(&icon) {
+            return Some(geo.clone());
+        }
+        let geo = build(factory, icon)?;
+        c.geos.insert(icon, geo.clone());
+        Some(geo)
+    })
+}
+
+fn build(factory: &ID2D1Factory, icon: Icon) -> Option<ID2D1PathGeometry> {
+    let cmds = parse(path_data(icon)).ok()?;
+    // SAFETY: factory is valid; the sink is used only between Open and Close.
+    unsafe {
+        let geo = factory.CreatePathGeometry().ok()?;
+        let sink = geo.Open().ok()?;
         sink.SetFillMode(D2D1_FILL_MODE_ALTERNATE);
         let mut open = false;
         for c in cmds {
@@ -256,23 +323,8 @@ pub fn draw(
         if open {
             sink.EndFigure(D2D1_FIGURE_END_OPEN);
         }
-        if sink.Close().is_err() {
-            return;
-        }
-
-        let mut prev = Matrix3x2::default();
-        dc.GetTransform(&mut prev);
-        let s = size / 16.0;
-        dc.SetTransform(&Matrix3x2 {
-            M11: s * prev.M11,
-            M12: s * prev.M12,
-            M21: s * prev.M21,
-            M22: s * prev.M22,
-            M31: x * prev.M11 + y * prev.M21 + prev.M31,
-            M32: x * prev.M12 + y * prev.M22 + prev.M32,
-        });
-        dc.FillGeometry(&geo, brush, None);
-        dc.SetTransform(&prev);
+        sink.Close().ok()?;
+        Some(geo)
     }
 }
 
@@ -297,6 +349,12 @@ mod tests {
             Icon::Star,
             Icon::FilletTop,
             Icon::FilletBottom,
+            Icon::Pin,
+            Icon::Pencil,
+            Icon::Copy,
+            Icon::Trash,
+            Icon::Grid,
+            Icon::Gear,
         ];
         for icon in icons {
             let cmds = parse(path_data(icon)).unwrap_or_else(|e| panic!("{icon:?}: {e}"));

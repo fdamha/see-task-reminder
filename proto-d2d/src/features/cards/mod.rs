@@ -54,6 +54,8 @@ const ARRANGE_BAR_GAP: f32 = 6.0;
 const SIZE_BTN_W: f32 = 32.0;
 const SIZE_BTN_H: f32 = 20.0;
 const ANIM_SECS: f32 = 0.18;
+const TAB_ANIM_SECS: f32 = 0.20;
+const TAB_SLIDE_PX: f32 = 24.0;
 
 #[derive(Clone, Copy)]
 struct CardRects {
@@ -95,6 +97,8 @@ pub struct Cards {
     prev_rects: HashMap<String, [f32; 4]>,
     anims: HashMap<String, CardAnim>,
     skip_anim: bool,
+    last_tab: Option<String>,
+    tab_anim: Option<(Instant, f32)>,
 }
 
 /// Clamp `rect` vertically inside `feed` without changing its height.
@@ -182,6 +186,7 @@ struct Formats {
     todo_notes: IDWriteTextFormat,
     badge: IDWriteTextFormat,
     sub: IDWriteTextFormat,
+    sub_more: IDWriteTextFormat,
     btn_x: IDWriteTextFormat,
     empty_title: IDWriteTextFormat,
     empty_sub: IDWriteTextFormat,
@@ -205,6 +210,7 @@ impl Formats {
             todo_notes: f.format(Face::Body, DWRITE_FONT_WEIGHT_NORMAL, 10.5, lead, near, true, false)?,
             badge: f.format(Face::Display, DWRITE_FONT_WEIGHT_SEMI_BOLD, 8.5, ctr, mid, false, false)?,
             sub: f.format(Face::Body, DWRITE_FONT_WEIGHT_NORMAL, 10.5, lead, near, true, false)?,
+            sub_more: f.format(Face::Body, DWRITE_FONT_WEIGHT_SEMI_BOLD, 9.5, lead, mid, false, true)?,
             btn_x: f.format(Face::Body, DWRITE_FONT_WEIGHT_BOLD, 12.0, ctr, mid, false, false)?,
             empty_title: f.format(Face::Body, DWRITE_FONT_WEIGHT_BOLD, 12.0, ctr, mid, false, false)?,
             empty_sub: f.format(Face::Body, DWRITE_FONT_WEIGHT_MEDIUM, 11.0, ctr, mid, false, false)?,
@@ -366,6 +372,7 @@ struct DrawCtx<'a> {
     theme: &'static crate::theme::Theme,
     fmt: &'a Formats,
     hovered: Option<(u8, usize, usize)>,
+    hover_t: f32,
     feed_rect: [f32; 4],
     arranging: bool,
     allow_drag: bool,
@@ -387,6 +394,7 @@ fn draw_card_body(
     let t = ctx.theme;
     let fmt = ctx.fmt;
     let hovered = ctx.hovered;
+    let ht = ctx.hover_t;
     let feed_rect = ctx.feed_rect;
     let [cx0, cy0, cx1, cy1] = rect;
 
@@ -427,13 +435,15 @@ fn draw_card_body(
             brush.SetColor(&rgba(t.ink, 1.0));
             dc.DrawRoundedRectangle(&rr, brush, 2.0, None);
         } else if ctx.arranging && !card.done {
-            brush.SetColor(&rgba(
-                if card_hov { t.ink } else { t.on_card },
-                if card_hov { 0.55 } else { 0.25 },
-            ));
-            dc.DrawRoundedRectangle(&rr, brush, if card_hov { 1.25 } else { 1.0 }, None);
+            let (c, a, w) = if card_hov {
+                (mix_hex(t.ink, t.on_card, ht), 0.25 + (0.55 - 0.25) * ht, 1.0 + 0.25 * ht)
+            } else {
+                (t.on_card, 0.25, 1.0)
+            };
+            brush.SetColor(&rgba(c, a));
+            dc.DrawRoundedRectangle(&rr, brush, w, None);
         } else if card_hov {
-            brush.SetColor(&rgba(t.on_card, 0.16));
+            brush.SetColor(&rgba(t.on_card, 0.16 * ht));
             dc.DrawRoundedRectangle(&rr, brush, 1.0, None);
         }
     }
@@ -675,7 +685,11 @@ fn draw_card_body(
             dc.FillRectangle(&rect_f(lx, div_sy, rx, div_sy + 1.0), brush);
         }
         let mut sy = div_sy + 6.0;
-        for (si, sub) in card.subs.iter().enumerate() {
+        let sub_bottom = if card.is_note { cy1 - 8.0 } else { cy1 - 30.0 };
+        let avail_h = (sub_bottom - sy).max(0.0);
+        let row_heights: Vec<f32> = mc.subs.iter().map(|(_, h)| *h).collect();
+        let (shown, hidden) = view::fit_subtasks(&row_heights, avail_h, view::SUB_ROW_GAP, view::SUB_MORE_H);
+        for (si, sub) in card.subs.iter().enumerate().take(shown) {
             let (ref sl, sh) = mc.subs[si];
             let scx = lx + 6.0;
             let scy = sy + 8.0;
@@ -717,9 +731,10 @@ fn draw_card_body(
                     let bx = rx - 7.0;
                     let by = sy + 8.0;
                     let del_hov = hovered == Some((HIT_SUB_DELETE, i, si));
+                    let fill_a = (if del_hov { 0.72 + (0.92 - 0.72) * ht } else { 0.72 }) * ht;
                     // SAFETY: dc and brush valid.
                     unsafe {
-                        brush.SetColor(&rgba(t.on_card, if del_hov { 0.92 } else { 0.72 }));
+                        brush.SetColor(&rgba(t.on_card, fill_a));
                         dc.FillEllipse(
                             &D2D1_ELLIPSE {
                                 point: Vector2 { X: bx, Y: by },
@@ -735,14 +750,27 @@ fn draw_card_body(
                         &fmt.btn_x,
                         "×",
                         rect_f(bx - 7.0, by - 8.0, bx + 7.0, by + 7.0),
-                        rgba(0xffffff, 1.0),
+                        rgba(0xffffff, ht),
                     );
                     if let Some(hr) = clip_rect(min_hit_box(bx, by, 14.0), feed_rect) {
                         hits.push((HIT_SUB_DELETE, i, si, hr));
                     }
                 }
             }
-            sy += sh + 4.0;
+            sy += sh + view::SUB_ROW_GAP;
+        }
+        if hidden > 0 && (shown > 0 || avail_h >= view::SUB_MORE_H) {
+            let lbl = format!("+{hidden} lagi");
+            // 0.82 alpha of on_card (0x1e1f22) keeps contrast >= 4.5:1 across all card shades.
+            draw_text(
+                dc,
+                brush,
+                &fmt.sub_more,
+                &lbl,
+                rect_f(lx + 18.0, sy, rx, sy + view::SUB_MORE_H),
+                rgba(t.on_card, 0.82 * op),
+            );
+            sy += view::SUB_MORE_H;
         }
         next_sub_y = sy;
     }
@@ -755,9 +783,11 @@ fn draw_card_body(
         let by1 = by0 + SIZE_BTN_H;
         let size_hov = !ctx.is_floating && hovered == Some((HIT_SIZE, i, 0));
         let lbl = format!("{}x{}", card.col_span, card.row_span);
+        let base_a = 0.88 * op;
+        let fill_a = if size_hov { base_a + (1.0 - base_a) * ht } else { base_a };
         // SAFETY: dc and brush valid.
         unsafe {
-            brush.SetColor(&rgba(t.on_card, if size_hov { 1.0 } else { 0.88 * op }));
+            brush.SetColor(&rgba(t.on_card, fill_a));
             dc.FillRoundedRectangle(&rrect(bx0, by0, bx1, by1, SIZE_BTN_H * 0.5), brush);
         }
         draw_text(
@@ -774,12 +804,14 @@ fn draw_card_body(
             }
         }
     } else if !ctx.arranging && !ctx.is_floating && (card_hov || is_sel) {
+        let btn_op = if is_sel { 1.0 } else { ht };
         let btn_cy = cy0 + 6.0 + 10.0;
         let mut bx = if has_star { cx1 - 38.0 } else { cx1 - 15.0 };
         let del_hov = hovered == Some((HIT_DELETE, i, 0));
+        let del_a = (if del_hov { 0.86 + (1.0 - 0.86) * ht } else { 0.86 }) * btn_op;
         // SAFETY: dc and brush valid.
         unsafe {
-            brush.SetColor(&rgba(t.on_card, if del_hov { 1.0 } else { 0.86 }));
+            brush.SetColor(&rgba(t.on_card, del_a));
             dc.FillEllipse(
                 &D2D1_ELLIPSE {
                     point: Vector2 { X: bx, Y: btn_cy },
@@ -795,7 +827,7 @@ fn draw_card_body(
             &fmt.btn_x,
             "×",
             rect_f(bx - 9.0, btn_cy - 10.0, bx + 9.0, btn_cy + 9.0),
-            rgba(0xffffff, 1.0),
+            rgba(0xffffff, btn_op),
         );
         if let Some(hr) = clip_rect(min_hit_box(bx, btn_cy, 18.0), feed_rect) {
             hits.push((HIT_DELETE, i, 0, hr));
@@ -804,9 +836,10 @@ fn draw_card_body(
         if !card.done {
             bx -= 22.0;
             let snz_hov = hovered == Some((HIT_SNOOZE, i, 0));
+            let snz_a = (if snz_hov { 0.86 + (1.0 - 0.86) * ht } else { 0.86 }) * btn_op;
             // SAFETY: dc and brush valid.
             unsafe {
-                brush.SetColor(&rgba(t.on_card, if snz_hov { 1.0 } else { 0.86 }));
+                brush.SetColor(&rgba(t.on_card, snz_a));
                 dc.FillEllipse(
                     &D2D1_ELLIPSE {
                         point: Vector2 { X: bx, Y: btn_cy },
@@ -815,7 +848,7 @@ fn draw_card_body(
                     },
                     brush,
                 );
-                brush.SetColor(&rgba(0xffffff, 1.0));
+                brush.SetColor(&rgba(0xffffff, btn_op));
             }
             icons::draw(dc, brush, Icon::Clock, bx - 5.0, btn_cy - 5.0, 10.0);
             if let Some(hr) = clip_rect(min_hit_box(bx, btn_cy, 18.0), feed_rect) {
@@ -832,6 +865,9 @@ fn draw_card_body(
 
 impl Feature for Cards {
     fn data_changed(&mut self, data: &Shared) {
+        if self.last_tab.is_none() {
+            self.last_tab = Some(data.active.clone());
+        }
         self.in_completed = data.active == "completed";
         if self.in_completed {
             self.arranging = false;
@@ -858,6 +894,18 @@ impl Feature for Cards {
     }
 
     fn tab_changed(&mut self, data: &Shared) {
+        let prev_idx = self
+            .last_tab
+            .as_deref()
+            .and_then(|id| data.tabs.iter().position(|t| t.id == id));
+        let next_idx = data.tabs.iter().position(|t| t.id == data.active);
+        self.tab_anim = match (data.animate, prev_idx, next_idx) {
+            (true, Some(p), Some(n)) if p != n => {
+                Some((Instant::now(), if n > p { 1.0 } else { -1.0 }))
+            }
+            _ => None,
+        };
+        self.last_tab = Some(data.active.clone());
         self.in_completed = data.active == "completed";
         if self.in_completed {
             self.arranging = false;
@@ -877,9 +925,14 @@ impl Feature for Cards {
 
     fn animating(&self) -> bool {
         let now = Instant::now();
-        self.anims
-            .values()
-            .any(|a| now.saturating_duration_since(a.start).as_secs_f32() < ANIM_SECS)
+        let tab_active = self
+            .tab_anim
+            .is_some_and(|(s, _)| now.saturating_duration_since(s).as_secs_f32() < TAB_ANIM_SECS);
+        tab_active
+            || self
+                .anims
+                .values()
+                .any(|a| now.saturating_duration_since(a.start).as_secs_f32() < ANIM_SECS)
     }
 
     fn start_arrange(&mut self) {
@@ -967,6 +1020,7 @@ impl Feature for Cards {
         let brush = &f.brush;
         let t = f.theme;
         let hovered = f.hovered();
+        let ht = f.hover_t.clamp(0.0, 1.0);
 
         self.in_completed = data.active == "completed";
         if self.in_completed {
@@ -1018,7 +1072,7 @@ impl Feature for Cards {
             );
             // SAFETY: dc and brush valid.
             unsafe {
-                brush.SetColor(&rgba(t.ink, if btn_hov { 0.85 } else { 1.0 }));
+                brush.SetColor(&rgba(t.ink, if btn_hov { 1.0 - 0.15 * ht } else { 1.0 }));
                 dc.FillRoundedRectangle(&rrect(sbx0, sby0, sbx1, sby1, 6.0), brush);
             }
             draw_text(
@@ -1043,12 +1097,53 @@ impl Feature for Cards {
             });
         }
 
+        let (tab_dx, tab_op) = if let Some((start, dir)) = self.tab_anim {
+            let raw = now.saturating_duration_since(start).as_secs_f32() / TAB_ANIM_SECS;
+            if !data.animate || arranging || self.drag.is_some() || raw >= 1.0 {
+                self.tab_anim = None;
+                (0.0, 1.0)
+            } else {
+                let p = view::ease_out_cubic(raw);
+                (dir * TAB_SLIDE_PX * (1.0 - p), p)
+            }
+        } else {
+            (0.0, 1.0)
+        };
+        let tab_layer_on = tab_op < 0.999;
+
         // SAFETY: balanced by PopAxisAlignedClip below.
         unsafe {
             dc.PushAxisAlignedClip(
                 &rect_f(feed_rect[0], feed_rect[1], feed_rect[2], feed_rect[3]),
                 D2D1_ANTIALIAS_MODE_ALIASED,
             );
+        }
+
+        let mut prev_xform = Matrix3x2::default();
+        if tab_layer_on {
+            // SAFETY: dc is active; params lives for the call and PopLayer balances below.
+            unsafe {
+                let params = D2D1_LAYER_PARAMETERS1 {
+                    contentBounds: rect_f(feed_rect[0], feed_rect[1], feed_rect[2], feed_rect[3]),
+                    maskTransform: Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 },
+                    opacity: tab_op,
+                    opacityBrush: ManuallyDrop::new(None),
+                    ..Default::default()
+                };
+                dc.PushLayer(&params, None);
+            }
+        }
+        if tab_dx != 0.0 {
+            // SAFETY: dc is active; balanced by SetTransform(&prev_xform) below.
+            unsafe {
+                dc.GetTransform(&mut prev_xform);
+                let shifted = Matrix3x2 {
+                    M31: prev_xform.M31 + tab_dx * prev_xform.M11,
+                    M32: prev_xform.M32 + tab_dx * prev_xform.M12,
+                    ..prev_xform
+                };
+                dc.SetTransform(&shifted);
+            }
         }
 
         let mut content_max_scroll = 0.0_f32;
@@ -1196,6 +1291,7 @@ impl Feature for Cards {
                 theme: t,
                 fmt: &fmt,
                 hovered,
+                hover_t: ht,
                 feed_rect,
                 arranging,
                 allow_drag,
@@ -1308,6 +1404,14 @@ impl Feature for Cards {
             unsafe { dc.PopLayer() };
             drop(ManuallyDrop::into_inner(mask));
         }
+        if tab_dx != 0.0 {
+            // SAFETY: restores transform saved before feed_res, even on early Err.
+            unsafe { dc.SetTransform(&prev_xform) };
+        }
+        if tab_layer_on {
+            // SAFETY: balances tab PushLayer above, even on early Err.
+            unsafe { dc.PopLayer() };
+        }
         // SAFETY: balances PushAxisAlignedClip above even on early Err.
         unsafe { dc.PopAxisAlignedClip() };
         feed_res?;
@@ -1323,6 +1427,19 @@ impl Feature for Cards {
         }
         for (kind, a, b, rect) in hits {
             f.hit(kind, a, b, rect);
+            let tip = match kind {
+                HIT_DELETE => Some("Hapus"),
+                HIT_SNOOZE => Some("Tunda"),
+                HIT_SUB_DELETE => Some("Hapus subtask"),
+                HIT_SIZE => Some("Ubah ukuran"),
+                HIT_CHECK => self.cards.get(a).map(|c| {
+                    if c.done { "Kembalikan" } else { "Tandai selesai" }
+                }),
+                _ => None,
+            };
+            if let Some(text) = tip {
+                f.tip(text);
+            }
         }
         Ok(())
     }

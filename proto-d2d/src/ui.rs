@@ -2,12 +2,15 @@
 use windows::core::Result;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext;
-use windows::Win32::Graphics::DirectWrite::IDWriteFactory;
+use windows::Win32::Graphics::DirectWrite::{
+    IDWriteFactory, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+    DWRITE_TEXT_ALIGNMENT_CENTER,
+};
 
 use crate::data::Shared;
-use crate::features::{self, Feature, Frame, Hit};
+use crate::features::{self, Face, Feature, Frame, Hit};
 use crate::fonts::Fonts;
-use crate::paint::{rgba, rrect};
+use crate::paint::{draw_text, measure_text, rect_f, rgba, rrect};
 use crate::theme::{DARK, LIGHT};
 
 pub const BOUNCE: f32 = 6.0;
@@ -59,6 +62,37 @@ pub fn hit_notch(x: i32, y: i32, scale: f32, panel_h: f32) -> bool {
     dx >= WIN_W - NOTCH_W && dx <= WIN_W && dy >= ny && dy <= ny + NOTCH_H
 }
 
+/// Tooltip of the hovered hit, above it (below when there is no room), inside the panel.
+fn draw_tooltip(f: &mut Frame) -> Result<()> {
+    let Some(hover) = f.hover else { return Ok(()) };
+    let Some(text) = f.tips.iter().find(|(h, _)| *h == hover).map(|t| t.1) else { return Ok(()) };
+    let Some(r) = f.hits.iter().rev().find(|(h, _)| *h == hover).map(|h| h.1) else { return Ok(()) };
+    let fmt = f.format(
+        Face::Body,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        10.0,
+        DWRITE_TEXT_ALIGNMENT_CENTER,
+        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+        false,
+        false,
+    )?;
+    let (_, tw, _) = measure_text(f.dw, &fmt, text, 240.0)?;
+    let (w, h) = (tw + 16.0, 22.0);
+    let x = ((r[0] + r[2] - w) * 0.5).min(f.x1 - w).max(f.x0);
+    let y = if r[1] - h - 4.0 >= PANEL_PAD { r[1] - h - 4.0 } else { r[3] + 4.0 };
+    let t = f.theme;
+    let rr = rrect(x, y, x + w, y + h, 8.0);
+    // SAFETY: dc and brush are valid inside BeginDraw/EndDraw.
+    unsafe {
+        f.brush.SetColor(&rgba(t.popover, 1.0));
+        f.dc.FillRoundedRectangle(&rr, &f.brush);
+        f.brush.SetColor(&rgba(t.hairline.0, t.hairline.1));
+        f.dc.DrawRoundedRectangle(&rr, &f.brush, 1.0, None);
+    }
+    draw_text(f.dc, &f.brush, &fmt, text, rect_f(x, y, x + w, y + h), rgba(t.ink, 1.0));
+    Ok(())
+}
+
 /// Draw one frame and return the clickable areas (later ones win).
 pub fn draw(
     dc: &ID2D1DeviceContext,
@@ -86,8 +120,10 @@ pub fn draw(
         top: PANEL_PAD,
         bottom: data.panel_h - PANEL_PAD,
         hover,
+        hover_t: data.hover_t,
         hits: Vec::new(),
         owner: 0,
+        tips: Vec::new(),
     };
     if !collapsed && !data.capture {
         // SAFETY: dc and brush valid.
@@ -101,6 +137,9 @@ pub fn draw(
             f.owner = i;
             feature.draw(&mut f, data)?;
         }
+    }
+    if data.tooltip {
+        draw_tooltip(&mut f)?;
     }
     Ok(f.hits)
 }

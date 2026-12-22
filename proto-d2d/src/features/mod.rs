@@ -10,15 +10,19 @@ use windows::Win32::Graphics::DirectWrite::{
 
 use crate::data::{Shared, TaskChange};
 use crate::paint;
+use crate::settings::Settings;
+use crate::snooze;
 use crate::theme::Theme;
 use see_core::models::CardLayout;
 
 mod capture;
 mod cards;
+mod ctxmenu;
 mod focus;
 mod header;
 mod notch;
 mod quickadd;
+mod settings;
 mod tabs;
 mod toast;
 
@@ -35,6 +39,9 @@ pub fn all() -> Vec<Box<dyn Feature>> {
         Box::new(notch::Notch::default()),
         // drawn only while `Shared::capture`
         Box::new(capture::Capture::default()),
+        // overlays last: they draw on top, and get keys and clicks first
+        Box::new(settings::SettingsPage::default()),
+        Box::new(ctxmenu::CtxMenu::default()),
     ]
 }
 
@@ -90,10 +97,32 @@ pub enum Action {
     Snooze { project_id: String, task_id: String },
     /// Show the context menu of a card.
     Menu(MenuRequest),
+    /// The user chose something in the card menu.
+    Picked(Box<MenuRequest>, Pick),
+    /// The user chose a date in the snooze menu (clock button of a card).
+    Snoozed { project_id: String, task_id: String, choice: snooze::Choice },
+    /// Show the settings page.
+    OpenSettings,
+    /// "system", "light" or "dark".
+    SetTheme(String),
+    SetSettings(Settings),
     /// Save the size of one card on one tab; `None` = back to automatic.
     SetLayout { tab: String, task_id: String, layout: Option<CardLayout> },
     /// Save the card order of the "Semua" tab (top-level task ids).
     SetOrder(Vec<String>),
+}
+
+/// An entry of the card menu.
+pub enum Pick {
+    ToggleDone,
+    Edit,
+    AddSubtask,
+    Snooze(snooze::Choice),
+    Copy,
+    Delete,
+    /// `None` = automatic.
+    Size(Option<(u8, u8)>),
+    Arrange,
 }
 
 /// A right-clicked card: what its menu needs to act.
@@ -161,11 +190,22 @@ pub struct Frame<'a> {
     /// Lowest free y; a feature pinned to the bottom moves it up.
     pub bottom: f32,
     pub hover: Option<Hit>,
+    /// 0 -> 1 during the 100 ms after `hover` changed: multiply hover highlights by it.
+    pub hover_t: f32,
     pub hits: Vec<(Hit, [f32; 4])>,
     pub owner: usize,
+    /// Tooltip text of hit areas; see `Frame::tip`.
+    pub tips: Vec<(Hit, &'static str)>,
 }
 
 impl Frame<'_> {
+    /// Give the hit registered last a tooltip.
+    pub fn tip(&mut self, text: &'static str) {
+        if let Some((hit, _)) = self.hits.last() {
+            self.tips.push((*hit, text));
+        }
+    }
+
     pub fn format(
         &self,
         face: Face,
@@ -228,6 +268,28 @@ pub trait Feature {
     fn animating(&self) -> bool {
         false
     }
+
+    /// Show the card menu with its top-left near (x, y), window DIPs.
+    fn open_menu(&mut self, _req: MenuRequest, _x: f32, _y: f32) {}
+
+    /// Show only the snooze choices for one task near (x, y).
+    fn open_snooze(&mut self, _project_id: String, _task_id: String, _x: f32, _y: f32) {}
+
+    /// Show the settings page.
+    fn open_settings(&mut self) {}
+
+    /// The feature that shows the card and snooze menus.
+    fn modal_host(&self) -> bool {
+        false
+    }
+
+    /// An overlay that needs the keyboard is open (menu, settings).
+    fn modal(&self) -> bool {
+        false
+    }
+
+    /// Close any overlay (panel closing or window deactivated).
+    fn dismiss(&mut self) {}
 
     /// Enter "Atur Tata Letak" mode.
     fn start_arrange(&mut self) {}

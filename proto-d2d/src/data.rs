@@ -4,6 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use see_core::models::{AppCache, CardLayout};
 
+use crate::settings::Settings;
+
 pub const COLOR_IDS: [&str; 6] = ["amber", "blue", "coral", "plum", "sage", "teal"];
 pub const COLOR_HEX: [u32; 6] = [0xf4d18c, 0xb7d4f6, 0xf3b9aa, 0xf4bdd3, 0xd9e3ac, 0xa7e3d6];
 const ALL_FILL: u32 = 0xd9e3ac;
@@ -45,8 +47,15 @@ pub struct Shared {
     pub panel_h: f32,
     /// The quick-capture bar is up instead of the panel.
     pub capture: bool,
-    /// Windows "Animation effects" is on.
+    /// Windows "Animation effects" is on (and not switched off in settings).
     pub animate: bool,
+    pub settings: Settings,
+    /// "system", "light" or "dark".
+    pub theme_mode: String,
+    /// The pointer rested long enough: draw the tooltip of the hovered hit.
+    pub tooltip: bool,
+    /// Progress of the hover fade-in, 0..1.
+    pub hover_t: f32,
     pub done_today: usize,
     pub open_count: usize,
     pub urgency: Urgency,
@@ -72,6 +81,10 @@ impl Shared {
             panel_h,
             capture: false,
             animate: true,
+            settings: Settings::default(),
+            theme_mode: "system".into(),
+            tooltip: false,
+            hover_t: 1.0,
             done_today: 0,
             open_count: 0,
             urgency: Urgency::None,

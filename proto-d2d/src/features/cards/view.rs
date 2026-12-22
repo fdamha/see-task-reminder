@@ -238,6 +238,40 @@ pub fn reorder_ids(ids: &[String], dragged_id: &str, target_id: &str) -> Vec<Str
     next
 }
 
+pub const SUB_ROW_GAP: f32 = 4.0;
+pub const SUB_MORE_H: f32 = 14.0;
+
+/// Returns `(shown, hidden)`: how many full subtask rows fit in `avail_h`,
+/// reserving one `more_h` line when not all fit.
+pub fn fit_subtasks(heights: &[f32], avail_h: f32, gap: f32, more_h: f32) -> (usize, usize) {
+    let total = heights.len();
+    if total == 0 {
+        return (0, 0);
+    }
+    let mut all_h = 0.0;
+    for (i, &h) in heights.iter().enumerate() {
+        if i > 0 {
+            all_h += gap;
+        }
+        all_h += h;
+    }
+    if all_h <= avail_h {
+        return (total, 0);
+    }
+    let mut used = 0.0;
+    let mut shown = 0;
+    for (i, &h) in heights.iter().enumerate() {
+        let row_end = if i == 0 { h } else { used + gap + h };
+        if row_end + gap + more_h <= avail_h {
+            used = row_end;
+            shown = i + 1;
+        } else {
+            break;
+        }
+    }
+    (shown, total - shown)
+}
+
 pub fn ease_out_cubic(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     let inv = 1.0 - t;
@@ -550,5 +584,22 @@ mod tests {
         assert!((mid[0] - 87.5).abs() < 1e-4);
         assert!(!rect_moved(a, [0.4, 10.0, 100.0, 50.0]));
         assert!(rect_moved(a, [0.6, 10.0, 100.0, 50.0]));
+    }
+
+    #[test]
+    fn fit_subtasks_cases() {
+        // 0 subtasks
+        assert_eq!(fit_subtasks(&[], 100.0, 4.0, 14.0), (0, 0));
+        assert_eq!(fit_subtasks(&[], 0.0, 4.0, 14.0), (0, 0));
+        // All fit (exact and generous)
+        assert_eq!(fit_subtasks(&[16.0, 16.0, 16.0], 56.0, 4.0, 14.0), (3, 0));
+        assert_eq!(fit_subtasks(&[16.0, 16.0], 80.0, 4.0, 14.0), (2, 0));
+        // Partial fit: reserves room for "+N lagi"
+        assert_eq!(fit_subtasks(&[16.0, 16.0, 16.0], 54.0, 4.0, 14.0), (2, 1));
+        assert_eq!(fit_subtasks(&[16.0, 16.0, 16.0], 40.0, 4.0, 14.0), (1, 2));
+        // None fit: room for only "+N lagi" or less
+        assert_eq!(fit_subtasks(&[16.0, 16.0], 14.0, 4.0, 14.0), (0, 2));
+        assert_eq!(fit_subtasks(&[16.0, 16.0], 30.0, 4.0, 14.0), (0, 2));
+        assert_eq!(fit_subtasks(&[16.0, 16.0], 10.0, 4.0, 14.0), (0, 2));
     }
 }

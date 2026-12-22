@@ -55,7 +55,7 @@ impl Feature for Toast {
         let hov = f.hovered().map(|h| h.0) == Some(HIT_UNDO);
         // SAFETY: f.dc and f.brush are valid.
         unsafe {
-            f.brush.SetColor(&rgba(t.canvas, if hov { 0.24 } else { 0.14 }));
+            f.brush.SetColor(&rgba(t.canvas, if hov { 0.14 + 0.10 * f.hover_t } else { 0.14 }));
             f.dc.FillRoundedRectangle(&rrect(btn_x0, btn_y0, btn_x1, btn_y1, 12.0), &f.brush);
         }
         draw_text(

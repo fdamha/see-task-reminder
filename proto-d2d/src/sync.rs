@@ -56,6 +56,7 @@ pub enum Cmd {
     /// Local UI state only (never sent to Google).
     SetLayout { tab: String, task_id: String, layout: Option<CardLayout> },
     SetOrder(Vec<String>),
+    SetTheme(String),
 }
 
 pub struct Update {
@@ -355,6 +356,13 @@ fn worker_loop(
                 if guard_old_app(&mut last_cache, &mut needs_login, &send) {
                     if let Ok(c) = storage::set_card_layout(tab, task_id, layout) {
                         last_cache = Some(c);
+                    }
+                }
+            }
+            Ok(Cmd::SetTheme(mode)) => {
+                if guard_old_app(&mut last_cache, &mut needs_login, &send) && storage::save_theme_mode(&mode).is_ok() {
+                    if let Some(c) = last_cache.as_mut() {
+                        c.theme_mode = mode;
                     }
                 }
             }

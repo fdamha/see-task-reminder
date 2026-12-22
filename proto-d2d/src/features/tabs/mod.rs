@@ -231,7 +231,7 @@ impl Feature for Tabs {
             let alpha = if is_active {
                 1.0
             } else if is_hov {
-                0.95
+                0.70 + 0.25 * f.hover_t
             } else {
                 0.70
             };
@@ -273,7 +273,7 @@ impl Feature for Tabs {
                     &tab_fmt,
                     &tab.title,
                     rect_f(tx0 + 6.0, ty0, tx1 - 6.0, ty1),
-                    rgba(t.on_card, alpha),
+                    rgba(t.on_card, 1.0),
                 );
                 f.hit(0, idx, 0, [tx0.max(x0), ty0, tx1.min(x0 + scroll_area_w), ty1]);
             }
@@ -304,7 +304,7 @@ impl Feature for Tabs {
             let alpha = if is_active {
                 1.0
             } else if is_hov {
-                0.95
+                0.70 + 0.25 * f.hover_t
             } else {
                 0.70
             };
@@ -328,6 +328,7 @@ impl Feature for Tabs {
                     14.0,
                 );
                 f.hit(0, ci, 0, [cx0, nav_top, x1, nav_bot]);
+                f.tip("Selesai");
             } else {
                 let ty0 = nav_bot - 6.0 - TAB_INACTIVE_H;
                 let ty1 = nav_bot - 6.0;
@@ -336,7 +337,7 @@ impl Feature for Tabs {
                 unsafe {
                     f.brush.SetColor(&fill);
                     f.dc.FillRoundedRectangle(&rr, &f.brush);
-                    f.brush.SetColor(&rgba(t.on_card, alpha));
+                    f.brush.SetColor(&rgba(t.on_card, 1.0));
                 }
                 icons::draw(
                     f.dc,
@@ -347,6 +348,7 @@ impl Feature for Tabs {
                     14.0,
                 );
                 f.hit(0, ci, 0, [cx0, ty0, x1, ty1]);
+                f.tip("Selesai");
             }
         }
         // SAFETY: balances the completed-tab clip above.

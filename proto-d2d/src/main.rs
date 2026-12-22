@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod anim;
+mod autostart;
 mod behavior;
 mod data;
 mod editor;
@@ -11,6 +12,7 @@ mod icons;
 mod menu;
 mod paint;
 mod parse;
+mod settings;
 mod snooze;
 mod sync;
 mod system;
@@ -25,7 +27,7 @@ use std::time::Instant;
 use behavior::{Behavior, ManualFocus, OpenReason};
 use data::{Shared, TaskChange};
 use see_core::models::CardLayout;
-use features::{Action, EditRequest, EditTarget, Feature, Hit};
+use features::{Action, EditRequest, EditTarget, Feature, Hit, Pick};
 use sync::Cmd;
 use windows::core::{w, Result};
 use windows::Win32::Foundation::{HWND, RECT};
@@ -313,15 +315,18 @@ fn main() -> Result<()> {
         system::signal_existing(window::CLASS, window::WM_OPEN);
         return Ok(());
     };
-    let mut place = window::placement();
+    let mut settings = settings::load();
+    let mut place = window::placement(settings.zoom as f32 / 100.0);
     let hwnd = window::create(&place)?;
     let mut gfx = gfx::Gfx::new(hwnd, place.w, place.h, place.scale)?;
     let mut value = 0.0;
     let mut data = Shared::new(place.panel_h);
     let mut list = features::all();
     let mut hover: Option<Hit> = None;
-    let mut theme_mode = String::from("system");
-    data.dark = is_dark(&theme_mode);
+    data.settings = settings;
+    data.dark = is_dark(&data.theme_mode);
+    // window that had the keyboard before a menu or the settings page
+    let mut modal_prev: Option<HWND> = None;
     let fonts = fonts::Fonts::load(&gfx.dw_factory());
     let mut hits: Vec<(Hit, [f32; 4])> = Vec::new();
     let mut pointer: Option<(i32, i32)> = None;
@@ -333,7 +338,7 @@ fn main() -> Result<()> {
     let mut dragging: Option<usize> = None;
     // window that had the keyboard before the capture bar
     let mut capture_prev = HWND::default();
-    data.animate = system::animations_enabled();
+    data.animate = system::animations_enabled() && data.settings.effects;
     // last text of the capture editor, to reopen it after a click on the bar
     let mut capture_text = String::new();
     let raw = hwnd.0 as isize;
@@ -341,10 +346,13 @@ fn main() -> Result<()> {
     let mut needs_login = false;
     let mut dirty = true;
     let mut settle = false;
+    let mut trim_after_draw = false;
+    let mut hover_since = Instant::now();
+    let mut faded: Option<(usize, usize)> = None;
     window::set_region(hwnd, &ui::region_rects(false, place.scale, data.panel_h));
     window::show(hwnd);
     let mut panel = Panel { hwnd, anim: anim::Anim::new(), behavior: Behavior::new(), prev_focus: None, tx: tx.clone() };
-    panel.anim.set_enabled(system::animations_enabled());
+    panel.anim.set_enabled(data.animate);
     // a taken hotkey is not fatal: notch and tray still work
     let _ = system::register_hotkey(hwnd);
     let _ = system::register_capture_hotkey(hwnd);
@@ -428,6 +436,10 @@ fn main() -> Result<()> {
                     }
                 }
                 window::Event::Click { x, y } => {
+                    // a click may change a feature's own state without asking for anything
+                    dirty = true;
+                    data.tooltip = false;
+                    window::tip_timer(hwnd, false);
                     if let Some((hit, r)) = hit_at(&hits, (x, y), value, place.scale) {
                         action = list[hit.owner].click(hit, r, &data);
                     }
@@ -456,13 +468,18 @@ fn main() -> Result<()> {
                 }
                 window::Event::RClick { .. } => {}
                 window::Event::Key(key) if panel.is_open() && value >= 1.0 => {
-                    if let Some(a) = list.iter_mut().find_map(|f| f.key(key, &data)) {
+                    if let Some(a) = list.iter_mut().rev().find_map(|f| f.key(key, &data)) {
                         action = a;
                         dirty = true;
                     }
                 }
                 window::Event::Key(_) => {}
                 window::Event::Undo => action = Some(Action::Undo),
+                window::Event::TipDue => {
+                    window::tip_timer(hwnd, false);
+                    data.tooltip = hover.is_some();
+                    dirty = true;
+                }
                 window::Event::DeleteDue => {
                     commit_pending(&mut pending, &mut data, hwnd, &tx);
                     dirty = true;
@@ -489,16 +506,24 @@ fn main() -> Result<()> {
                     dirty = true;
                 }
                 window::Event::Escape if data.capture => close_capture = true,
-                window::Event::Escape if panel.is_open() && list.iter_mut().any(|f| f.key(features::Key::Escape, &data).is_some()) => {
-                    dirty = true;
-                }
-                window::Event::Escape if panel.behavior.close_on_escape() => {
-                    panel.close(true);
-                    dirty = true;
+                window::Event::Escape if panel.is_open() => {
+                    if let Some(a) = list.iter_mut().rev().find_map(|f| f.key(features::Key::Escape, &data)) {
+                        action = a;
+                        dirty = true;
+                    } else if panel.behavior.close_on_escape() {
+                        panel.close(true);
+                        dirty = true;
+                    }
                 }
                 window::Event::Escape => {}
                 // a click on the tray icon is left to the tray handler, or it would reopen at once
                 window::Event::Deactivate if data.capture => close_capture = editing.is_none(),
+                // a menu or the settings page does not survive the window losing focus
+                window::Event::Deactivate if list.iter().any(|f| f.modal()) => {
+                    list.iter_mut().for_each(|f| f.dismiss());
+                    modal_prev = None;
+                    dirty = true;
+                }
                 window::Event::Deactivate
                     if panel.behavior.close_on_blur(editing.is_some() || list.iter().any(|f| f.holds_open())) && !system::taskbar_under_cursor() =>
                 {
@@ -539,15 +564,17 @@ fn main() -> Result<()> {
                     }
                 }
                 window::Event::Display => {
-                    data.animate = system::animations_enabled();
+                    data.animate = system::animations_enabled() && data.settings.effects;
                     panel.anim.set_enabled(data.animate);
                     finish_edit(&mut editing, &mut closing, &mut data, &mut list, true, false, hwnd, place.scale, &tx);
-                    place = window::placement();
+                    place = window::placement(settings.zoom as f32 / 100.0);
                     data.panel_h = place.panel_h;
                     window::place(hwnd, &place);
                     // one composition target per window: drop the old chain first
                     drop(gfx);
                     gfx = gfx::Gfx::new(hwnd, place.w, place.h, place.scale)?;
+                    paint::clear_cache();
+                    icons::clear_cache();
                     let open = panel.is_open() || panel.anim.is_running();
                     window::set_region(hwnd, &ui::region_rects(open, place.scale, data.panel_h));
                     dirty = true;
@@ -577,6 +604,7 @@ fn main() -> Result<()> {
                         Some(tray::TrayCmd::Sync) => {
                             let _ = tx.send(Cmd::Sync);
                         }
+                        Some(tray::TrayCmd::Autostart) => autostart::toggle(hwnd),
                         Some(tray::TrayCmd::Login) => {
                             let _ = tx.send(Cmd::Login);
                         }
@@ -594,19 +622,23 @@ fn main() -> Result<()> {
                     }
                 }
                 window::Event::HWheel { notches } => {
-                    dirty |= list.iter_mut().find_map(|f| f.wheel(0.0, notches, true)).unwrap_or(false);
+                    dirty |= list.iter_mut().rev().find_map(|f| f.wheel(0.0, notches, true)).unwrap_or(false);
                 }
                 window::Event::Move { x, y } => {
                     if let Some(owner) = dragging {
                         dirty |= list[owner].drag(x as f32 / place.scale, y as f32 / place.scale);
                     }
-                    if !data.capture && !panel.is_open() && value <= 0.0 {
+                    if data.settings.hover_open && !data.capture && !panel.is_open() && value <= 0.0 {
                         panel.behavior.hover_notch(Instant::now());
                         window::watch(hwnd, true);
                     }
                     pointer = Some((x, y));
                     let now = hit_at(&hits, (x, y), if data.capture { 1.0 } else { value }, place.scale).map(|h| h.0);
-                    dirty |= now != hover;
+                    if now != hover {
+                        dirty = true;
+                        data.tooltip = false;
+                        window::tip_timer(hwnd, now.is_some());
+                    }
                     hover = now;
                 }
                 window::Event::Leave => {
@@ -615,16 +647,18 @@ fn main() -> Result<()> {
                         window::watch(hwnd, false);
                     }
                     pointer = None;
+                    data.tooltip = false;
+                    window::tip_timer(hwnd, false);
                     dirty |= hover.take().is_some();
                 }
                 window::Event::Wheel { notches, y } => {
                     let y = y as f32 / place.scale;
-                    dirty |= list.iter_mut().find_map(|f| f.wheel(y, notches, false)).unwrap_or(false);
+                    dirty |= list.iter_mut().rev().find_map(|f| f.wheel(y, notches, false)).unwrap_or(false);
                 }
                 window::Event::Paint => {
-                    data.animate = system::animations_enabled();
+                    data.animate = system::animations_enabled() && data.settings.effects;
                     panel.anim.set_enabled(data.animate);
-                    data.dark = is_dark(&theme_mode);
+                    data.dark = is_dark(&data.theme_mode);
                     dirty = true;
                 }
                 // handled below
@@ -638,55 +672,103 @@ fn main() -> Result<()> {
 
             let mut snooze_choice: Option<(String, String, snooze::Choice)> = None;
             let mut restore_fg: Option<HWND> = None;
+            // where a menu opens: the last pointer position, in DIPs
+            let at = pointer.map_or((0.0, 0.0), |(x, y)| (x as f32 / place.scale, y as f32 / place.scale));
             let action = match action {
                 Some(Action::Menu(req)) => {
-                    let (pick, prev_fg) = menu::card(hwnd, req.done, req.add_subtask.is_some(), req.size);
+                    let mut req = Some(req);
+                    for f in &mut list {
+                        // only the menu overlay implements this
+                        if let Some(r) = req.take_if(|_| f.modal_host()) {
+                            f.open_menu(r, at.0, at.1);
+                        }
+                    }
+                    dirty = true;
+                    None
+                }
+                Some(Action::Snooze { project_id, task_id }) => {
+                    for f in list.iter_mut().filter(|f| f.modal_host()) {
+                        f.open_snooze(project_id.clone(), task_id.clone(), at.0, at.1);
+                    }
+                    dirty = true;
+                    None
+                }
+                Some(Action::Snoozed { project_id, task_id, choice }) => {
+                    snooze_choice = Some((project_id, task_id, choice));
+                    None
+                }
+                Some(Action::Picked(req, pick)) => {
+                    let req = *req;
                     match pick {
-                        Some(menu::Pick::ToggleDone) => Some(Action::SetDone {
+                        Pick::ToggleDone => Some(Action::SetDone {
                             project_id: req.project_id,
                             task_id: req.task_id,
                             done: !req.done,
                         }),
-                        Some(menu::Pick::Edit) => {
-                            restore_fg = Some(prev_fg);
+                        // the editor gives the keyboard back to whoever had it before the menu
+                        Pick::Edit => {
+                            restore_fg = modal_prev.take();
                             Some(Action::Edit(req.edit))
                         }
-                        Some(menu::Pick::AddSubtask) => {
-                            restore_fg = req.add_subtask.as_ref().map(|_| prev_fg);
+                        Pick::AddSubtask => {
+                            if req.add_subtask.is_some() {
+                                restore_fg = modal_prev.take();
+                            }
                             req.add_subtask.map(Action::Edit)
                         }
-                        Some(menu::Pick::Snooze(choice)) => {
+                        Pick::Snooze(choice) => {
                             snooze_choice = Some((req.project_id, req.task_id, choice));
                             None
                         }
-                        Some(menu::Pick::Copy) => {
+                        Pick::Copy => {
                             menu::copy(hwnd, &req.copy);
                             None
                         }
-                        Some(menu::Pick::Delete) => Some(Action::Delete {
-                            project_id: req.project_id,
-                            task_id: req.task_id,
-                        }),
-                        Some(menu::Pick::Size(size)) => Some(Action::SetLayout {
+                        Pick::Delete => Some(Action::Delete { project_id: req.project_id, task_id: req.task_id }),
+                        Pick::Size(size) => Some(Action::SetLayout {
                             tab: data.active.clone(),
                             task_id: req.task_id,
                             layout: size.map(|(col_span, row_span)| CardLayout { col_span, row_span }),
                         }),
-                        Some(menu::Pick::Arrange) => {
+                        Pick::Arrange => {
                             for f in &mut list {
                                 f.start_arrange();
                             }
                             dirty = true;
                             None
                         }
-                        None => None,
                     }
                 }
                 other => other,
             };
 
             match action {
-                None | Some(Action::Menu(_)) => {}
+                None
+                | Some(Action::Menu(_) | Action::Picked(..) | Action::Snooze { .. } | Action::Snoozed { .. }) => {}
+                Some(Action::OpenSettings) => {
+                    for f in &mut list {
+                        f.open_settings();
+                    }
+                    dirty = true;
+                }
+                Some(Action::SetTheme(mode)) => {
+                    data.theme_mode = mode.clone();
+                    data.dark = is_dark(&mode);
+                    dirty = true;
+                    let _ = tx.send(Cmd::SetTheme(mode));
+                }
+                Some(Action::SetSettings(new)) => {
+                    data.settings = new;
+                    settings::save(new);
+                    if new.zoom != settings.zoom {
+                        // same path as a DPI change: new geometry and graphics chain
+                        window::push_event(hwnd, window::Event::Display);
+                    }
+                    settings = new;
+                    data.animate = system::animations_enabled() && new.effects;
+                    panel.anim.set_enabled(data.animate);
+                    dirty = true;
+                }
                 Some(Action::Sync) => {
                     let _ = tx.send(if needs_login { Cmd::Login } else { Cmd::Sync });
                 }
@@ -789,11 +871,6 @@ fn main() -> Result<()> {
                         dirty = true;
                     }
                 }
-                Some(Action::Snooze { project_id, task_id }) => {
-                    if let Some(choice) = snooze::menu(hwnd) {
-                        snooze_choice = Some((project_id, task_id, choice));
-                    }
-                }
             }
 
             if let Some((project_id, task_id, choice)) = snooze_choice {
@@ -806,6 +883,15 @@ fn main() -> Result<()> {
                 dirty = true;
             }
 
+            let modal = list.iter().any(|f| f.modal());
+            if modal && modal_prev.is_none() {
+                modal_prev = Some(system::take_focus(hwnd));
+            } else if !modal {
+                if let Some(prev) = modal_prev.take() {
+                    system::restore_focus(hwnd, prev);
+                }
+            }
+
             if close_capture && data.capture {
                 finish_edit(&mut editing, &mut closing, &mut data, &mut list, false, false, hwnd, place.scale, &tx);
                 data.capture = false;
@@ -813,6 +899,7 @@ fn main() -> Result<()> {
                 hover = None;
                 window::set_region(hwnd, &ui::region_rects(false, place.scale, data.panel_h));
                 system::restore_focus(hwnd, capture_prev);
+                trim_after_draw = true;
                 dirty = true;
             }
         }
@@ -821,8 +908,8 @@ fn main() -> Result<()> {
         if editing.as_ref().is_none_or(|e| matches!(e.target, EditTarget::NewSubtask { .. })) {
             for update in rx.try_iter() {
                 if let Some(cache) = update.cache {
-                    theme_mode = cache.theme_mode.clone();
-                    data.dark = is_dark(&theme_mode);
+                    data.theme_mode = cache.theme_mode.clone();
+                    data.dark = is_dark(&data.theme_mode);
                     data.set_data(&cache, &today());
                     for f in &mut list {
                         f.data_changed(&data);
@@ -844,15 +931,32 @@ fn main() -> Result<()> {
             }
         }
 
+        if !panel.is_open() && list.iter().any(|f| f.modal()) {
+            list.iter_mut().for_each(|f| f.dismiss());
+            modal_prev = None;
+            dirty = true;
+        }
+
         // state the drawing depends on, whatever changed it
         let dim = panel.behavior.focus_active(Instant::now());
         let pinned = panel.behavior.pinned();
         dirty |= dim != data.dim || pinned != data.pinned;
         (data.dim, data.pinned) = (dim, pinned);
 
+        // hover highlights fade in over 100 ms
+        // per owner and item, so moving between the parts of one card does not restart it
+        let item = hover.map(|h| (h.owner, h.a));
+        if item != faded {
+            faded = item;
+            hover_since = Instant::now();
+        }
+        let hover_t = if data.animate && hover.is_some() { (hover_since.elapsed().as_secs_f32() / 0.1).min(1.0) } else { 1.0 };
+        let fading = hover_t < 1.0 || data.hover_t < 1.0;
+        data.hover_t = hover_t;
+
         // one more frame after a card animation ends, so it lands on the final spot
         let cards_moving = panel.is_open() && list.iter().any(|f| f.animating());
-        let animating = panel.anim.is_running() || cards_moving || settle;
+        let animating = panel.anim.is_running() || cards_moving || settle || fading;
         settle = cards_moving;
         if animating || dirty {
             gfx.wait_frame();
@@ -866,6 +970,8 @@ fn main() -> Result<()> {
                 // device lost: rebuild the whole chain and redraw
                 drop(gfx);
                 gfx = gfx::Gfx::new(hwnd, place.w, place.h, place.scale)?;
+                paint::clear_cache();
+                icons::clear_cache();
                 dirty = true;
                 continue;
             }
@@ -881,11 +987,15 @@ fn main() -> Result<()> {
                 window::set_region(hwnd, &ui::region_rects(false, place.scale, data.panel_h));
                 gfx.trim();
             }
+            if trim_after_draw {
+                trim_after_draw = false;
+                gfx.trim();
+            }
         }
 
         // SAFETY: msg is a valid MSG owned by this thread.
         unsafe {
-            if panel.anim.is_running() || dirty || settle {
+            if panel.anim.is_running() || dirty || settle || data.hover_t < 1.0 {
                 while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                     if msg.message == WM_QUIT {
                         return Ok(());
