@@ -347,7 +347,9 @@ impl QuickAdd {
 impl Feature for QuickAdd {
     fn draw(&mut self, f: &mut Frame, data: &Shared) -> Result<()> {
         let t = f.theme;
-        let top = f.bottom - BAR_H;
+        // room for the lines the draft editor has grown upward by
+        let extra = data.draft_extra.min(120.0); // a very long draft must not eat the feed
+        let top = f.bottom - BAR_H - extra;
         let bot = f.bottom;
         let (x0, x1) = (f.x0, f.x1);
         let hov = f.hovered();
@@ -409,7 +411,9 @@ impl Feature for QuickAdd {
         let in_x0 = x0 + BAR_PAD;
         let in_x1 = x1 - BAR_PAD;
         let in_y0 = top + BAR_PAD;
-        let in_y1 = in_y0 + INPUT_H;
+        let in_y1 = in_y0 + INPUT_H + extra;
+        // buttons, pills and the text stay on the bottom line
+        let row = in_y0 + extra;
         let in_rr = rrect(in_x0, in_y0, in_x1, in_y1, 8.0);
         // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
         unsafe {
@@ -425,7 +429,7 @@ impl Feature for QuickAdd {
 
         // Mode toggle button (Note / To-Do).
         let bx0 = in_x0 + INSET;
-        let by0 = in_y0 + INSET;
+        let by0 = row + INSET;
         let wash = wash_alpha(f, HIT_MODE);
         // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
         unsafe {
@@ -513,7 +517,7 @@ impl Feature for QuickAdd {
                 let icon_w = if chip.icon.is_some() { STAR_ICON_SZ + 3.0 } else { 0.0 };
                 desired.push((tw + icon_w + PILL_PAD_X * 2.0).min(chip.max_w));
             }
-            let py0 = in_y0 + INSET;
+            let py0 = row + INSET;
             for (chip, pw) in chips.iter().zip(fit_pills(&desired, active.starred)) {
                 if pw <= 0.0 {
                     continue;
@@ -545,7 +549,7 @@ impl Feature for QuickAdd {
                 &f.brush,
                 &pill_fmt,
                 &badge,
-                rect_f(bx, in_y0, text_end, in_y1),
+                rect_f(bx, row, text_end, in_y1),
                 rgba(t.on_card, HINT_ALPHA),
             );
             text_end = bx - GAP;
@@ -554,7 +558,7 @@ impl Feature for QuickAdd {
         let text_x0 = bx0 + BTN_SZ + GAP;
         let edit_x1 = (in_x1 - INSET - PILL_AREA - GAP).max(text_x0 + 8.0);
         // one text line, centred: the editor draws from the top of this rect
-        self.text_rect = [text_x0, in_y0 + 6.0, edit_x1, in_y1 - 6.0];
+        self.text_rect = [text_x0, row + 6.0, edit_x1, in_y1 - 6.0];
         let first_line = self.draft.split('\n').next().unwrap_or("");
         let empty = first_line.is_empty() && extra_lines == 0;
         let (display_text, alpha) = if empty {
@@ -570,7 +574,7 @@ impl Feature for QuickAdd {
             &f.brush,
             &input_fmt,
             display_text,
-            rect_f(text_x0, in_y0, display_x1.max(text_x0), in_y1),
+            rect_f(text_x0, row, display_x1.max(text_x0), in_y1),
             rgba(t.on_card, alpha),
         );
         Ok(())
@@ -695,7 +699,7 @@ impl Feature for QuickAdd {
             Some(Action::Add(NewTask {
                 project_id,
                 title,
-                notes: None,
+                notes: Some(clamp_chars(&parsed.notes, MAX_NOTES_LEN)).filter(|n| !n.is_empty()),
                 due,
                 subtasks: parsed.subtasks,
                 raw: normalized,

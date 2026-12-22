@@ -93,6 +93,8 @@ pub struct Shared {
     pub settled: Vec<String>,
     /// The quick-add text box is open, so an empty report does not mean the user left it.
     pub drafting: bool,
+    /// DIPs the draft editor has grown beyond one line.
+    pub draft_extra: f32,
     /// Local check/snooze edits waiting for the worker to confirm, with expiry.
     pending_done: HashMap<String, (bool, Instant)>,
     pending_due: HashMap<String, (Option<String>, Instant)>,
@@ -135,6 +137,7 @@ impl Shared {
             added: 0,
             settled: Vec::new(),
             drafting: false,
+            draft_extra: 0.0,
             pending_done: HashMap::new(),
             pending_due: HashMap::new(),
         }

@@ -198,6 +198,7 @@ pub struct ParsedNote {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParsedTodo {
     pub title: String,
+    pub notes: String,
     pub subtasks: Vec<String>,
 }
 
@@ -344,16 +345,7 @@ pub fn parse_note_quick_add(raw: &str) -> ParsedNote {
     let lines: Vec<&str> = trimmed.lines().collect();
     if lines.len() > 1 {
         let title = lines[0].trim().to_owned();
-        let mut note_lines = Vec::new();
-        let mut subtasks = Vec::new();
-        for &line in &lines[1..] {
-            if let Some(item) = strip_note_bullet(line.trim()) {
-                subtasks.push(item.to_owned());
-            } else {
-                note_lines.push(line);
-            }
-        }
-        let rest = note_lines.join("\n").trim().to_owned();
+        let (rest, subtasks) = split_body(&lines[1..]);
         let notes = if !rest.is_empty() {
             rest
         } else if !subtasks.is_empty() {
@@ -368,22 +360,23 @@ pub fn parse_note_quick_add(raw: &str) -> ParsedNote {
 }
 
 pub fn parse_todo_quick_add(raw: &str) -> ParsedTodo {
-    let lines: Vec<&str> = raw.split('\n').map(str::trim).filter(|l| !l.is_empty()).collect();
-    if lines.is_empty() {
-        return ParsedTodo { title: String::new(), subtasks: Vec::new() };
+    let lines: Vec<&str> = raw.trim().lines().collect();
+    let title = lines.first().map_or("", |l| l.trim()).to_owned();
+    let (notes, subtasks) = split_body(lines.get(1..).unwrap_or_default());
+    ParsedTodo { title, notes, subtasks }
+}
+
+/// Lines under the title: "- x" / "* x" are subtasks, the rest are notes.
+fn split_body(lines: &[&str]) -> (String, Vec<String>) {
+    let mut notes = Vec::new();
+    let mut subtasks = Vec::new();
+    for &line in lines {
+        match strip_note_bullet(line.trim()) {
+            Some(item) => subtasks.push(item.to_owned()),
+            None => notes.push(line),
+        }
     }
-    let title = lines[0].to_owned();
-    let subtasks = lines[1..]
-        .iter()
-        .filter_map(|line| {
-            let s = match line.strip_prefix('-').or_else(|| line.strip_prefix('*')) {
-                Some(rest) if rest.is_empty() || rest.starts_with(char::is_whitespace) => rest.trim(),
-                _ => line,
-            };
-            (!s.is_empty()).then(|| s.to_owned())
-        })
-        .collect();
-    ParsedTodo { title, subtasks }
+    (notes.join("\n").trim().to_owned(), subtasks)
 }
 
 #[cfg(test)]
@@ -469,9 +462,14 @@ mod tests {
 
     #[test]
     fn todo_with_subtasks() {
-        let t = parse_todo_quick_add("Rilis v1\n\n- Build\n* Test\n-\nDeploy\n");
+        let t = parse_todo_quick_add("Rilis v1\n\n- Build\n* Test\nDeploy\n");
         assert_eq!(t.title, "Rilis v1");
-        assert_eq!(t.subtasks, vec!["Build", "Test", "Deploy"]);
+        assert_eq!(t.notes, "Deploy");
+        assert_eq!(t.subtasks, vec!["Build", "Test"]);
+
+        let t = parse_todo_quick_add("Listrik\nCoba dari mas dedy");
+        assert_eq!((t.title.as_str(), t.notes.as_str()), ("Listrik", "Coba dari mas dedy"));
+        assert!(t.subtasks.is_empty());
     }
 
     #[test]

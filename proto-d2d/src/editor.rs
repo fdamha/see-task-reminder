@@ -253,6 +253,13 @@ impl Editor {
         self.state.done.set(true);
     }
 
+    /// Pixels the box stands taller than the one line it opened on.
+    pub fn grown(&self) -> i32 {
+        // SAFETY: self.edit is a valid child window on this thread.
+        let lines = unsafe { SendMessageW(self.edit, EM_GETLINECOUNT, None, None) }.0.max(1) as i32;
+        (lines * self.state.line_h - self.state.min_h).max(0)
+    }
+
     pub fn set_suggesting(&self, on: bool) {
         self.state.suggesting.set(on);
     }

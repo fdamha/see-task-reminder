@@ -269,6 +269,7 @@ impl App {
             window::Event::EditChanged => {
                 if let Some(e) = self.editing.as_ref().filter(|e| matches!(e.target, EditTarget::Draft)) {
                     draft(&e.editor.text(), false, &mut self.data, &mut self.list, &self.tx);
+                    self.data.draft_extra = e.editor.grown() as f32 / self.place.scale;
                     self.dirty = true;
                 }
                 if let Some(e) = self.editing.as_ref().filter(|e| matches!(e.target, EditTarget::Capture)) {
@@ -907,6 +908,7 @@ impl App {
         // boxes that reopen after Enter keep their place
         let next_box = (is_subtask || matches!(target, EditTarget::Draft)).then_some(SubtaskEditor { rect, color, display, size, floor: self.place.y + to_px(self.data.panel_y + self.data.panel_h) });
         self.data.drafting = matches!(target, EditTarget::Draft);
+        self.data.draft_extra = if self.data.drafting { editor.grown() as f32 / self.place.scale } else { 0.0 };
         self.editing = Some(Editing { editor, target, old: text, next_box });
         Ok(())
     }

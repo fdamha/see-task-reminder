@@ -172,6 +172,7 @@ fn finish_edit(
     e.editor.retire();
     *closing = Some(e.editor);
     data.drafting = false;
+    data.draft_extra = 0.0;
     match e.target {
         // the draft is kept whatever closed the editor; only Enter sends it
         EditTarget::Draft => {
