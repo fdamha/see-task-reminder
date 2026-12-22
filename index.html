@@ -1,8 +1,102 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>See</title><link rel="icon" href="logo.png"><style>body{font:16px/1.6 system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem;color:#1c1c1c;background:#fff}h1{line-height:1.2}@media(prefers-color-scheme:dark){body{color:#e8e8e8;background:#1b1b1b}a{color:#8ab4f8}}</style></head><body>
-<img src="logo.png" width="96" height="96" alt="See logo">
-<h1>See</h1>
-<p>See is a task reminder for Windows. It sits at the edge of your screen and shows your Google Tasks next to your upcoming Google Calendar events.</p>
-<ul><li>Add, edit, complete, move and delete tasks and task lists in Google Tasks.</li><li>View your Google Calendar events (read only).</li></ul>
-<p><a href="https://github.com/fdamha/see-task-reminder/releases/latest">Download</a> · <a href="https://github.com/fdamha/see-task-reminder">Source code</a> · <a href="privacy.html">Privacy policy</a></p>
-</body></html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>See: pengingat tugas di tepi layar Windows</title>
+<meta name="description" content="See is a task reminder for Windows that keeps your Google Tasks at the edge of the screen.">
+<link rel="icon" href="logo.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top"><a class="brand" href="./"><img src="logo.png" width="38" height="38" alt="">See</a><nav aria-label="Utama"><a href="privacy.html">Privasi</a><a href="#about" lang="en">English</a></nav></header>
+<main>
+<section class="hero">
+<div class="say">
+<h1>Kerjakan satu tugas. Yang lain jangan sampai lupa.</h1>
+<p>See nempel di tepi kanan layar Windows dan menampilkan Google Tasks kamu. Lagi buka aplikasi apa pun, tugas lain tinggal dilirik.</p>
+<div class="acts"><a class="btn" href="https://github.com/fdamha/see-task-reminder/releases/latest">Unduh See untuk Windows</a><a href="#pakai">Lihat cara pakainya</a></div>
+</div>
+<div class="shot"><picture><source srcset="img/panel-terang.webp" media="(prefers-color-scheme:dark)"><img src="img/panel-gelap.webp" width="368" height="690" alt="Tangkapan layar panel See: tab kategori, kartu tugas berwarna dengan tanggal, dan kolom tambah tugas di bawah" fetchpriority="high"></picture></div>
+</section>
+
+<section class="story">
+<div>
+<h2>Aku mau bikin aplikasi ini, padahal aku nggak ngerti bikin aplikasi.</h2>
+<p>Jadi See ini full vibe coding. Aku cerita maunya apa, AI yang nulis kodenya, terus aku cobain hasilnya.</p>
+<p>Yang mau kuberesin sederhana: kalau lagi asyik ngerjain satu tugas, tugas yang lain gampang banget lupa. Kalau kamu juga begitu, taruh semuanya di See, lalu balik kerja. Menurutku ini penting banget buat kamu.</p>
+</div>
+<img src="img/logo-besar.webp" width="256" height="256" alt="Logo See: balok kuning, biru, dan oranye yang bertumpuk membentuk huruf S" loading="lazy">
+</section>
+
+<section class="edge" id="pakai">
+<div class="txt">
+<h2>Kalau ditutup, tinggal segini</h2>
+<p>Namanya notch. Isinya cuma jumlah tugas yang belum selesai, dan warna angkanya berubah kalau ada yang mendesak.</p>
+<p>Klik untuk membuka panel, atau tekan <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>Y</kbd> dari aplikasi mana pun. Mau cukup arahkan kursor buat ngintip? Nyalakan pilihan Arahkan di Pengaturan.</p>
+</div>
+<div class="notches">
+<figure><figcaption>Kuning: ada tugas untuk hari ini</figcaption><img src="img/notch-hari-ini.webp" width="22" height="142" alt="Notch See dengan angka 07 berwarna kuning" loading="lazy"></figure>
+<figure><figcaption>Merah: ada yang sudah terlewat</figcaption><img src="img/notch-terlewat.webp" width="22" height="142" alt="Notch See dengan angka 07 berwarna merah" loading="lazy"></figure>
+</div>
+</section>
+
+<section class="quick">
+<h2>Tiba-tiba ingat sesuatu? Catat, lalu lanjut kerja.</h2>
+<picture><source srcset="img/catat-cepat-gelap.webp" media="(prefers-color-scheme:dark)"><img src="img/catat-cepat-terang.webp" width="368" height="88" alt="Bar catat cepat berisi teks Telepon bengkel besok #rumah, dengan label Besok 23 Des dan Rumah" class="bar" loading="lazy"></picture>
+<dl>
+<dt><kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>N</kbd></dt><dd>memunculkan bar ini. Teks pendek yang baru kamu salin langsung terisi.</dd>
+<dt>besok</dt><dd>jadi tanggal. Bisa juga <b>senin</b>, <b>tgl 5</b>, atau <b>+3</b>.</dd>
+<dt>#rumah</dt><dd>memilih kategorinya, yaitu daftar di Google Tasks kamu.</dd>
+<dt><kbd>Enter</kbd></dt><dd>menyimpan ke Google Tasks. <kbd>Esc</kbd> kalau batal.</dd>
+</dl>
+</section>
+
+<section class="cards">
+<h2>Semua urusan tugas, tanpa pindah jendela</h2>
+<div class="col">
+<figure><picture><source srcset="img/cari-gelap.webp" media="(prefers-color-scheme:dark)"><img src="img/cari-terang.webp" width="368" height="140" alt="Kotak pencarian See menemukan tugas Kirim revisi denah ke klien" class="s1" loading="lazy"></picture>
+<figcaption><h3>Cari dengan <kbd>Ctrl</kbd> <kbd>K</kbd></h3><p>Ketik sepotong kata, See mencari di judul dan catatannya.</p></figcaption></figure>
+<figure><picture><source srcset="img/tanggal-gelap.webp" media="(prefers-color-scheme:dark)"><img src="img/tanggal-terang.webp" width="243" height="264" alt="Pilihan tanggal: Hari ini, Besok, Senin, tambah satu minggu, dan kalender Desember 2026" class="s2" loading="lazy"></picture>
+<figcaption><h3>Ganti tanggal</h3><p>Pakai tombol Besok atau Senin, atau pilih sendiri di kalender kecilnya.</p></figcaption></figure>
+</div>
+<div class="col">
+<figure><picture><source srcset="img/menu-gelap.webp" media="(prefers-color-scheme:dark)"><img src="img/menu-terang.webp" width="250" height="350" alt="Menu klik kanan kartu: Tandai Selesai, Edit, Tambah Subtask, Snooze, Salin Teks, Hapus, dan Ukuran Kotak" class="s3" loading="lazy"></picture>
+<figcaption><h3>Klik kanan kartunya</h3><p>Edit, tambah subtask, tunda, atau ubah ukuran kartu dari satu menu.</p></figcaption></figure>
+<figure><picture><source srcset="img/selesai-gelap.webp" media="(prefers-color-scheme:dark)"><img src="img/selesai-terang.webp" width="368" height="190" alt="Pemberitahuan Selesai: Bayar listrik, dengan tombol Urungkan" class="s1" loading="lazy"></picture>
+<figcaption><h3>Salah centang masih aman</h3><p>Tombol Urungkan muncul beberapa detik setelah tugas dicentang atau dihapus.</p></figcaption></figure>
+</div>
+</section>
+
+<section class="look">
+<div class="txt">
+<h2>Terang, gelap, atau ikut Windows</h2>
+<p>Ukuran panel bisa 100, 115, atau 130 persen. Tiap kategori punya warnanya sendiri, dan tugas paling penting bisa kamu sematkan ke Fokus hari ini, maksimal tiga.</p>
+</div>
+<div class="pair"><img src="img/kategori-terang.webp" width="368" height="497" alt="Panel See tema terang, kategori Kerja" loading="lazy"><img src="img/pengaturan-gelap.webp" width="368" height="531" alt="Halaman Pengaturan See tema gelap: tema, cara buka panel, efek animasi, ukuran tampilan, dan daftar pintasan" loading="lazy"></div>
+</section>
+
+<section class="data">
+<h2>Aku nggak bisa lihat tugas kamu</h2>
+<p>See nggak punya server. Data kamu cuma bolak-balik antara Google dan komputermu, buat ditampilkan ke kamu. Aku yang bikin aplikasinya pun nggak punya jalan buat ngintip.</p>
+<p>Satu lagi biar nggak kaget: waktu login, Google juga minta izin baca Calendar. See belum membaca atau menampilkan data kalendermu.</p>
+<p><a href="privacy.html">Baca kebijakan privasinya</a>, bahasanya santai kok.</p>
+</section>
+
+<section class="about" id="about" lang="en">
+<h2>About See</h2>
+<div>
+<p>See is a task reminder app for Windows. It sits at the right edge of the screen and shows your Google Tasks, so other tasks stay in sight while you work on one.</p>
+<p>See asks for access to your Google account to:</p>
+<ul>
+<li>read, create, edit, complete, move and delete your tasks and task lists in Google Tasks;</li>
+<li>read your Google Calendar (read only). The app asks for this permission but does not read or show calendar data yet.</li>
+</ul>
+<p>See has no server. Your data moves only between your computer and Google. The developer cannot see it. Read the <a href="privacy.html#english">privacy policy in English</a>.</p>
+<p>The screenshots on this page are of the real app, filled with sample data.</p>
+</div>
+</section>
+</main>
+<footer><a href="./">Beranda</a><a href="privacy.html">Kebijakan privasi</a><a href="https://github.com/fdamha/see-task-reminder">Kode sumber</a><a href="https://github.com/fdamha/see-task-reminder/issues">Lapor masalah</a></footer>
+</body>
+</html>
