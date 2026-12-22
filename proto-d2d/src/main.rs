@@ -414,7 +414,6 @@ fn main() -> Result<()> {
         dragging: None,
         pending: None,
         closing: None,
-        blur_is_ours: None,
         editing: None,
         pointer: None,
         hits: Vec::new(),

@@ -273,6 +273,7 @@ impl Drop for Editor {
                 let _ = DeleteObject(self.font.into());
             }
             if was_fg && !self.prev_fg.is_invalid() && self.prev_fg != self.popup {
+                crate::system::handing_back();
                 let _ = SetForegroundWindow(self.prev_fg);
             }
         }

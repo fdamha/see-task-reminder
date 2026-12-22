@@ -28,7 +28,6 @@ pub(crate) struct App {
     pub dragging: Option<usize>,
     pub pending: Option<Pending>,
     pub closing: Option<editor::Editor>,
-    pub blur_is_ours: Option<Instant>,
     /// open editor and the row it edits
     pub editing: Option<Editing>,
     pub pointer: Option<(i32, i32)>,
@@ -114,12 +113,7 @@ impl App {
             if let Some(t) = typed {
                 self.capture_text = t;
             }
-            let ended = self.finish_edit(true, false);
-            self.dirty |= ended;
-            // the box hands focus back to the other app; that is not the user leaving the panel
-            if ended && matches!(event, window::Event::Click { .. } | window::Event::Wheel { .. }) {
-                self.blur_is_ours = Some(Instant::now());
-            }
+            self.dirty |= self.finish_edit(true, false);
         }
         // what a click or key asked for, carried out after the match
         let mut action: Option<Action> = None;
@@ -216,7 +210,7 @@ impl App {
             window::Event::Escape => {}
             // a click on the tray icon is left to the tray handler, or it would reopen at once
             window::Event::Deactivate if self.data.capture => close_capture = self.editing.is_none(),
-            window::Event::Deactivate if self.blur_is_ours.take().is_some_and(|t| t.elapsed() < Duration::from_millis(500)) => {}
+            window::Event::Deactivate if system::blur_is_ours() => {}
             // a menu or the settings page does not survive the window losing focus
             window::Event::Deactivate if self.list.iter().any(|f| f.modal()) => {
                 self.list.iter_mut().for_each(|f| f.dismiss());
@@ -824,9 +818,7 @@ impl App {
                 }
                 if let Some(raw) = update.rejected {
                     // the open box would overwrite the returned text
-                    if self.finish_edit(false, false) {
-                        self.blur_is_ours = Some(Instant::now());
-                    }
+                    self.finish_edit(false, false);
                     self.data.drop_pending();
                     data_changed(&self.data, &mut self.list);
                     for f in &mut self.list {
