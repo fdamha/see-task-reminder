@@ -120,10 +120,15 @@ fn data_changed(data: &Shared, list: &mut [Box<dyn Feature>]) {
 }
 
 /// Hand the draft text to quick-add; on submit it asks for a new task.
-fn draft(text: &str, submit: bool, data: &Shared, list: &mut [Box<dyn Feature>], tx: &Sender<Cmd>) -> bool {
+fn draft(text: &str, submit: bool, data: &mut Shared, list: &mut [Box<dyn Feature>], tx: &Sender<Cmd>) -> bool {
     let mut sent = false;
-    for f in list.iter_mut().filter(|f| !f.capture()) {
-        if let Some(Action::Add(task)) = f.draft(text, submit, data) {
+    for i in 0..list.len() {
+        if list[i].capture() {
+            continue;
+        }
+        if let Some(Action::Add(task)) = list[i].draft(text, submit, data) {
+            data.add_pending(&task);
+            data_changed(data, list);
             let _ = tx.send(Cmd::Create(task));
             sent = true;
         }

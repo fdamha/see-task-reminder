@@ -226,6 +226,8 @@ pub struct Cards {
     cards: Vec<Card>,
     scroll: Smooth,
     max_scroll: f32,
+    /// A just-typed card to scroll to once it has a place.
+    reveal: Option<String>,
     feed: [f32; 4],
     selected: Option<String>,
     /// Card rects in content coords (y = 0 at top of scroll content), indexed like `cards`.
@@ -1294,7 +1296,10 @@ impl Feature for Cards {
             if self.animate {
                 let now = Instant::now();
                 for c in &self.cards {
-                    if !self.seen_ids.contains(&c.id) {
+                    if !self.seen_ids.contains(&c.id) && !data.settled.contains(&c.id) {
+                        if c.id.starts_with("tmp-add-") {
+                            self.reveal = Some(c.id.clone());
+                        }
                         self.enter_anims.insert(
                             c.id.clone(),
                             EnterAnim {
@@ -2312,6 +2317,14 @@ impl Feature for Cards {
         self.prev_rects.retain(|id, _| live_ids.contains(id.as_str()));
         self.skip_anim = false;
         self.max_scroll = content_max_scroll;
+        if let Some(id) = self.reveal.take() {
+            if let Some(r) = self.cards.iter().position(|c| c.id == id).and_then(|i| card_rects.get(i)) {
+                let view_h = self.feed[3] - self.feed[1];
+                if r[1] < self.scroll.pos || r[3] > self.scroll.pos + view_h {
+                    self.scroll.to((r[1] - FEED_PAD_TOP).clamp(0.0, content_max_scroll));
+                }
+            }
+        }
         if self.scroll.target() > content_max_scroll {
             self.scroll.to(content_max_scroll);
         }
