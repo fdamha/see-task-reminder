@@ -381,7 +381,7 @@ fn days_until_auto_delete(completed_at: Option<&str>, today: &str) -> Option<u32
     if raw.len() < 10 {
         return None;
     }
-    let (cy, cm, cd) = parse_ymd(&raw[..10])?;
+    let (cy, cm, cd) = parse_ymd(raw.get(..10)?)?;
     let (ty, tm, td) = parse_ymd(today)?;
     let elapsed = (ymd_to_days(ty, tm, td) - ymd_to_days(cy, cm, cd)).max(0);
     Some((7 - elapsed).max(1) as u32)

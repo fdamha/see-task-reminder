@@ -674,6 +674,7 @@ pub fn cancel_offline_create_in_dir(
     let _guard = CACHE_WRITE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _file_lock = acquire_file_lock(dir, CACHE_LOCK_FILE_NAME)?;
     let mut cache = load_cache_from_dir(dir)?;
     let removed_queue = remove_pending_offline_create(&mut cache.offline_queue, task_id);
     let removed_failed = remove_failed_offline_create(&mut cache.failed_ops, task_id);
