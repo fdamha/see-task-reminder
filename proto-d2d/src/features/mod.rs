@@ -1,6 +1,8 @@
 //! Feature registry and contract. One feature = one folder here + one line in `all()`.
 //! Features never call each other: they read `Shared` and talk back through `Action`.
 
+use std::time::Instant;
+
 use windows::core::{Interface, Result};
 use windows::Win32::Graphics::Direct2D::{ID2D1DeviceContext, ID2D1SolidColorBrush};
 use windows::Win32::Graphics::DirectWrite::{
@@ -305,6 +307,11 @@ pub trait Feature {
     /// True while frames are still needed (an animation is running). Must end.
     fn animating(&self) -> bool {
         false
+    }
+
+    /// When something drawn still (no frames) next has to disappear.
+    fn expires(&self) -> Option<Instant> {
+        None
     }
 
     /// Panel height (DIPs) that would fit this feature's content, as of the last draw.

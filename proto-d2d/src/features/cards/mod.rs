@@ -6,7 +6,7 @@ mod view;
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::mem::ManuallyDrop;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows::core::{Interface, Result};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D1_GRADIENT_STOP};
@@ -1483,11 +1483,10 @@ impl Feature for Cards {
             && self
                 .skeleton_since
                 .is_some_and(|s| now.saturating_duration_since(s).as_secs_f32() < SKELETON_MAX_SECS);
-        // `draw` drops expired rings, clear confirmation and parent chip, so these end
+        // `draw` drops expired rings, so these end; a still question or chip waits for `expires`
         self.scroll.moving()
             || !self.rings.is_empty()
-            || self.confirm_clear.is_some()
-            || self.prompt_parent.is_some()
+            || (self.animate && self.prompt_parent.as_ref().is_some_and(|(_, s)| now.saturating_duration_since(*s).as_secs_f32() < CHIP_FADE_SECS))
             || all_done_active
             || ring_pop_active
             || skeleton_active
@@ -1498,6 +1497,14 @@ impl Feature for Cards {
                 .anims
                 .values()
                 .any(|a| now.saturating_duration_since(a.start).as_secs_f32() < ANIM_SECS)
+    }
+
+    fn expires(&self) -> Option<Instant> {
+        let now = Instant::now();
+        let confirm = self.confirm_clear.map(|s| s + Duration::from_secs_f32(CONFIRM_SECS));
+        let chip = self.prompt_parent.as_ref().map(|(_, s)| *s + Duration::from_secs_f32(CHIP_SHOW_SECS));
+        // past ones are gone at the next draw; reporting them would re-arm the timer forever
+        confirm.into_iter().chain(chip).filter(|&at| at > now).min()
     }
 
     fn start_arrange(&mut self) {

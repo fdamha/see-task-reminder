@@ -182,10 +182,14 @@ fn finish_edit(
             }
         }
         EditTarget::Capture => {
-            for f in list.iter_mut().filter(|f| f.capture()) {
-                if let Some(Action::Add(task)) = f.draft(&text, commit && enter, data) {
-                    let _ = tx.send(Cmd::Create(task));
-                }
+            let sent = list.iter_mut().filter(|f| f.capture()).find_map(|f| match f.draft(&text, commit && enter, data) {
+                Some(Action::Add(task)) => Some(task),
+                _ => None,
+            });
+            if let Some(task) = sent {
+                data.add_pending(&task);
+                data_changed(data, list);
+                let _ = tx.send(Cmd::Create(task));
             }
         }
         EditTarget::Title { project_id, task_id } => {
@@ -258,6 +262,7 @@ struct Panel {
     /// Foreground window to give the keyboard back to.
     prev_focus: Option<HWND>,
     tx: Sender<Cmd>,
+    needs_login: bool,
 }
 
 impl Panel {
@@ -388,7 +393,7 @@ fn main() -> Result<()> {
     height.reset(data.panel_h);
     window::set_region(hwnd, &ui::region_rects(false, place.scale, 0.0, data.win_h));
     window::show(hwnd);
-    let mut panel = Panel { hwnd, anim: anim::Anim::new(), behavior: Behavior::new(), prev_focus: None, tx: tx.clone() };
+    let mut panel = Panel { hwnd, anim: anim::Anim::new(), behavior: Behavior::new(), prev_focus: None, tx: tx.clone(), needs_login: false };
     panel.anim.set_enabled(data.animate);
     // a taken hotkey is not fatal: notch and tray still work
     let _ = system::register_hotkey(hwnd);
@@ -411,7 +416,6 @@ fn main() -> Result<()> {
         hover_since: Instant::now(),
         settle: false,
         dirty: true,
-        needs_login: false,
         capture_text: String::new(),
         capture_prev: HWND::default(),
         pressed: None,

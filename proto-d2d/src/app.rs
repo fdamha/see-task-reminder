@@ -18,7 +18,6 @@ pub(crate) struct App {
     pub hover_since: Instant,
     pub settle: bool,
     pub dirty: bool,
-    pub needs_login: bool,
     /// last text of the capture editor, to reopen it after a click on the bar
     pub capture_text: String,
     /// window that had the keyboard before the capture bar
@@ -218,6 +217,7 @@ impl App {
                 self.data.tooltip = self.hover.is_some();
                 self.dirty = true;
             }
+            window::Event::Expired => self.dirty = true,
             window::Event::DeleteDue => {
                 window::undo_timer(self.hwnd, None);
                 self.commit_pending();
@@ -263,7 +263,8 @@ impl App {
             window::Event::Deactivate if self.list.iter().any(|f| f.modal()) => {
                 self.list.iter_mut().for_each(|f| f.dismiss());
                 self.modal_prev = None;
-                if self.panel.behavior.close_on_blur(self.editing.is_some()) && !system::taskbar_under_cursor() {
+                // asked after dismiss: only what outlives the overlay (arrange mode) still holds
+                if self.panel.behavior.close_on_blur(self.editing.is_some() || self.list.iter().any(|f| f.holds_open())) && !system::taskbar_under_cursor() {
                     self.panel.close(false);
                 }
                 self.dirty = true;
@@ -745,7 +746,7 @@ impl App {
                 self.dirty = true;
             }
             Some(Action::Sync) => {
-                let _ = self.tx.send(if self.needs_login { Cmd::Login } else { Cmd::Sync });
+                let _ = self.tx.send(if self.panel.needs_login { Cmd::Login } else { Cmd::Sync });
             }
             Some(Action::TogglePin) => {
                 self.panel.behavior.toggle_pin();
@@ -878,7 +879,7 @@ impl App {
         while let Ok(update) = self.rx.try_recv() {
             self.data.status = update.status.clone();
             self.data.needs_login = update.needs_login;
-            self.needs_login = update.needs_login;
+            self.panel.needs_login = update.needs_login;
             self.dirty = true;
             self.held.push(update);
         }
@@ -991,6 +992,10 @@ impl App {
             }
             self.dirty = false;
             self.closing = None;
+            if let Some(at) = self.list.iter().filter_map(|f| f.expires()).min().filter(|_| self.panel.is_open()) {
+                // a little late, so the draw it causes finds the time up
+                window::expire_timer(self.hwnd, at.saturating_duration_since(Instant::now()).as_millis() as u32 + 20);
+            }
             // the height the content wants; frozen while a text box or a drag is pinned to it
             if self.panel.is_open() && !self.data.capture && self.editing.is_none() && self.dragging.is_none() {
                 if let Some(want) = self.list.iter().rev().find_map(|f| f.desired_height()) {
