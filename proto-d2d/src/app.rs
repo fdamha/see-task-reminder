@@ -673,6 +673,9 @@ impl App {
             Some(Action::CreateProject(title)) => {
                 let _ = self.tx.send(Cmd::CreateProject(title));
             }
+            Some(Action::RenameProject { project_id, title }) => {
+                let _ = self.tx.send(Cmd::RenameProject { project_id, title });
+            }
             Some(Action::DeleteProject(id)) => {
                 let _ = self.tx.send(Cmd::DeleteProject(id));
             }
