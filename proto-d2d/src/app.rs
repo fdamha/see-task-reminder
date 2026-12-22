@@ -770,6 +770,7 @@ impl App {
         }
         // boxes that reopen after Enter keep their place
         let next_box = (is_subtask || matches!(target, EditTarget::Draft)).then_some(SubtaskEditor { rect, color, display, size });
+        self.data.drafting = matches!(target, EditTarget::Draft);
         self.editing = Some(Editing { editor, target, old: text, next_box });
         Ok(())
     }

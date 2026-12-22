@@ -618,7 +618,7 @@ impl Feature for QuickAdd {
         let normalized = normalize_newlines(text);
         // Closing an editor that was already empty (or Enter) ends editing. Deleting everything
         // while typing keeps it.
-        self.editing = !submit && self.editing && (!normalized.is_empty() || !self.draft.is_empty());
+        self.editing = !submit && (data.drafting || (self.editing && (!normalized.is_empty() || !self.draft.is_empty())));
         self.draft = normalized.clone();
         self.sync_dismissals(data);
 
