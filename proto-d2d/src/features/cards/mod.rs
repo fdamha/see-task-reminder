@@ -18,11 +18,13 @@ use windows::Win32::Graphics::Direct2D::{
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout, DWRITE_FONT_WEIGHT_BOLD,
     DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
-    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
+    DWRITE_LINE_METRICS, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_METRICS,
+    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
 };
 use windows_numerics::{Matrix3x2, Vector2};
 
+use crate::anim::{ease_out, Smooth};
 use crate::data::{Shared, TaskChange, Urgency};
 use crate::features::{Action, EditRequest, EditTarget, Face, Feature, Frame, Hit, Key, MenuRequest};
 use crate::icons::{self, Icon};
@@ -35,7 +37,7 @@ use view::Card;
 const FEED_PAD_X: f32 = 6.0;
 const FEED_PAD_TOP: f32 = 16.0;
 const FEED_PAD_BOT: f32 = 6.0;
-const WHEEL_STEP: f32 = 56.0;
+const WHEEL_STEP: f32 = 100.0;
 
 const HIT_CARD: u8 = 0;
 const HIT_CHECK: u8 = 1;
@@ -53,9 +55,43 @@ const ARRANGE_BAR_H: f32 = 28.0;
 const ARRANGE_BAR_GAP: f32 = 6.0;
 const SIZE_BTN_W: f32 = 32.0;
 const SIZE_BTN_H: f32 = 20.0;
-const ANIM_SECS: f32 = 0.18;
+const ANIM_SECS: f32 = 0.24;
 const TAB_ANIM_SECS: f32 = 0.20;
 const TAB_SLIDE_PX: f32 = 24.0;
+const OPEN_ENTER_SECS: f32 = 0.16;
+const SYNC_ENTER_SECS: f32 = 0.35;
+const ENTER_STAGGER_SECS: f32 = 0.014;
+const ENTER_STAGGER_COUNT: usize = 5;
+const ENTER_RISE_DIP: f32 = 6.0;
+
+struct EnterAnim {
+    start: Instant,
+    delay: f32,
+    duration: f32,
+}
+
+fn enter_delay_secs(index: usize) -> f32 {
+    index.min(ENTER_STAGGER_COUNT.saturating_sub(1)) as f32 * ENTER_STAGGER_SECS
+}
+
+/// Returns `(dy_dip, alpha_mul)` for a card entering over `duration` after `delay`.
+fn enter_progress(elapsed: f32, delay: f32, duration: f32) -> (f32, f32) {
+    if elapsed <= delay {
+        return (ENTER_RISE_DIP, 0.0);
+    }
+    let raw = (elapsed - delay) / duration;
+    if raw >= 1.0 {
+        return (0.0, 1.0);
+    }
+    let e = ease_out(raw);
+    (ENTER_RISE_DIP * (1.0 - e), e)
+}
+
+/// Stable panel height from current `panel_h`, viewport height and content height.
+fn compute_desired_height(panel_h: f32, view_h: f32, content_h: f32) -> f32 {
+    let overhead = (panel_h - view_h).max(0.0);
+    (overhead + content_h + 4.0).ceil()
+}
 
 #[derive(Clone, Copy)]
 struct CardRects {
@@ -82,7 +118,7 @@ struct CardAnim {
 #[derive(Default)]
 pub struct Cards {
     cards: Vec<Card>,
-    scroll: f32,
+    scroll: Smooth,
     max_scroll: f32,
     feed: [f32; 4],
     selected: Option<String>,
@@ -91,11 +127,21 @@ pub struct Cards {
     /// Edit and next-subtask rects in window DIPs for visible cards.
     edit_rects: Vec<Option<CardRects>>,
     view_h: f32,
+    desired_h: Option<f32>,
     arranging: bool,
     in_completed: bool,
+    animate: bool,
     drag: Option<DragState>,
     prev_rects: HashMap<String, [f32; 4]>,
     anims: HashMap<String, CardAnim>,
+    enter_anims: HashMap<String, EnterAnim>,
+    seen_ids: HashSet<String>,
+    seen_initialized: bool,
+    expanded: HashSet<String>,
+    height_cache: HashMap<(String, u32), f32>,
+    cache_grid_w: u32,
+    cache_scale: u32,
+    cache_arranging: bool,
     skip_anim: bool,
     last_tab: Option<String>,
     tab_anim: Option<(Instant, f32)>,
@@ -166,14 +212,19 @@ impl Cards {
     }
 
     fn scroll_into_view(&mut self, rect: [f32; 4]) {
-        let mut s = self.scroll;
+        let mut s = self.scroll.target();
         if rect[3] > s + self.view_h {
             s = rect[3] - self.view_h;
         }
         if rect[1] < s {
             s = rect[1];
         }
-        self.scroll = s.clamp(0.0, self.max_scroll);
+        let next = s.clamp(0.0, self.max_scroll);
+        if self.animate {
+            self.scroll.to(next);
+        } else {
+            self.scroll.snap(next);
+        }
     }
 }
 
@@ -229,7 +280,49 @@ struct MeasuredCard {
     height: f32,
 }
 
-fn measure_card(dw: &IDWriteFactory, fmt: &Formats, card: &Card, w: f32, arranging: bool) -> Result<MeasuredCard> {
+fn measure_text_clamped(
+    dw: &IDWriteFactory,
+    fmt: &IDWriteTextFormat,
+    text: &str,
+    max_w: f32,
+    clamp_2: bool,
+) -> Result<(IDWriteTextLayout, f32)> {
+    let (layout, _, full_h) = measure_text(dw, fmt, text, max_w)?;
+    if !clamp_2 {
+        return Ok((layout, full_h));
+    }
+    let mut m = DWRITE_TEXT_METRICS::default();
+    // SAFETY: layout is valid and m is writable.
+    unsafe { layout.GetMetrics(&mut m)? };
+    if m.lineCount <= 2 {
+        return Ok((layout, full_h));
+    }
+    let mut lines = vec![DWRITE_LINE_METRICS::default(); m.lineCount as usize];
+    let mut actual = 0u32;
+    // SAFETY: layout and fmt are valid; lines holds m.lineCount entries.
+    unsafe {
+        layout.GetLineMetrics(Some(&mut lines), &mut actual)?;
+        let h = lines[0].height + lines[1].height;
+        layout.SetMaxHeight(h + 0.5)?;
+        let sign = dw.CreateEllipsisTrimmingSign(fmt)?;
+        let trimming = DWRITE_TRIMMING {
+            granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+            delimiter: 0,
+            delimiterCount: 0,
+        };
+        layout.SetTrimming(&trimming, Some(&sign))?;
+        Ok((layout, h))
+    }
+}
+
+fn measure_card(
+    dw: &IDWriteFactory,
+    fmt: &Formats,
+    card: &Card,
+    w: f32,
+    arranging: bool,
+    expanded: bool,
+) -> Result<MeasuredCard> {
     let has_star = card.starred && !card.done && !arranging;
     // room for the size badge while arranging
     let badge = arranging && !card.done;
@@ -251,7 +344,7 @@ fn measure_card(dw: &IDWriteFactory, fmt: &Formats, card: &Card, w: f32, arrangi
         let tw = (inner_w - 22.0 - if badge { SIZE_BTN_W + 2.0 } else if has_star { 20.0 } else { 0.0 }).max(20.0);
         let (tl, _, th) = measure_text(dw, &fmt.todo_title, &card.title, tw)?;
         let (nl, nh) = if !card.notes.is_empty() {
-            let (l, _, h) = measure_text(dw, &fmt.todo_notes, &card.notes, tw)?;
+            let (l, h) = measure_text_clamped(dw, &fmt.todo_notes, &card.notes, tw, !expanded)?;
             (Some((l, h)), h + 2.0)
         } else {
             (None, 0.0)
@@ -266,7 +359,7 @@ fn measure_card(dw: &IDWriteFactory, fmt: &Formats, card: &Card, w: f32, arrangi
         sub_h = 6.0 + 6.0; // mt-1.5 + pt-1.5 border gap
         let sw = (inner_w - 20.0).max(20.0);
         for (idx, s) in card.subs.iter().enumerate() {
-            let (sl, _, sh) = measure_text(dw, &fmt.sub, &s.title, sw)?;
+            let (sl, sh) = measure_text_clamped(dw, &fmt.sub, &s.title, sw, !expanded)?;
             let row_h = sh.max(16.0);
             if idx > 0 {
                 sub_h += 4.0;
@@ -378,6 +471,7 @@ struct DrawCtx<'a> {
     allow_drag: bool,
     is_floating: bool,
     selected: Option<&'a str>,
+    enter_alpha: f32,
 }
 
 fn draw_card_body(
@@ -398,7 +492,7 @@ fn draw_card_body(
     let feed_rect = ctx.feed_rect;
     let [cx0, cy0, cx1, cy1] = rect;
 
-    let op = if ctx.is_floating {
+    let op = (if ctx.is_floating {
         0.85
     } else if ctx.arranging && card.done {
         0.50
@@ -406,7 +500,7 @@ fn draw_card_body(
         0.75
     } else {
         1.0
-    };
+    }) * ctx.enter_alpha;
     let ink_on = rgba(t.on_card, op);
     let is_sel = !ctx.arranging && ctx.selected == Some(card.id.as_str());
     let card_hov = if ctx.arranging {
@@ -466,7 +560,7 @@ fn draw_card_body(
         let sy = cy0 + 6.0 + 10.0;
         // SAFETY: dc and brush valid.
         unsafe {
-            brush.SetColor(&rgba(t.on_card, 1.0));
+            brush.SetColor(&rgba(t.on_card, op));
             dc.FillEllipse(
                 &D2D1_ELLIPSE {
                     point: Vector2 { X: sx, Y: sy },
@@ -475,7 +569,7 @@ fn draw_card_body(
                 },
                 brush,
             );
-            brush.SetColor(&rgba(0xf4d18c, 1.0));
+            brush.SetColor(&rgba(0xf4d18c, op));
         }
         icons::draw(dc, brush, Icon::Star, sx - 5.0, sy - 5.0, 10.0);
     }
@@ -865,6 +959,8 @@ fn draw_card_body(
 
 impl Feature for Cards {
     fn data_changed(&mut self, data: &Shared) {
+        self.animate = data.animate;
+        self.height_cache.clear();
         if self.last_tab.is_none() {
             self.last_tab = Some(data.active.clone());
         }
@@ -884,6 +980,28 @@ impl Feature for Cards {
                 .collect()
         };
         self.cards = view::rebuild_cards(data, &visible_done);
+        if self.seen_initialized {
+            if self.animate {
+                let now = Instant::now();
+                for c in &self.cards {
+                    if !self.seen_ids.contains(&c.id) {
+                        self.enter_anims.insert(
+                            c.id.clone(),
+                            EnterAnim {
+                                start: now,
+                                delay: 0.0,
+                                duration: SYNC_ENTER_SECS,
+                            },
+                        );
+                    }
+                }
+            }
+        } else {
+            self.seen_initialized = true;
+        }
+        for t in &data.cache.tasks {
+            self.seen_ids.insert(t.id.clone());
+        }
         if let Some(id) = self.selected.as_deref() {
             if !self.cards.iter().any(|c| c.id == id) {
                 self.selected = prev_idx
@@ -894,6 +1012,8 @@ impl Feature for Cards {
     }
 
     fn tab_changed(&mut self, data: &Shared) {
+        self.animate = data.animate;
+        self.height_cache.clear();
         let prev_idx = self
             .last_tab
             .as_deref()
@@ -911,16 +1031,40 @@ impl Feature for Cards {
             self.arranging = false;
         }
         self.drag = None;
-        self.scroll = 0.0;
+        self.scroll.snap(0.0);
         self.selected = None;
         self.prev_rects.clear();
         self.anims.clear();
+        self.enter_anims.clear();
         self.skip_anim = true;
         self.cards = view::rebuild_cards(data, &HashSet::new());
     }
 
     fn task_changed(&mut self, change: &TaskChange) {
+        self.height_cache.clear();
         view::apply_task_change(&mut self.cards, change);
+    }
+
+    fn panel_opened(&mut self) {
+        self.enter_anims.clear();
+        if !self.animate {
+            return;
+        }
+        let now = Instant::now();
+        for (i, c) in self.cards.iter().enumerate() {
+            self.enter_anims.insert(
+                c.id.clone(),
+                EnterAnim {
+                    start: now,
+                    delay: enter_delay_secs(i),
+                    duration: OPEN_ENTER_SECS,
+                },
+            );
+        }
+    }
+
+    fn desired_height(&self) -> Option<f32> {
+        self.desired_h
     }
 
     fn animating(&self) -> bool {
@@ -928,7 +1072,13 @@ impl Feature for Cards {
         let tab_active = self
             .tab_anim
             .is_some_and(|(s, _)| now.saturating_duration_since(s).as_secs_f32() < TAB_ANIM_SECS);
-        tab_active
+        let enter_active = self
+            .enter_anims
+            .values()
+            .any(|a| now.saturating_duration_since(a.start).as_secs_f32() < a.delay + a.duration);
+        self.scroll.moving()
+            || tab_active
+            || enter_active
             || self
                 .anims
                 .values()
@@ -962,7 +1112,7 @@ impl Feature for Cards {
             return false;
         };
         let order: Vec<String> = self.cards.iter().map(|c| c.id.clone()).collect();
-        let card_win_y = self.feed[1] + rect[1] - self.scroll;
+        let card_win_y = self.feed[1] + rect[1] - self.scroll.pos;
         self.drag = Some(DragState {
             id: card.id.clone(),
             grab_dx: rect[0] - x,
@@ -982,7 +1132,7 @@ impl Feature for Cards {
         drag.ptr_x = x;
         drag.ptr_y = y;
         let cx = x;
-        let cy = y - self.feed[1] + self.scroll;
+        let cy = y - self.feed[1] + self.scroll.pos;
         let target_id = self
             .cards
             .iter()
@@ -1022,6 +1172,7 @@ impl Feature for Cards {
         let hovered = f.hovered();
         let ht = f.hover_t.clamp(0.0, 1.0);
 
+        self.animate = data.animate;
         self.in_completed = data.active == "completed";
         if self.in_completed {
             self.arranging = false;
@@ -1041,6 +1192,20 @@ impl Feature for Cards {
         self.feed = feed_rect;
         self.view_h = (feed_rect[3] - feed_rect[1]).max(0.0);
         let view_h = (feed_bot - feed_top - bar_space).max(0.0);
+
+        let scale = f.scale.max(1.0);
+        let snap_px = |v: f32| (v * scale).round() / scale;
+        let grid_w_bits = grid_w.to_bits();
+        let scale_bits = scale.to_bits();
+        if grid_w_bits != self.cache_grid_w
+            || scale_bits != self.cache_scale
+            || arranging != self.cache_arranging
+        {
+            self.height_cache.clear();
+            self.cache_grid_w = grid_w_bits;
+            self.cache_scale = scale_bits;
+            self.cache_arranging = arranging;
+        }
 
         let mut done_btn_rect: Option<[f32; 4]> = None;
         if arranging {
@@ -1087,13 +1252,27 @@ impl Feature for Cards {
         }
 
         let now = Instant::now();
+        let cur_scroll = if data.animate {
+            self.scroll.step(now)
+        } else {
+            let p = self.scroll.target();
+            self.scroll.snap(p);
+            p
+        };
         let live_ids: HashSet<&str> = self.cards.iter().map(|c| c.id.as_str()).collect();
         if !data.animate || self.skip_anim {
             self.anims.clear();
+            if !data.animate {
+                self.enter_anims.clear();
+            }
         } else {
             self.anims.retain(|id, a| {
                 live_ids.contains(id.as_str())
                     && now.saturating_duration_since(a.start).as_secs_f32() < ANIM_SECS
+            });
+            self.enter_anims.retain(|id, a| {
+                live_ids.contains(id.as_str())
+                    && now.saturating_duration_since(a.start).as_secs_f32() < a.delay + a.duration
             });
         }
 
@@ -1147,7 +1326,7 @@ impl Feature for Cards {
         }
 
         let mut content_max_scroll = 0.0_f32;
-        let mut clamped_scroll = 0.0_f32;
+        let mut desired_h: Option<f32> = None;
         let mut hits: Vec<(u8, usize, usize, [f32; 4])> = Vec::new();
         let mut card_rects: Vec<[f32; 4]> = vec![[0.0; 4]; self.cards.len()];
         let mut edit_rects: Vec<Option<CardRects>> = vec![None; self.cards.len()];
@@ -1157,6 +1336,8 @@ impl Feature for Cards {
             if self.cards.is_empty() {
                 let ey = feed_rect[1];
                 let eh = if data.active == "completed" { 52.0 } else { 72.0 };
+                let total_h = eh + FEED_PAD_TOP + FEED_PAD_BOT;
+                desired_h = Some(compute_desired_height(data.panel_h, view_h, total_h));
                 let box_rr = rrect(gx0, ey, gx0 + grid_w, ey + eh, CARD_R);
                 // SAFETY: dc and brush valid.
                 unsafe {
@@ -1225,10 +1406,11 @@ impl Feature for Cards {
                 (0..self.cards.len()).collect()
             };
 
-            // CSS-grid 2-column placement.
+            // CSS-grid 2-column placement using cached heights; text layouts are built only for visible cards.
             let mut occ: Vec<[bool; 2]> = Vec::new();
-            let mut places: Vec<(usize, usize, usize, usize, usize, MeasuredCard)> =
+            let mut places: Vec<(usize, usize, usize, usize, usize, f32)> =
                 Vec::with_capacity(self.cards.len());
+            let mut measured: Vec<Option<MeasuredCard>> = (0..self.cards.len()).map(|_| None).collect();
             let mut num_rows = 0usize;
 
             for &card_idx in &order_indices {
@@ -1236,7 +1418,17 @@ impl Feature for Cards {
                 let cs = usize::from(card.col_span.clamp(1, 2));
                 let rs = usize::from(card.row_span.clamp(1, 2));
                 let cw = if cs == 2 { grid_w } else { col_w };
-                let mc = measure_card(dw, &fmt, card, cw, arranging)?;
+                let cache_key = (card.id.clone(), cw.to_bits());
+                let card_h = if let Some(&h) = self.height_cache.get(&cache_key) {
+                    h
+                } else {
+                    let exp = self.expanded.contains(&card.id);
+                    let mc = measure_card(dw, &fmt, card, cw, arranging, exp)?;
+                    let h = mc.height;
+                    self.height_cache.insert(cache_key, h);
+                    measured[card_idx] = Some(mc);
+                    h
+                };
 
                 let mut found = (0, 0);
                 'search: for r in 0..=occ.len() + 2 {
@@ -1257,20 +1449,24 @@ impl Feature for Cards {
                     }
                 }
                 num_rows = num_rows.max(found.0 + rs);
-                places.push((card_idx, found.0, found.1, cs, rs, mc));
+                places.push((card_idx, found.0, found.1, cs, rs, card_h));
             }
 
             let mut row_h = vec![0.0_f32; num_rows];
-            for (_, r, _, _, rs, mc) in &places {
+            let mut single_heights = Vec::new();
+            for (_, r, _, _, rs, h) in &places {
                 if *rs == 1 {
-                    row_h[*r] = row_h[*r].max(mc.height);
+                    row_h[*r] = row_h[*r].max(*h);
+                    single_heights.push(*h);
                 }
             }
-            for (_, r, _, _, rs, mc) in &places {
+            let min_span2 = view::row_unit(&single_heights) * 2.0 + GAP;
+            for (_, r, _, _, rs, h) in &places {
                 if *rs == 2 {
+                    let target_h = if self.in_completed { *h } else { h.max(min_span2) };
                     let cur = row_h[*r] + GAP + row_h[*r + 1];
-                    if cur < mc.height {
-                        row_h[*r + 1] += mc.height - cur;
+                    if cur < target_h {
+                        row_h[*r + 1] += target_h - cur;
                     }
                 }
             }
@@ -1281,8 +1477,10 @@ impl Feature for Cards {
                 acc += row_h[i] + GAP;
             }
             let total_h = (acc - GAP).max(0.0) + FEED_PAD_TOP + FEED_PAD_BOT;
+            desired_h = Some(compute_desired_height(data.panel_h, view_h, total_h));
             content_max_scroll = (total_h - view_h).max(0.0);
-            clamped_scroll = self.scroll.clamp(0.0, content_max_scroll);
+            let clamped_scroll = cur_scroll.clamp(0.0, content_max_scroll);
+            let draw_scroll = snap_px(clamped_scroll);
 
             let ctx = DrawCtx {
                 dc,
@@ -1297,11 +1495,12 @@ impl Feature for Cards {
                 allow_drag,
                 is_floating: false,
                 selected: self.selected.as_deref(),
+                enter_alpha: 1.0,
             };
 
-            let mut floating: Option<(usize, &MeasuredCard, f32, f32)> = None;
-            faded = push_fade(dc, feed_rect, clamped_scroll > 0.5, clamped_scroll < content_max_scroll - 0.5)?;
-            for (card_idx, r, c, cs, rs, mc) in &places {
+            let mut floating: Option<(usize, MeasuredCard, f32, f32)> = None;
+            faded = push_fade(dc, feed_rect, draw_scroll > 0.5, draw_scroll < content_max_scroll - 0.5)?;
+            for (card_idx, r, c, cs, rs, _) in &places {
                 let i = *card_idx;
                 let card = &self.cards[i];
                 let tx0 = gx0 + (*c as f32) * (col_w + GAP);
@@ -1316,11 +1515,11 @@ impl Feature for Cards {
 
                 let is_dragged = self.drag.as_ref().is_some_and(|d| d.id == card.id);
                 let draw_c = if data.animate && !self.skip_anim && !is_dragged {
-                    let cur_vis = target[1] + feed_rect[1] - clamped_scroll <= feed_rect[3]
-                        && target[3] + feed_rect[1] - clamped_scroll >= feed_rect[1];
+                    let cur_vis = target[1] + feed_rect[1] - draw_scroll <= feed_rect[3]
+                        && target[3] + feed_rect[1] - draw_scroll >= feed_rect[1];
                     if let Some(prev) = self.prev_rects.get(&card.id).copied() {
-                        let prev_vis = prev[1] + feed_rect[1] - clamped_scroll <= feed_rect[3]
-                            && prev[3] + feed_rect[1] - clamped_scroll >= feed_rect[1];
+                        let prev_vis = prev[1] + feed_rect[1] - draw_scroll <= feed_rect[3]
+                            && prev[3] + feed_rect[1] - draw_scroll >= feed_rect[1];
                         if view::rect_moved(prev, target) && (cur_vis || prev_vis) {
                             let from = self
                                 .anims
@@ -1352,12 +1551,21 @@ impl Feature for Cards {
                     target
                 };
 
-                let win_rect = [
-                    draw_c[0],
-                    feed_rect[1] + draw_c[1] - clamped_scroll,
-                    draw_c[2],
-                    feed_rect[1] + draw_c[3] - clamped_scroll,
-                ];
+                let (enter_dy, enter_alpha) = if data.animate && !is_dragged {
+                    self.enter_anims
+                        .get(&card.id)
+                        .map(|a| {
+                            let elapsed = now.saturating_duration_since(a.start).as_secs_f32();
+                            enter_progress(elapsed, a.delay, a.duration)
+                        })
+                        .unwrap_or((0.0, 1.0))
+                } else {
+                    (0.0, 1.0)
+                };
+
+                let wy0 = snap_px(feed_rect[1] + draw_c[1] - draw_scroll + enter_dy);
+                let wh = draw_c[3] - draw_c[1];
+                let win_rect = [draw_c[0], wy0, draw_c[2], wy0 + wh];
 
                 if is_dragged {
                     // Draw slot placeholder; the dragged card itself floats on top after the fade layer.
@@ -1369,15 +1577,24 @@ impl Feature for Cards {
                         brush.SetColor(&rgba(t.ink, 0.25));
                         dc.DrawRoundedRectangle(&ph, brush, 1.0, None);
                     }
+                    let mc = match measured[i].take() {
+                        Some(m) => m,
+                        None => measure_card(dw, &fmt, card, tw, arranging, self.expanded.contains(&card.id))?,
+                    };
                     floating = Some((i, mc, tw, th));
                     continue;
                 }
 
-                if win_rect[3] < feed_rect[1] || win_rect[1] > feed_rect[3] {
+                if win_rect[3] < feed_rect[1] || win_rect[1] > feed_rect[3] || enter_alpha <= 0.001 {
                     continue;
                 }
 
-                edit_rects[i] = Some(draw_card_body(&ctx, i, card, mc, win_rect, &mut hits)?);
+                let mc = match measured[i].take() {
+                    Some(m) => m,
+                    None => measure_card(dw, &fmt, card, tw, arranging, self.expanded.contains(&card.id))?,
+                };
+                let card_ctx = DrawCtx { enter_alpha, ..ctx };
+                edit_rects[i] = Some(draw_card_body(&card_ctx, i, card, &mc, win_rect, &mut hits)?);
             }
 
             if let Some(mask) = faded.take() {
@@ -1393,7 +1610,7 @@ impl Feature for Cards {
                     is_floating: true,
                     ..ctx
                 };
-                let _ = draw_card_body(&float_ctx, i, &self.cards[i], mc, [fx0, fy0, fx0 + fw, fy0 + fh], &mut hits)?;
+                let _ = draw_card_body(&float_ctx, i, &self.cards[i], &mc, [fx0, fy0, fx0 + fw, fy0 + fh], &mut hits)?;
             }
 
             Ok(())
@@ -1419,7 +1636,15 @@ impl Feature for Cards {
         self.prev_rects.retain(|id, _| live_ids.contains(id.as_str()));
         self.skip_anim = false;
         self.max_scroll = content_max_scroll;
-        self.scroll = clamped_scroll;
+        if self.scroll.target() > content_max_scroll {
+            self.scroll.to(content_max_scroll);
+        }
+        if self.scroll.pos > content_max_scroll {
+            self.scroll.snap(content_max_scroll);
+        }
+        if desired_h.is_some() {
+            self.desired_h = desired_h;
+        }
         self.card_rects = card_rects;
         self.edit_rects = edit_rects;
         if let Some(btn_r) = done_btn_rect {
@@ -1466,6 +1691,17 @@ impl Feature for Cards {
         }
         let clip_v = |r: [f32; 4]| [r[0], r[1].max(self.feed[1]), r[2], r[3].min(self.feed[3])];
         match hit.kind {
+            HIT_CARD => {
+                let c = self.cards.get(hit.a)?;
+                let expandable = (!c.is_note && !c.notes.is_empty()) || !c.subs.is_empty();
+                if expandable {
+                    if !self.expanded.remove(&c.id) {
+                        self.expanded.insert(c.id.clone());
+                    }
+                    self.height_cache.clear();
+                }
+                None
+            }
             HIT_CHECK => {
                 let c = self.cards.get(hit.a)?;
                 Some(Action::SetDone {
@@ -1590,7 +1826,7 @@ impl Feature for Cards {
                     None => self
                         .card_rects
                         .iter()
-                        .position(|r| r[3] > self.scroll && r[1] < self.scroll + self.view_h)
+                        .position(|r| r[3] > self.scroll.pos && r[1] < self.scroll.pos + self.view_h)
                         .or(Some(0)),
                 };
                 if let Some(idx) = next_idx {
@@ -1637,20 +1873,75 @@ impl Feature for Cards {
         }
     }
 
-    fn wheel(&mut self, _y: f32, notches: f32, horizontal: bool) -> Option<bool> {
-        if horizontal {
+    fn wheel(&mut self, y: f32, notches: f32, horizontal: bool) -> Option<bool> {
+        if horizontal || y < self.feed[1] - FEED_PAD_TOP || y > self.feed[3] + FEED_PAD_BOT {
             return None;
         }
-        let next = (self.scroll - notches * WHEEL_STEP).clamp(0.0, self.max_scroll);
-        let changed = next != self.scroll;
-        self.scroll = next;
-        Some(changed)
+        let delta = -notches * WHEEL_STEP;
+        if !self.animate || notches.abs() < 1.0 {
+            let prev = self.scroll.pos;
+            let next = (self.scroll.target() + delta).clamp(0.0, self.max_scroll);
+            self.scroll.snap(next);
+            return Some(next != prev);
+        }
+        let prev_target = self.scroll.target();
+        self.scroll.add(delta, self.max_scroll);
+        Some(self.scroll.target() != prev_target || self.scroll.moving())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn enter_delay_and_progress() {
+        assert!((enter_delay_secs(0) - 0.0).abs() < 1e-6);
+        assert!((enter_delay_secs(1) - 0.014).abs() < 1e-6);
+        assert!((enter_delay_secs(4) - 0.056).abs() < 1e-6);
+        assert!((enter_delay_secs(5) - 0.056).abs() < 1e-6);
+
+        assert_eq!(enter_progress(0.0, 0.02, 0.16), (6.0, 0.0));
+        assert_eq!(enter_progress(0.01, 0.02, 0.16), (6.0, 0.0));
+        let (dy, a) = enter_progress(0.10, 0.02, 0.16);
+        // halfway through 160ms: ease_out(0.5) = 0.875
+        assert!((a - 0.875).abs() < 1e-4);
+        assert!((dy - 0.75).abs() < 1e-4);
+        assert_eq!(enter_progress(0.20, 0.02, 0.16), (0.0, 1.0));
+    }
+
+    #[test]
+    fn desired_height_is_stable() {
+        // Overhead = 210, content = 300 -> desired = 514 regardless of current panel_h
+        assert_eq!(compute_desired_height(700.0, 490.0, 300.0), 514.0);
+        assert_eq!(compute_desired_height(514.0, 304.0, 300.0), 514.0);
+        // Empty completed box (52 + 16 + 6 = 74)
+        assert_eq!(compute_desired_height(700.0, 490.0, 74.0), 288.0);
+    }
+
+    #[test]
+    fn wheel_bounds_and_smooth() {
+        let mut cards = Cards::default();
+        cards.feed = [0.0, 100.0, 300.0, 400.0];
+        cards.max_scroll = 500.0;
+        cards.animate = true;
+
+        // Outside feed[1]-16 .. feed[3]+6 -> None
+        assert_eq!(cards.wheel(83.9, -1.0, false), None);
+        assert_eq!(cards.wheel(406.1, -1.0, false), None);
+        assert_eq!(cards.wheel(200.0, -1.0, true), None);
+
+        // Full notch animates smoothly by 100 DIP
+        assert_eq!(cards.wheel(200.0, -1.0, false), Some(true));
+        assert_eq!(cards.scroll.target(), 100.0);
+        assert!(cards.scroll.moving());
+        assert!(cards.animating());
+
+        // Fractional notch snaps directly
+        assert_eq!(cards.wheel(200.0, -0.5, false), Some(true));
+        assert_eq!(cards.scroll.pos, 150.0);
+        assert!(!cards.scroll.moving());
+    }
 
     #[test]
     fn navigate_2col_and_span() {

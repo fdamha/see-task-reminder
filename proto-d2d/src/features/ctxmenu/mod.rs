@@ -11,6 +11,7 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 use windows_numerics::{Matrix3x2, Vector2};
 
+use crate::anim::ease_out;
 use crate::data::Shared;
 use crate::features::{Action, Face, Feature, Frame, Hit, Key, MenuRequest, Pick};
 use crate::icons::{self, Icon};
@@ -205,19 +206,18 @@ impl CtxMenu {
         self.opened = Some(Instant::now());
     }
 
-    fn slide_y(&mut self, animate: bool) -> f32 {
+    fn anim_progress(&mut self, animate: bool) -> f32 {
         if !animate {
             self.opened = None;
-            return 0.0;
+            return 1.0;
         }
-        let Some(t0) = self.opened else { return 0.0 };
+        let Some(t0) = self.opened else { return 1.0 };
         let t = (t0.elapsed().as_secs_f32() * 1000.0 / ANIM_MS).clamp(0.0, 1.0);
         if t >= 1.0 {
             self.opened = None;
-            return 0.0;
+            return 1.0;
         }
-        let ease = 1.0 - (1.0 - t).powi(3);
-        -4.0 * (1.0 - ease)
+        ease_out(t)
     }
 
     fn pick(&mut self, item: Item) -> Option<Action> {
@@ -267,6 +267,10 @@ impl Feature for CtxMenu {
         self.opened.is_some_and(|t| t.elapsed() < ANIM_DURATION)
     }
 
+    fn min_height(&self) -> f32 {
+        self.mode.as_ref().map_or(0.0, |m| menu_height(m) + EDGE_MARGIN * 2.0)
+    }
+
     fn dismiss(&mut self) {
         self.mode = None;
         self.focus = None;
@@ -285,7 +289,10 @@ impl Feature for CtxMenu {
         if self.mode.is_none() {
             return Ok(());
         }
-        let dy = self.slide_y(data.animate);
+        let progress = self.anim_progress(data.animate);
+        let dy = -4.0 * (1.0 - progress);
+        let scale = 0.98 + 0.02 * progress;
+        let fade = progress;
         let Some(mode) = self.mode.as_ref() else {
             return Ok(());
         };
@@ -318,16 +325,24 @@ impl Feature for CtxMenu {
         let fmt_snooze = f.format(Face::Body, DWRITE_FONT_WEIGHT_MEDIUM, 10.5, lead, mid, false, true)?;
         let fmt_reset = f.format(Face::Body, DWRITE_FONT_WEIGHT_SEMI_BOLD, 9.5, ctr, mid, false, false)?;
 
-        // Shift visual draw by dy (popoverIn: -4 -> 0) while keeping hit rects at final position.
+        // Shift and scale visual draw (popoverIn: -4 -> 0, 0.98 -> 1) while keeping hit rects at final position.
         let mut prev_xf = Matrix3x2::default();
-        if dy.abs() > 0.001 {
+        let animating = progress < 1.0;
+        if animating {
+            let cx = left + MENU_W * 0.5;
+            let cy = top + h * 0.5;
+            let local = Matrix3x2 {
+                M11: scale,
+                M12: 0.0,
+                M21: 0.0,
+                M22: scale,
+                M31: cx * (1.0 - scale),
+                M32: cy * (1.0 - scale) + dy,
+            };
             // SAFETY: f.dc is valid inside BeginDraw/EndDraw.
             unsafe {
                 f.dc.GetTransform(&mut prev_xf);
-                let mut xf = prev_xf;
-                xf.M32 += dy * prev_xf.M22;
-                xf.M31 += dy * prev_xf.M21;
-                f.dc.SetTransform(&xf);
+                f.dc.SetTransform(&(local * prev_xf));
             }
         }
 
@@ -335,16 +350,16 @@ impl Feature for CtxMenu {
             // Popover container
             // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
             unsafe {
-                f.brush.SetColor(&rgba(t.popover, 1.0));
+                f.brush.SetColor(&rgba(t.popover, fade));
                 f.dc.FillRoundedRectangle(&rrect(left, top, right, bottom, RADIUS), &f.brush);
-                f.brush.SetColor(&rgba(t.hairline.0, t.hairline.1));
+                f.brush.SetColor(&rgba(t.hairline.0, t.hairline.1 * fade));
                 f.dc.DrawRoundedRectangle(&rrect(left + 0.5, top + 0.5, right - 0.5, bottom - 0.5, RADIUS), &f.brush, 1.0, None);
             }
 
             let draw_focus = |f: &Frame, r: [f32; 4], rad: f32| {
                 // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
                 unsafe {
-                    f.brush.SetColor(&rgba(t.ink, 1.0));
+                    f.brush.SetColor(&rgba(t.ink, fade));
                     f.dc.DrawRoundedRectangle(&rrect(r[0] + 1.0, r[1] + 1.0, r[2] - 1.0, r[3] - 1.0, rad), &f.brush, 2.0, None);
                 }
             };
@@ -358,7 +373,7 @@ impl Feature for CtxMenu {
                 let fg = if danger {
                     if is_hov {
                         let bg = mix_hex(DELETE_HOVER_BG, t.popover, f.hover_t);
-                        fill_rrect(f, r, ITEM_R, bg, 1.0);
+                        fill_rrect(f, r, ITEM_R, bg, fade);
                         mix_hex(WHITE, t.st_danger, f.hover_t)
                     } else {
                         t.st_danger
@@ -366,7 +381,7 @@ impl Feature for CtxMenu {
                 } else {
                     if is_hov {
                         let bg = mix_hex(t.surface_hover, t.popover, f.hover_t);
-                        fill_rrect(f, r, ITEM_R, bg, 1.0);
+                        fill_rrect(f, r, ITEM_R, bg, fade);
                     }
                     t.ink
                 };
@@ -375,14 +390,14 @@ impl Feature for CtxMenu {
                 let cy = (r[1] + r[3]) * 0.5;
                 // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
                 unsafe {
-                    f.brush.SetColor(&rgba(circle, 1.0));
+                    f.brush.SetColor(&rgba(circle, fade));
                     f.dc.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: cx, Y: cy }, radiusX: ICON_CIRCLE * 0.5, radiusY: ICON_CIRCLE * 0.5 }, &f.brush);
-                    f.brush.SetColor(&rgba(t.on_card, 1.0));
+                    f.brush.SetColor(&rgba(t.on_card, fade));
                 }
                 icons::draw(f.dc, &f.brush, icon, cx - ICON_SIZE * 0.5, cy - ICON_SIZE * 0.5, ICON_SIZE);
 
                 let tx = r[0] + ITEM_PAD_L + ICON_CIRCLE + ICON_GAP;
-                draw_text(f.dc, &f.brush, &fmt_item, label, rect_f(tx, r[1], r[2] - 8.0, r[3]), rgba(fg, 1.0));
+                draw_text(f.dc, &f.brush, &fmt_item, label, rect_f(tx, r[1], r[2] - 8.0, r[3]), rgba(fg, fade));
 
                 if focused == Some(item) {
                     draw_focus(f, r, ITEM_R);
@@ -392,13 +407,13 @@ impl Feature for CtxMenu {
             let draw_divider = |f: &Frame, y: f32| {
                 // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
                 unsafe {
-                    f.brush.SetColor(&rgba(t.hairline.0, t.hairline.1));
+                    f.brush.SetColor(&rgba(t.hairline.0, t.hairline.1 * fade));
                     f.dc.DrawLine(Vector2 { X: inner_l, Y: y + 0.5 }, Vector2 { X: inner_r, Y: y + 0.5 }, &f.brush, 1.0, None);
                 }
             };
 
             let draw_snooze_grid = |f: &mut Frame, mut y: f32| {
-                draw_text(f.dc, &f.brush, &fmt_label, "Snooze", rect_f(inner_l + LABEL_PX, y, inner_r - LABEL_PX, y + LABEL_H), rgba(t.muted, 1.0));
+                draw_text(f.dc, &f.brush, &fmt_label, "Snooze", rect_f(inner_l + LABEL_PX, y, inner_r - LABEL_PX, y + LABEL_H), rgba(t.muted, fade));
                 y += LABEL_H + LABEL_MB;
                 let col_w = (inner_w - GRID_PX * 2.0 - GRID_GAP) * 0.5;
                 for (i, (_, label)) in snooze::ITEMS.iter().enumerate() {
@@ -417,8 +432,8 @@ impl Feature for CtxMenu {
                     } else {
                         (t.surface_hover, 0.7)
                     };
-                    fill_rrect(f, r, ITEM_R, bg, alpha);
-                    draw_text(f.dc, &f.brush, &fmt_snooze, label, rect_f(r[0] + 8.0, r[1], r[2] - 6.0, r[3]), rgba(t.ink, 1.0));
+                    fill_rrect(f, r, ITEM_R, bg, alpha * fade);
+                    draw_text(f.dc, &f.brush, &fmt_snooze, label, rect_f(r[0] + 8.0, r[1], r[2] - 6.0, r[3]), rgba(t.ink, fade));
                     if focused == Some(item) {
                         draw_focus(f, r, ITEM_R);
                     }
@@ -467,7 +482,7 @@ impl Feature for CtxMenu {
                         y += GROUP_PY;
 
                         // Header: "Ukuran Kotak" + "Reset"
-                        draw_text(f.dc, &f.brush, &fmt_label, "Ukuran Kotak", rect_f(inner_l + LABEL_PX, y, inner_r - RESET_W - LABEL_PX, y + LABEL_H), rgba(t.muted, 1.0));
+                        draw_text(f.dc, &f.brush, &fmt_label, "Ukuran Kotak", rect_f(inner_l + LABEL_PX, y, inner_r - RESET_W - LABEL_PX, y + LABEL_H), rgba(t.muted, fade));
                         let rx1 = inner_r - LABEL_PX;
                         let rx0 = rx1 - RESET_W;
                         let ry0 = y + (LABEL_H - RESET_H) * 0.5;
@@ -479,17 +494,17 @@ impl Feature for CtxMenu {
                             f.hit(HIT_ITEM, a, b, [rr[0], rr[1] - 3.0, rr[2], rr[3] + 3.0]);
                             let is_hov = hov_item == Some(Item::SizeReset);
                             let fg = if is_hov {
-                                fill_rrect(f, rr, RESET_R, mix_hex(t.surface_hover, t.popover, f.hover_t), 1.0);
+                                fill_rrect(f, rr, RESET_R, mix_hex(t.surface_hover, t.popover, f.hover_t), fade);
                                 mix_hex(t.ink, t.muted, f.hover_t)
                             } else {
                                 t.muted
                             };
-                            draw_text(f.dc, &f.brush, &fmt_reset, "Reset", rect_f(rr[0], rr[1], rr[2], rr[3]), rgba(fg, 1.0));
+                            draw_text(f.dc, &f.brush, &fmt_reset, "Reset", rect_f(rr[0], rr[1], rr[2], rr[3]), rgba(fg, fade));
                             if focused == Some(Item::SizeReset) {
                                 draw_focus(f, rr, RESET_R);
                             }
                         } else {
-                            draw_text(f.dc, &f.brush, &fmt_reset, "Reset", rect_f(rr[0], rr[1], rr[2], rr[3]), rgba(t.muted, 0.45));
+                            draw_text(f.dc, &f.brush, &fmt_reset, "Reset", rect_f(rr[0], rr[1], rr[2], rr[3]), rgba(t.muted, 0.45 * fade));
                         }
                         y += LABEL_H + LABEL_MB;
 
@@ -512,8 +527,8 @@ impl Feature for CtxMenu {
                             } else {
                                 (t.surface_hover, 0.7, t.ink)
                             };
-                            fill_rrect(f, r, ITEM_R, bg, alpha);
-                            draw_size_glyph(f, r, preset.0, preset.1, glyph_color);
+                            fill_rrect(f, r, ITEM_R, bg, alpha * fade);
+                            draw_size_glyph(f, r, preset.0, preset.1, glyph_color, fade);
                             if focused == Some(item) {
                                 draw_focus(f, r, ITEM_R);
                             }
@@ -529,7 +544,7 @@ impl Feature for CtxMenu {
             Ok(())
         })();
 
-        if dy.abs() > 0.001 {
+        if animating {
             // SAFETY: restoring the exact transform saved above.
             unsafe {
                 f.dc.SetTransform(&prev_xf);
@@ -635,7 +650,7 @@ fn fill_rrect(f: &Frame, r: [f32; 4], rad: f32, hex: u32, alpha: f32) {
 }
 
 /// 14x14 glyph mapped from viewBox 16: four faint 6x6 cells plus the active span.
-fn draw_size_glyph(f: &Frame, rect: [f32; 4], col: u8, row: u8, hex: u32) {
+fn draw_size_glyph(f: &Frame, rect: [f32; 4], col: u8, row: u8, hex: u32, fade: f32) {
     let glyph = 14.0;
     let s = glyph / 16.0;
     let gx = (rect[0] + rect[2] - glyph) * 0.5;
@@ -645,7 +660,7 @@ fn draw_size_glyph(f: &Frame, rect: [f32; 4], col: u8, row: u8, hex: u32) {
 
     // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
     unsafe {
-        f.brush.SetColor(&rgba(hex, 0.24));
+        f.brush.SetColor(&rgba(hex, 0.24 * fade));
         for &(cx, cy) in &[(1.0f32, 1.0f32), (9.0, 1.0), (1.0, 9.0), (9.0, 9.0)] {
             let x = gx + cx * s;
             let y = gy + cy * s;
@@ -655,7 +670,7 @@ fn draw_size_glyph(f: &Frame, rect: [f32; 4], col: u8, row: u8, hex: u32) {
         let ah = (if row == 2 { 14.0 } else { 6.0 }) * s;
         let ax = gx + 1.0 * s;
         let ay = gy + 1.0 * s;
-        f.brush.SetColor(&rgba(hex, 1.0));
+        f.brush.SetColor(&rgba(hex, fade));
         f.dc.FillRoundedRectangle(&rrect(ax, ay, ax + aw, ay + ah, rad), &f.brush);
     }
 }

@@ -1,12 +1,14 @@
 //! Panel header (StatusBar): date badge, done-today chip, sync status, and pin/sync/settings/close buttons.
 
+use std::time::Instant;
+
 use windows::core::Result;
 use windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE;
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
     DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
 };
-use windows_numerics::Vector2;
+use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::data::Shared;
 use crate::features::{Action, Face, Feature, Frame, Hit};
@@ -85,7 +87,10 @@ fn status_icon_color(status: &str, t: &Theme) -> (Icon, u32) {
 }
 
 #[derive(Default)]
-pub struct Header;
+pub struct Header {
+    /// When the sync icon started spinning; `None` while not syncing.
+    spin_start: Option<Instant>,
+}
 
 impl Feature for Header {
     fn draw(&mut self, f: &mut Frame, data: &Shared) -> Result<()> {
@@ -152,10 +157,27 @@ impl Feature for Header {
         let (st_icon, st_color) = status_icon_color(&data.status, t);
         let st_x = date_x + date_w + 8.0;
         let st_max_x = chip_x0 - 6.0;
+        let syncing = data.animate && data.status.contains("Menyinkron");
+        self.spin_start = if syncing { self.spin_start.or_else(|| Some(Instant::now())) } else { None };
         if st_max_x > st_x + 14.0 {
             // SAFETY: f.brush is valid.
             unsafe { f.brush.SetColor(&rgba(st_color, 1.0)) };
+            // Sync spin: one turn per 900 ms around the icon centre, composed with the panel transform.
+            let mut prev = Matrix3x2::default();
+            if let Some(s) = self.spin_start {
+                let deg = s.elapsed().as_secs_f32() * 1000.0 % 900.0 / 900.0 * 360.0;
+                let center = Vector2 { X: st_x + 7.0, Y: hy + HEADER_H * 0.5 };
+                // SAFETY: f.dc is valid inside BeginDraw/EndDraw.
+                unsafe {
+                    f.dc.GetTransform(&mut prev);
+                    f.dc.SetTransform(&(Matrix3x2::rotation_around(deg, center) * prev));
+                }
+            }
             icons::draw(f.dc, &f.brush, st_icon, st_x, hy + (HEADER_H - 14.0) * 0.5, 14.0);
+            if self.spin_start.is_some() {
+                // SAFETY: f.dc is valid.
+                unsafe { f.dc.SetTransform(&prev) };
+            }
             if !data.status.is_empty() && st_max_x > st_x + 22.0 {
                 draw_text(
                     f.dc,
@@ -253,6 +275,10 @@ impl Feature for Header {
         f.tip("Tutup (Esc)");
         f.top = div_y;
         Ok(())
+    }
+
+    fn animating(&self) -> bool {
+        self.spin_start.is_some()
     }
 
     fn click(&mut self, hit: Hit, _rect: [f32; 4], _data: &Shared) -> Option<Action> {

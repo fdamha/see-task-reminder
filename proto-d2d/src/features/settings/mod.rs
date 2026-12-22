@@ -1,5 +1,7 @@
 //! Full-panel settings overlay: theme, open trigger, animations, zoom, and shortcut legend.
 
+use std::time::Instant;
+
 use windows::core::Result;
 use windows::Win32::Graphics::Direct2D::{D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ELLIPSE};
 use windows::Win32::Graphics::DirectWrite::{
@@ -9,6 +11,7 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 use windows_numerics::Vector2;
 
+use crate::anim::Smooth;
 use crate::data::Shared;
 use crate::features::{Action, Face, Feature, Frame, Hit, Key};
 use crate::icons::{self, Icon};
@@ -100,18 +103,71 @@ fn action_for(row: usize, col: usize, data: &Shared) -> Option<Action> {
     }
 }
 
+fn card_heights() -> (f32, f32) {
+    let card1_h = PAD + (LABEL_H + 4.0 + SEG_H) * ROWS as f32 + ROW_GAP * (ROWS - 1) as f32 + 3.0 + NOTE_H + PAD;
+    let card2_h = PAD + 18.0 + 6.0 + SHORTCUTS.len() as f32 * SHORTCUT_ROW_H + PAD;
+    (card1_h, card2_h)
+}
+
+fn full_height() -> f32 {
+    let (card1_h, card2_h) = card_heights();
+    PAD + HEADER_H + BODY_GAP + card1_h + 8.0 + card2_h + PAD
+}
+
+fn row_bounds(row: usize) -> (f32, f32) {
+    let mut y = PAD;
+    for r in 0..row {
+        y += LABEL_H + 4.0 + SEG_H;
+        if r == 2 {
+            y += 3.0 + NOTE_H;
+        }
+        y += ROW_GAP;
+    }
+    let mut h = LABEL_H + 4.0 + SEG_H;
+    if row == 2 {
+        h += 3.0 + NOTE_H;
+    }
+    (y, y + h)
+}
+
 #[derive(Default)]
 pub struct SettingsPage {
     open: bool,
-    scroll: f32,
+    animate: bool,
+    scroll: Smooth,
     max_scroll: f32,
+    body_h: f32,
     focus: Option<(usize, usize)>,
+}
+
+impl SettingsPage {
+    fn scroll_to(&mut self, target: f32) {
+        let clamped = target.clamp(0.0, self.max_scroll);
+        if self.animate {
+            self.scroll.to(clamped);
+        } else {
+            self.scroll.snap(clamped);
+        }
+    }
+
+    fn ensure_row_visible(&mut self, row: usize) {
+        if self.max_scroll <= 0.0 || self.body_h <= 0.0 {
+            return;
+        }
+        let (top, bottom) = row_bounds(row);
+        let cur = self.scroll.target();
+        if top < cur {
+            self.scroll_to(top - PAD);
+        } else if bottom > cur + self.body_h {
+            self.scroll_to(bottom + PAD - self.body_h);
+        }
+    }
 }
 
 impl Feature for SettingsPage {
     fn open_settings(&mut self) {
         self.open = true;
-        self.scroll = 0.0;
+        self.scroll.snap(0.0);
         self.focus = None;
     }
 
@@ -123,9 +179,17 @@ impl Feature for SettingsPage {
         self.open
     }
 
+    fn animating(&self) -> bool {
+        self.open && self.scroll.moving()
+    }
+
+    fn desired_height(&self) -> Option<f32> {
+        self.open.then(full_height)
+    }
+
     fn dismiss(&mut self) {
         self.open = false;
-        self.scroll = 0.0;
+        self.scroll.snap(0.0);
         self.focus = None;
     }
 
@@ -133,6 +197,7 @@ impl Feature for SettingsPage {
         if !self.open {
             return Ok(());
         }
+        self.animate = data.animate;
         let t = f.theme;
         let px0 = f.x0 - PAD;
         let px1 = f.x1 + PAD;
@@ -200,11 +265,21 @@ impl Feature for SettingsPage {
         // Scrollable body area below the header.
         let body_top = hy + HEADER_H + BODY_GAP;
         let body_bottom = (data.panel_h - PAD).max(body_top);
-        let card1_h = PAD + (LABEL_H + 4.0 + SEG_H) * ROWS as f32 + ROW_GAP * (ROWS - 1) as f32 + 3.0 + NOTE_H + PAD;
-        let card2_h = PAD + 18.0 + 6.0 + SHORTCUTS.len() as f32 * SHORTCUT_ROW_H + PAD;
+        let (card1_h, card2_h) = card_heights();
         let content_h = card1_h + 8.0 + card2_h;
-        self.max_scroll = (content_h - (body_bottom - body_top)).max(0.0);
-        self.scroll = self.scroll.clamp(0.0, self.max_scroll);
+        self.body_h = body_bottom - body_top;
+        self.max_scroll = (content_h - self.body_h).max(0.0);
+        if self.scroll.target() > self.max_scroll {
+            self.scroll.to(self.max_scroll);
+        }
+        let raw_scroll = if data.animate {
+            self.scroll.step(Instant::now())
+        } else {
+            let clamped = self.scroll.target().clamp(0.0, self.max_scroll);
+            self.scroll.snap(clamped);
+            clamped
+        };
+        let scroll = (raw_scroll * f.scale).round() / f.scale;
 
         let body_clip = [px0, body_top, px1, body_bottom];
         // SAFETY: f.dc is valid; balanced by PopAxisAlignedClip below.
@@ -215,7 +290,7 @@ impl Feature for SettingsPage {
         let inner_w = cx1 - cx0;
 
         // Card 1: segmented controls.
-        let c1_y = body_top - self.scroll;
+        let c1_y = body_top - scroll;
         let c1_rr = rrect(f.x0, c1_y, f.x1, c1_y + card1_h, CARD_R);
         // SAFETY: f.dc and f.brush are valid.
         unsafe {
@@ -361,11 +436,13 @@ impl Feature for SettingsPage {
             Key::Up => {
                 let row = self.focus.map_or(0, |(r, _)| (r + ROWS - 1) % ROWS);
                 self.focus = Some((row, current_col(row, data)));
+                self.ensure_row_visible(row);
                 Some(None)
             }
             Key::Down => {
                 let row = self.focus.map_or(0, |(r, _)| (r + 1) % ROWS);
                 self.focus = Some((row, current_col(row, data)));
+                self.ensure_row_visible(row);
                 Some(None)
             }
             Key::Left => {
@@ -401,8 +478,17 @@ impl Feature for SettingsPage {
         if horizontal || self.max_scroll <= 0.0 {
             return Some(false);
         }
-        let prev = self.scroll;
-        self.scroll = (self.scroll - notches * 36.0).clamp(0.0, self.max_scroll);
-        Some((self.scroll - prev).abs() > 0.01)
+        let delta = -notches * 100.0;
+        let prev = self.scroll.target();
+        let next = (prev + delta).clamp(0.0, self.max_scroll);
+        if (next - prev).abs() <= 0.01 {
+            return Some(false);
+        }
+        if !self.animate || notches.abs() < 1.0 {
+            self.scroll.snap(next);
+        } else {
+            self.scroll.add(delta, self.max_scroll);
+        }
+        Some(true)
     }
 }

@@ -241,6 +241,17 @@ pub fn reorder_ids(ids: &[String], dragged_id: &str, target_id: &str) -> Vec<Str
 pub const SUB_ROW_GAP: f32 = 4.0;
 pub const SUB_MORE_H: f32 = 14.0;
 
+/// Minimum unit height for 2-row cards (matches `computeRowUnit` in tauriApi.ts).
+pub fn row_unit(heights: &[f32]) -> f32 {
+    let mut min_h = f32::INFINITY;
+    for &h in heights {
+        if h.is_finite() && h > 0.0 && h < min_h {
+            min_h = h;
+        }
+    }
+    if min_h.is_finite() { min_h.clamp(48.0, 80.0) } else { 56.0 }
+}
+
 /// Returns `(shown, hidden)`: how many full subtask rows fit in `avail_h`,
 /// reserving one `more_h` line when not all fit.
 pub fn fit_subtasks(heights: &[f32], avail_h: f32, gap: f32, more_h: f32) -> (usize, usize) {
@@ -584,6 +595,15 @@ mod tests {
         assert!((mid[0] - 87.5).abs() < 1e-4);
         assert!(!rect_moved(a, [0.4, 10.0, 100.0, 50.0]));
         assert!(rect_moved(a, [0.6, 10.0, 100.0, 50.0]));
+    }
+
+    #[test]
+    fn row_unit_clamps_and_defaults() {
+        assert_eq!(row_unit(&[]), 56.0);
+        assert_eq!(row_unit(&[0.0, -10.0, f32::NAN]), 56.0);
+        assert_eq!(row_unit(&[32.0, 60.0]), 48.0);
+        assert_eq!(row_unit(&[64.0, 72.0]), 64.0);
+        assert_eq!(row_unit(&[120.0, 95.0]), 80.0);
     }
 
     #[test]
