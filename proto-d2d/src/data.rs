@@ -87,6 +87,8 @@ pub struct Shared {
     added: u32,
     /// Ids of the worker's copies of those: already on screen, so no second entrance.
     pub settled: Vec<String>,
+    /// The quick-add text box is open, so an empty report does not mean the user left it.
+    pub drafting: bool,
 }
 
 impl Shared {
@@ -125,6 +127,7 @@ impl Shared {
             adding: Vec::new(),
             added: 0,
             settled: Vec::new(),
+            drafting: false,
         }
     }
 

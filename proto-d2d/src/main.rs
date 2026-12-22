@@ -161,6 +161,7 @@ fn finish_edit(
     let text = e.editor.text();
     let prev_fg = e.editor.prev_fg();
     *closing = Some(e.editor);
+    data.drafting = false;
     match e.target {
         // the draft is kept whatever closed the editor; only Enter sends it
         EditTarget::Draft => {
@@ -171,6 +172,7 @@ fn finish_edit(
                     if let Ok(mut editor) = editor::Editor::open(hwnd, next.rect, scale, "", (next.color, theme::DARK.on_card), next.display, next.size, editor::Mode::Draft) {
                         editor.set_prev_fg(prev_fg);
                         *editing = Some(Editing { editor, target: EditTarget::Draft, old: String::new(), next_box: Some(next) });
+                        data.drafting = true;
                     }
                 }
             }
