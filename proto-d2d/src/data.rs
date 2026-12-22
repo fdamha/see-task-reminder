@@ -45,6 +45,11 @@ pub struct Shared {
     pub pinned: bool,
     pub dim: bool,
     pub panel_h: f32,
+    /// Height of the window; the panel is centred in it, `panel_y` below its top.
+    pub win_h: f32,
+    pub panel_y: f32,
+    /// How long the current toast stays, for its countdown line.
+    pub toast_ms: u32,
     /// The quick-capture bar is up instead of the panel.
     pub capture: bool,
     /// Windows "Animation effects" is on (and not switched off in settings).
@@ -79,6 +84,9 @@ impl Shared {
             pinned: false,
             dim: false,
             panel_h,
+            win_h: panel_h,
+            panel_y: 0.0,
+            toast_ms: 0,
             capture: false,
             animate: true,
             settings: Settings::default(),

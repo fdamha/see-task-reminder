@@ -152,7 +152,8 @@ pub fn placement(zoom: f32) -> Placement {
 
     let w = (ui::WIN_W * scale).round() as i32;
     let work_h = (work.bottom - work.top).max(1);
-    let h = ((ui::PANEL_H * scale).round() as i32).min(work_h);
+    // tall enough for the longest list; the panel itself is drawn shorter
+    let h = ((work_h as f32 * 0.8) as i32).max((ui::MIN_H * scale).round() as i32).min(work_h);
     let x = work.right - w;
     let y = work.top + (work_h - h) / 2;
 
@@ -299,7 +300,7 @@ pub fn watch(hwnd: HWND, on: bool) {
 }
 
 /// (cursor over the window, a mouse button held) right now.
-pub fn pointer_state(hwnd: HWND) -> (bool, bool) {
+pub fn pointer_state(hwnd: HWND, panel: (i32, i32)) -> (bool, bool) {
     let mut pt = POINT::default();
     // SAFETY: out-pointer is valid; the other calls have no preconditions.
     unsafe {
@@ -312,7 +313,7 @@ pub fn pointer_state(hwnd: HWND) -> (bool, bool) {
             pid == GetCurrentProcessId()
                 || (GetWindowRect(hwnd, &mut r).is_ok()
                     && pt.x >= r.right - (r.right - r.left) / 30 && pt.x < r.right
-                    && pt.y >= r.top && pt.y < r.bottom)
+                    && pt.y >= r.top + panel.0 && pt.y < r.top + panel.1)
         };
         let down = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
             .iter()

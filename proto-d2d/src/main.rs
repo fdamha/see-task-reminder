@@ -245,7 +245,7 @@ impl Panel {
         let now = Instant::now();
         self.anim.toggle(now);
         self.behavior.opened(reason, now);
-        window::set_region(self.hwnd, &ui::region_rects(true, scale, panel_h));
+        window::set_region(self.hwnd, &ui::region_rects(true, scale, 0.0, panel_h));
         window::watch(self.hwnd, true);
         // only the keyboard/tray paths take focus: peek, wake and clicks leave CAD alone
         if reason == OpenReason::Keyboard {
@@ -276,6 +276,11 @@ impl Panel {
             self.open(OpenReason::Keyboard, panel_h, scale);
         }
     }
+}
+
+/// Top and bottom of the panel inside the window, in pixels.
+fn panel_span(data: &Shared, scale: f32) -> (i32, i32) {
+    ((data.panel_y * scale) as i32, ((data.panel_y + data.panel_h) * scale).ceil() as i32)
 }
 
 fn today() -> String {
@@ -349,7 +354,12 @@ fn main() -> Result<()> {
     let mut trim_after_draw = false;
     let mut hover_since = Instant::now();
     let mut faded: Option<(usize, usize)> = None;
-    window::set_region(hwnd, &ui::region_rects(false, place.scale, data.panel_h));
+    let mut height = anim::HeightAnim::default();
+    height.reset(data.panel_h);
+    // the first measured height after opening is taken as is
+    let mut fresh_open = true;
+    let mut cards_moved = false;
+    window::set_region(hwnd, &ui::region_rects(false, place.scale, 0.0, data.panel_h));
     window::show(hwnd);
     let mut panel = Panel { hwnd, anim: anim::Anim::new(), behavior: Behavior::new(), prev_focus: None, tx: tx.clone() };
     panel.anim.set_enabled(data.animate);
@@ -364,6 +374,16 @@ fn main() -> Result<()> {
     let mut msg = MSG::default();
     loop {
         for event in window::take_events() {
+            // pointer positions reach the features relative to the panel's top
+            let off = (data.panel_y * place.scale).round() as i32;
+            let event = match event {
+                window::Event::Press { x, y } => window::Event::Press { x, y: y - off },
+                window::Event::Click { x, y } if panel.is_open() => window::Event::Click { x, y: y - off },
+                window::Event::RClick { x, y } => window::Event::RClick { x, y: y - off },
+                window::Event::Move { x, y } => window::Event::Move { x, y: y - off },
+                window::Event::Wheel { notches, y } => window::Event::Wheel { notches, y: y - off },
+                other => other,
+            };
             let mut close_capture = false;
             // other ways of opening the panel replace the capture bar
             if data.capture
@@ -380,7 +400,7 @@ fn main() -> Result<()> {
                 finish_edit(&mut editing, &mut closing, &mut data, &mut list, false, false, hwnd, place.scale, &tx);
                 data.capture = false;
                 hover = None;
-                window::set_region(hwnd, &ui::region_rects(false, place.scale, data.panel_h));
+                window::set_region(hwnd, &ui::region_rects(false, place.scale, 0.0, data.panel_h));
                 dirty = true;
             }
             // the bar has no open animation: it is fully there
@@ -532,7 +552,7 @@ fn main() -> Result<()> {
                 }
                 window::Event::Deactivate => {}
                 window::Event::Tick if panel.is_open() => {
-                    let (inside, down) = window::pointer_state(hwnd);
+                    let (inside, down) = window::pointer_state(hwnd, panel_span(&data, place.scale));
                     let down = down && !system::taskbar_under_cursor();
                     let held = editing.is_some() || list.iter().any(|f| f.holds_open());
                     if panel.behavior.tick(Instant::now(), inside, down, held) {
@@ -568,7 +588,8 @@ fn main() -> Result<()> {
                     panel.anim.set_enabled(data.animate);
                     finish_edit(&mut editing, &mut closing, &mut data, &mut list, true, false, hwnd, place.scale, &tx);
                     place = window::placement(settings.zoom as f32 / 100.0);
-                    data.panel_h = place.panel_h;
+                    (data.panel_h, data.win_h, data.panel_y) = (place.panel_h, place.panel_h, 0.0);
+                    height.reset(place.panel_h);
                     window::place(hwnd, &place);
                     // one composition target per window: drop the old chain first
                     drop(gfx);
@@ -576,7 +597,7 @@ fn main() -> Result<()> {
                     paint::clear_cache();
                     icons::clear_cache();
                     let open = panel.is_open() || panel.anim.is_running();
-                    window::set_region(hwnd, &ui::region_rects(open, place.scale, data.panel_h));
+                    window::set_region(hwnd, &ui::region_rects(open, place.scale, 0.0, data.panel_h));
                     dirty = true;
                 }
                 window::Event::TaskbarCreated => {
@@ -666,7 +687,7 @@ fn main() -> Result<()> {
                 window::Event::EditDone { commit, enter } => {
                     dirty |= finish_edit(&mut editing, &mut closing, &mut data, &mut list, commit, enter, hwnd, place.scale, &tx);
                     // Enter and Esc end the capture; a blur only when the pointer left the bar
-                    close_capture = data.capture && (enter || !commit || !window::pointer_state(hwnd).0);
+                    close_capture = data.capture && (enter || !commit || !window::pointer_state(hwnd, panel_span(&data, place.scale)).0);
                 }
             }
 
@@ -798,6 +819,7 @@ fn main() -> Result<()> {
                         let title = data.cache.tasks.iter().find(|t| t.id == task_id).map(|t| t.title.clone()).unwrap_or_default();
                         data.toast = Some(format!("Selesai: {title}"));
                         pending = Some(Pending { project_id, task_id, kind: Undoable::Done });
+                        data.toast_ms = window::UNDO_DONE_MS;
                         window::undo_timer(hwnd, Some(window::UNDO_DONE_MS));
                     }
                 }
@@ -817,9 +839,9 @@ fn main() -> Result<()> {
                     let to_px = |v: f32| (v * place.scale).round() as i32;
                     let rect = RECT {
                         left: place.x + to_px(rect[0]),
-                        top: place.y + to_px(rect[1]),
+                        top: place.y + to_px(rect[1] + data.panel_y),
                         right: place.x + to_px(rect[2]),
-                        bottom: place.y + to_px(rect[3]),
+                        bottom: place.y + to_px(rect[3] + data.panel_y),
                     };
                     let mode = match target {
                         // Draft mode reports every change, so the bar's pills follow the typing
@@ -848,6 +870,7 @@ fn main() -> Result<()> {
                     data.hide(&task_id);
                     data.toast = Some(format!("Dihapus: {title}"));
                     pending = Some(Pending { project_id, task_id, kind: Undoable::Delete });
+                    data.toast_ms = window::UNDO_DELETE_MS;
                     window::undo_timer(hwnd, Some(window::UNDO_DELETE_MS));
                     data_changed(&data, &mut list);
                     hover = None;
@@ -897,7 +920,7 @@ fn main() -> Result<()> {
                 data.capture = false;
                 capture_text.clear();
                 hover = None;
-                window::set_region(hwnd, &ui::region_rects(false, place.scale, data.panel_h));
+                window::set_region(hwnd, &ui::region_rects(false, place.scale, 0.0, data.panel_h));
                 system::restore_focus(hwnd, capture_prev);
                 trim_after_draw = true;
                 dirty = true;
@@ -954,16 +977,40 @@ fn main() -> Result<()> {
         let fading = hover_t < 1.0 || data.hover_t < 1.0;
         data.hover_t = hover_t;
 
+        // closed (or the capture bar): the panel is the whole window again
+        if data.capture || (!panel.is_open() && !panel.anim.is_running()) {
+            if !fresh_open {
+                fresh_open = true;
+                height.reset(data.win_h);
+                (data.panel_h, data.panel_y) = (data.win_h, 0.0);
+                if !data.capture {
+                    window::set_region(hwnd, &ui::region_rects(false, place.scale, 0.0, data.win_h));
+                }
+                dirty = true;
+            }
+        } else if fresh_open && panel.is_open() {
+            list.iter_mut().for_each(|f| f.panel_opened());
+        }
+        // glide the height; the centred panel grows both ways
+        if height.running() {
+            data.panel_h = height.tick(Instant::now());
+            data.panel_y = ((data.win_h - data.panel_h) * 0.5 * place.scale).round() / place.scale;
+            if !height.running() {
+                window::set_region(hwnd, &ui::region_rects(true, place.scale, data.panel_y, data.panel_h));
+            }
+            dirty = true;
+        }
+
         // one more frame after a card animation ends, so it lands on the final spot
         let cards_moving = panel.is_open() && list.iter().any(|f| f.animating());
-        let animating = panel.anim.is_running() || cards_moving || settle || fading;
+        let animating = panel.anim.is_running() || cards_moving || settle || fading || height.running();
         settle = cards_moving;
         if animating || dirty {
             gfx.wait_frame();
             let (v, finished) = panel.anim.tick(Instant::now());
             value = v;
             let drawn = gfx.draw(|dc, dw| {
-                hits = ui::draw(dc, dw, &fonts, v, &data, hover, &mut list)?;
+                hits = ui::draw(dc, dw, &fonts, v, place.scale, &data, hover, &mut list)?;
                 Ok(())
             });
             if drawn.is_err() {
@@ -977,14 +1024,40 @@ fn main() -> Result<()> {
             }
             dirty = false;
             closing = None;
-            if finished {
+            // the height the content wants; frozen while a text box or a drag is pinned to it
+            if panel.is_open() && !data.capture && editing.is_none() && dragging.is_none() {
+                if let Some(want) = list.iter().rev().find_map(|f| f.desired_height()) {
+                    let min = list.iter().map(|f| f.min_height()).fold(ui::MIN_H, f32::max).min(data.win_h);
+                    let want = want.ceil().clamp(min, data.win_h);
+                    if (want - height.target()).abs() >= 4.0 {
+                        let now = Instant::now();
+                        let instant = fresh_open || !data.animate;
+                        height.set(want, now, instant);
+                        if instant {
+                            data.panel_h = want;
+                            data.panel_y = ((data.win_h - want) * 0.5 * place.scale).round() / place.scale;
+                            window::set_region(hwnd, &ui::region_rects(true, place.scale, data.panel_y, want));
+                        } else {
+                            // clip to the taller of both ends until the glide is done
+                            let tall = want.max(data.panel_h);
+                            window::set_region(hwnd, &ui::region_rects(true, place.scale, (data.win_h - tall) * 0.5, tall));
+                        }
+                        dirty = true;
+                    }
+                    fresh_open = false;
+                }
+            }
+            // content that was scrolling has stopped: something else may be under the pointer
+            let stopped = cards_moved && !cards_moving;
+            cards_moved = cards_moving;
+            if finished || stopped {
                 // what sits under a resting pointer may have changed
                 let now = pointer.and_then(|p| hit_at(&hits, p, value, place.scale)).map(|h| h.0);
                 dirty |= now != hover;
                 hover = now;
             }
             if finished && !panel.is_open() {
-                window::set_region(hwnd, &ui::region_rects(false, place.scale, data.panel_h));
+                window::set_region(hwnd, &ui::region_rects(false, place.scale, 0.0, data.panel_h));
                 gfx.trim();
             }
             if trim_after_draw {
@@ -995,7 +1068,7 @@ fn main() -> Result<()> {
 
         // SAFETY: msg is a valid MSG owned by this thread.
         unsafe {
-            if panel.anim.is_running() || dirty || settle || data.hover_t < 1.0 {
+            if panel.anim.is_running() || height.running() || dirty || settle || data.hover_t < 1.0 {
                 while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                     if msg.message == WM_QUIT {
                         return Ok(());

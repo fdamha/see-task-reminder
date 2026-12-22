@@ -1,6 +1,7 @@
 //! Panel parent: window geometry, the panel background and the feature draw loop.
 use windows::core::Result;
 use windows::Win32::Foundation::RECT;
+use windows_numerics::Matrix3x2;
 use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext;
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
@@ -16,7 +17,7 @@ use crate::theme::{DARK, LIGHT};
 pub const BOUNCE: f32 = 6.0;
 pub const WIN_W: f32 = BOUNCE + PANEL_W + 10.0; // bounce 6 + panel 368 + 10 gap = 384
 pub const PANEL_W: f32 = 368.0;
-pub const PANEL_H: f32 = 700.0;
+pub const MIN_H: f32 = 320.0;
 pub const NOTCH_W: f32 = 22.0;
 pub const NOTCH_H: f32 = 144.0; // body 116 + 14 concave fillet top & bottom
 pub const NOTCH_BODY_H: f32 = 116.0;
@@ -44,12 +45,13 @@ pub fn notch_top(panel_h: f32) -> f32 {
     (panel_h - NOTCH_H) * 0.5
 }
 
-pub fn region_rects(open: bool, scale: f32, panel_h: f32) -> Vec<RECT> {
+/// `panel_h` is the window height when closed, the panel height (at `panel_y`) when open.
+pub fn region_rects(open: bool, scale: f32, panel_y: f32, panel_h: f32) -> Vec<RECT> {
     if !open {
         let ny = notch_top(panel_h);
         return vec![px_rect(WIN_W - NOTCH_W, ny, WIN_W, ny + NOTCH_H, scale)];
     }
-    vec![px_rect(0.0, 0.0, BOUNCE + PANEL_W, panel_h, scale)]
+    vec![px_rect(0.0, panel_y, BOUNCE + PANEL_W, panel_y + panel_h, scale)]
 }
 
 pub fn hit_notch(x: i32, y: i32, scale: f32, panel_h: f32) -> bool {
@@ -99,6 +101,7 @@ pub fn draw(
     dw: &IDWriteFactory,
     fonts: &Fonts,
     value: f32,
+    scale: f32,
     data: &Shared,
     hover: Option<Hit>,
     list: &mut [Box<dyn Feature>],
@@ -114,6 +117,7 @@ pub fn draw(
         dw,
         brush,
         theme: t,
+        scale,
         fonts: features::font_collection(fonts),
         x0: px + PANEL_PAD,
         x1: px + PANEL_W - PANEL_PAD,
@@ -125,6 +129,9 @@ pub fn draw(
         owner: 0,
         tips: Vec::new(),
     };
+    // every feature draws from y = 0; a shorter panel is just shifted down
+    // SAFETY: dc is active.
+    unsafe { dc.SetTransform(&Matrix3x2::translation(0.0, data.panel_y)) };
     if !collapsed && !data.capture {
         // SAFETY: dc and brush valid.
         unsafe {
@@ -141,5 +148,7 @@ pub fn draw(
     if data.tooltip {
         draw_tooltip(&mut f)?;
     }
+    // SAFETY: dc is active.
+    unsafe { dc.SetTransform(&Matrix3x2::identity()) };
     Ok(f.hits)
 }

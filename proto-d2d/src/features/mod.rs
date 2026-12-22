@@ -181,6 +181,8 @@ pub struct Frame<'a> {
     /// Solid brush; set the color before every use.
     pub brush: ID2D1SolidColorBrush,
     pub theme: &'static Theme,
+    /// Pixels per DIP, to snap moving content to whole pixels.
+    pub scale: f32,
     pub fonts: Option<IDWriteFontCollection>,
     /// Padded content edges (they slide while the panel opens).
     pub x0: f32,
@@ -268,6 +270,20 @@ pub trait Feature {
     fn animating(&self) -> bool {
         false
     }
+
+    /// Panel height (DIPs) that would fit this feature's content, as of the last draw.
+    /// `None` = no opinion. Overlays win over the features below them.
+    fn desired_height(&self) -> Option<f32> {
+        None
+    }
+
+    /// The panel must not get shorter than this (an open menu).
+    fn min_height(&self) -> f32 {
+        0.0
+    }
+
+    /// The panel just started opening.
+    fn panel_opened(&mut self) {}
 
     /// Show the card menu with its top-left near (x, y), window DIPs.
     fn open_menu(&mut self, _req: MenuRequest, _x: f32, _y: f32) {}
