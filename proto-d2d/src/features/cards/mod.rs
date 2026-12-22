@@ -2582,6 +2582,7 @@ impl Feature for Cards {
             return Some(None);
         }
         match key {
+            Key::Menu | Key::Star => None,
             Key::Escape if self.carrying() => {
                 self.drag = None;
                 Some(None)

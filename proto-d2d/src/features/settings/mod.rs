@@ -470,7 +470,7 @@ impl Feature for SettingsPage {
                     Some(None)
                 }
             }
-            Key::Delete => Some(None),
+            Key::Delete | Key::Menu | Key::Star => Some(None),
         }
     }
 

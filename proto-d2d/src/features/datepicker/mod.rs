@@ -309,7 +309,7 @@ impl Feature for DatePicker {
             Key::Right => 1,
             Key::Up => -7,
             Key::Down => 7,
-            Key::Delete => return Some(None),
+            Key::Delete | Key::Menu | Key::Star => return Some(None),
         };
         o.cursor = cursor.map(|d| d + Duration::days(step));
         o.keyboard = true;
