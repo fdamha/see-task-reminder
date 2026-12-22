@@ -250,6 +250,8 @@ pub fn save_tokens_to_dir(dir: &Path, tokens: &StoredTokens) -> Result<(), AuthE
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     fs::create_dir_all(dir)
         .map_err(|e| AuthError::Other(format!("Gagal membuat folder data aplikasi: {e}")))?;
+    // the old app and this one share the temp file name
+    let _file_lock = crate::storage::acquire_file_lock(dir, "tokens.lock").map_err(AuthError::Other)?;
     let json = serde_json::to_string_pretty(tokens)
         .map_err(|e| AuthError::Other(format!("Gagal memformat tokens.json: {e}")))?;
 

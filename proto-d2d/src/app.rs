@@ -916,12 +916,12 @@ impl App {
                 }
                 Undoable::Done => {
                     apply(&mut self.data, &mut self.list, TaskChange { task_id: p.task_id.clone(), done: Some(false), title: None });
-                    let _ = self.tx.send(Cmd::SetDone { project_id: p.project_id, task_id: p.task_id, done: false });
+                    let _ = self.tx.send(Cmd::SetDone { project_id: current_project(&self.data, &p.task_id, p.project_id), task_id: p.task_id, done: false });
                 }
                 Undoable::Edit { title, notes } => {
                     self.data.set_card(&p.task_id, title.as_deref(), notes.as_deref());
                     data_changed(&self.data, &mut self.list);
-                    let _ = self.tx.send(Cmd::Edit { project_id: p.project_id, task_id: p.task_id, title, notes });
+                    let _ = self.tx.send(Cmd::Edit { project_id: current_project(&self.data, &p.task_id, p.project_id), task_id: p.task_id, title, notes });
                 }
                 Undoable::Star(ids) => {
                     self.data.set_starred(&ids);
@@ -1106,4 +1106,9 @@ impl App {
         }
         Ok(true)
     }
+}
+
+/// A sync may have moved the task while the toast was up; the old list would answer 404.
+fn current_project(data: &Shared, task_id: &str, fallback: String) -> String {
+    data.cache.tasks.iter().find(|t| t.id == task_id).map_or(fallback, |t| t.project_id.clone())
 }
