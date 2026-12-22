@@ -88,12 +88,16 @@ struct Pending {
     kind: Undoable,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(PartialEq)]
 enum Undoable {
     /// Hidden here, not yet written.
     Delete,
     /// Already written; undo unchecks it.
     Done,
+    /// The text before the edit; `None` = that field did not change.
+    Edit { title: Option<String>, notes: Option<String> },
+    /// The starred list before the change.
+    Star(Vec<String>),
 }
 
 /// The undo window is over (or another action came): write what was held back.
@@ -154,6 +158,7 @@ fn finish_edit(
     closing: &mut Option<editor::Editor>,
     data: &mut Shared,
     list: &mut [Box<dyn Feature>],
+    undo: &mut Option<Pending>,
     commit: bool,
     enter: bool,
     hwnd: HWND,
@@ -198,6 +203,7 @@ fn finish_edit(
             let title = text.trim();
             if commit && !title.is_empty() && title != e.old {
                 apply(data, list, TaskChange { task_id: task_id.clone(), done: None, title: Some(title.to_owned()) });
+                *undo = Some(Pending { project_id: project_id.clone(), task_id: task_id.clone(), kind: Undoable::Edit { title: Some(e.old), notes: None } });
                 let _ = tx.send(Cmd::Edit { project_id, task_id, title: Some(title.to_owned()), notes: None });
             }
         }
@@ -208,6 +214,8 @@ fn finish_edit(
                     let title_patch = (title != old_title).then_some(title);
                     let notes_patch = (notes != old_notes).then_some(notes);
                     if title_patch.is_some() || notes_patch.is_some() {
+                        let kind = Undoable::Edit { title: title_patch.as_ref().map(|_| old_title), notes: notes_patch.as_ref().map(|_| old_notes) };
+                        *undo = Some(Pending { project_id: project_id.clone(), task_id: task_id.clone(), kind });
                         lock_size(data, &task_id, notes_patch.as_deref(), None, tx);
                         data.set_card(&task_id, title_patch.as_deref(), notes_patch.as_deref());
                         data_changed(data, list);
@@ -219,13 +227,14 @@ fn finish_edit(
         EditTarget::NewSubtask { project_id, parent_id } => {
             let text = text.replace(['\r', '\n'], " ");
             let title = text.trim();
-            if commit && enter && !title.is_empty() {
+            // saved however the box closed (Esc aside); only Enter opens the next one
+            if commit && !title.is_empty() {
                 let _ = tx.send(Cmd::AddSubtask {
                     project_id: project_id.clone(),
                     parent_id: parent_id.clone(),
                     title: title.to_owned(),
                 });
-                if let Some(mut next) = e.next_box {
+                if let Some(mut next) = e.next_box.filter(|_| enter) {
                     let step = ((SUBTASK_ROW_STEP * scale).round() as i32).min((next.floor - next.rect.bottom).max(0));
                     next.rect.top += step;
                     next.rect.bottom += step;
@@ -301,6 +310,13 @@ impl Panel {
             if restore {
                 system::restore_focus(self.hwnd, prev);
             }
+        }
+    }
+
+    /// Take the keyboard for an open panel, remembering whom to give it back to.
+    fn focus(&mut self) {
+        if !system::in_front(self.hwnd) {
+            self.prev_focus = Some(system::take_focus(self.hwnd));
         }
     }
 

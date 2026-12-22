@@ -3,8 +3,8 @@
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
-    NOTIFY_ICON_MESSAGE,
+    Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    NOTIFYICONDATAW, NOTIFY_ICON_MESSAGE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos,
@@ -26,6 +26,7 @@ const ID_SYNC: usize = 4;
 const ID_LOGIN: usize = 5;
 const ID_QUIT: usize = 6;
 const ID_AUTOSTART: usize = 7;
+const ID_RESET_NOTCH: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TrayCmd {
@@ -35,6 +36,7 @@ pub enum TrayCmd {
     Sync,
     Login,
     Autostart,
+    ResetNotch,
     Quit,
 }
 
@@ -135,6 +137,27 @@ impl Tray {
     pub fn re_add(&self) {
         notify(self.hwnd, self.icon, NIM_ADD);
     }
+
+    /// Short Windows notification from the tray icon.
+    pub fn balloon(&self, text: &str) {
+        let mut nid = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: self.hwnd,
+            uID: ICON_ID,
+            uFlags: NIF_INFO,
+            ..Default::default()
+        };
+        // one unit short of each buffer keeps the terminating NUL
+        let (title, info) = (nid.szInfoTitle.len() - 1, nid.szInfo.len() - 1);
+        for (dst, src) in nid.szInfoTitle[..title].iter_mut().zip("See".encode_utf16()) {
+            *dst = src;
+        }
+        for (dst, src) in nid.szInfo[..info].iter_mut().zip(text.encode_utf16()) {
+            *dst = src;
+        }
+        // SAFETY: nid has a valid cbSize, hwnd and null-terminated strings.
+        let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) };
+    }
 }
 
 impl Drop for Tray {
@@ -173,6 +196,7 @@ pub fn menu(hwnd: HWND, hour_checked: bool, indefinite_checked: bool) -> Option<
         let _ = AppendMenuW(hmenu, MF_STRING, ID_SYNC, w!("Sinkron Sekarang"));
         let _ = AppendMenuW(hmenu, MF_STRING, ID_LOGIN, w!("Login Ulang Google"));
         let _ = AppendMenuW(hmenu, fa, ID_AUTOSTART, w!("Jalankan saat Windows dimulai"));
+        let _ = AppendMenuW(hmenu, MF_STRING, ID_RESET_NOTCH, w!("Reset posisi notch"));
         let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
         let _ = AppendMenuW(hmenu, MF_STRING, ID_QUIT, w!("Keluar"));
     }
@@ -204,6 +228,7 @@ pub fn menu(hwnd: HWND, hour_checked: bool, indefinite_checked: bool) -> Option<
         ID_SYNC => Some(TrayCmd::Sync),
         ID_LOGIN => Some(TrayCmd::Login),
         ID_AUTOSTART => Some(TrayCmd::Autostart),
+        ID_RESET_NOTCH => Some(TrayCmd::ResetNotch),
         ID_QUIT => Some(TrayCmd::Quit),
         _ => None,
     }

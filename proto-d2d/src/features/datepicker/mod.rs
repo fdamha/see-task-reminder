@@ -15,6 +15,7 @@ use crate::features::popover::{self, EDGE, HIT_BACKDROP};
 use crate::features::{Action, Face, Feature, Frame, Hit, Key};
 use crate::paint::{draw_text, rect_f, rgba, rrect};
 use crate::snooze;
+use crate::window::{PAGE_DOWN, PAGE_UP};
 
 const W: f32 = 232.0;
 const PAD: f32 = 8.0;
@@ -309,15 +310,28 @@ impl Feature for DatePicker {
             Key::Right => 1,
             Key::Up => -7,
             Key::Down => 7,
-            Key::Delete | Key::Menu | Key::Star => return Some(None),
+            // "Hapus tanggal"
+            Key::Delete => return Some(self.pick(None)),
+            Key::Menu | Key::Star => return Some(None),
         };
         o.cursor = cursor.map(|d| d + Duration::days(step));
         o.keyboard = true;
         Some(None)
     }
 
-    fn char_input(&mut self, _c: char, _data: &Shared) -> Option<Option<Action>> {
-        self.open.is_some().then_some(None)
+    fn char_input(&mut self, c: char, data: &Shared) -> Option<Option<Action>> {
+        let cursor = self.cursor(data);
+        let o = self.open.as_mut()?;
+        let month = Months::new(1);
+        let next = match c {
+            '\u{8}' => return Some(self.pick(None)),
+            PAGE_UP => cursor.and_then(|d| d.checked_sub_months(month)),
+            PAGE_DOWN => cursor.and_then(|d| d.checked_add_months(month)),
+            _ => return Some(None),
+        };
+        o.cursor = next;
+        o.keyboard = true;
+        Some(None)
     }
 }
 

@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use see_core::models::{CardLayout, TaskItem};
+use see_core::models::{CardLayout, OfflineOp, TaskItem};
 
 use crate::data::{color_idx, Shared, TaskChange, Urgency};
 
@@ -39,6 +39,8 @@ pub struct Card {
     pub col_span: u8,
     pub row_span: u8,
     pub days_left: Option<u32>,
+    /// Google refused a change to this card or one of its subtasks.
+    pub failed: bool,
 }
 
 pub fn card_copy_text(card: &Card) -> String {
@@ -144,6 +146,19 @@ pub fn rebuild_cards(data: &Shared, visible_done: &HashSet<String>) -> Vec<Card>
             .collect()
     };
 
+    let failed: HashSet<&str> = cache
+        .failed_ops
+        .iter()
+        .map(|f| match &f.op {
+            OfflineOp::CreateTask { temp_id, .. } => temp_id.as_str(),
+            OfflineOp::CompleteTask { task_id, .. }
+            | OfflineOp::UncompleteTask { task_id, .. }
+            | OfflineOp::DeleteTask { task_id, .. }
+            | OfflineOp::UpdateTask { task_id, .. }
+            | OfflineOp::MoveTask { task_id, .. } => task_id.as_str(),
+        })
+        .collect();
+
     let tomorrow = next_day(&data.today);
     let tab_layouts = cache.card_layouts.get(&data.active);
 
@@ -169,9 +184,9 @@ pub fn rebuild_cards(data: &Shared, visible_done: &HashSet<String>) -> Vec<Card>
             } else {
                 None
             };
-            let subs = subs_by_parent
-                .remove(t.id.as_str())
-                .unwrap_or_default()
+            let children = subs_by_parent.remove(t.id.as_str()).unwrap_or_default();
+            let failed = failed.contains(t.id.as_str()) || children.iter().any(|s| failed.contains(s.id.as_str()));
+            let subs = children
                 .into_iter()
                 .map(|s| Sub {
                     id: s.id.clone(),
@@ -195,6 +210,7 @@ pub fn rebuild_cards(data: &Shared, visible_done: &HashSet<String>) -> Vec<Card>
                 col_span,
                 row_span,
                 days_left,
+                failed,
             }
         })
         .collect()
@@ -486,6 +502,16 @@ mod tests {
         assert_eq!(cards[2].due, Some(("Terlewat".into(), Urgency::Overdue)));
         assert_eq!(cards[2].subs.len(), 1);
         assert_eq!(cards[2].subs[0].id, "s1");
+        assert!(!cards[2].failed);
+
+        // a refused change to a subtask marks its parent's card
+        d.cache.failed_ops.push(see_core::models::FailedOp {
+            op: OfflineOp::DeleteTask { project_id: "p1".into(), task_id: "s1".into() },
+            reason: String::new(),
+            failed_at: String::new(),
+        });
+        let cards = rebuild_cards(&d, &HashSet::new());
+        assert_eq!(cards.iter().map(|c| c.failed).collect::<Vec<_>>(), [false, false, true]);
     }
 
     #[test]
@@ -552,6 +578,7 @@ mod tests {
             col_span: 1,
             row_span: 1,
             days_left: None,
+            failed: false,
         };
         assert_eq!(card_edit_text(&c), "Judul");
         assert_eq!(card_copy_text(&c), "Judul");

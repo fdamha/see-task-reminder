@@ -50,7 +50,23 @@ pub(crate) struct App {
 
 impl App {
     fn finish_edit(&mut self, commit: bool, enter: bool) -> bool {
-        finish_edit(&mut self.editing, &mut self.closing, &mut self.data, &mut self.list, commit, enter, self.hwnd, self.place.scale, &self.tx)
+        let mut undo = None;
+        let redraw = finish_edit(&mut self.editing, &mut self.closing, &mut self.data, &mut self.list, &mut undo, commit, enter, self.hwnd, self.place.scale, &self.tx);
+        if let Some(p) = undo {
+            self.offer_undo(p, "Teks diubah".into(), window::UNDO_DELETE_MS);
+        }
+        redraw
+    }
+
+    /// Show the undo toast; whatever could still be undone before is now final.
+    fn offer_undo(&mut self, pending: Pending, text: String, ms: u32) {
+        self.commit_pending();
+        self.data.toast = Some(text);
+        self.pending = Some(pending);
+        self.data.toast_ms = ms;
+        self.data.toast_undo = true;
+        window::undo_timer(self.hwnd, Some(ms));
+        self.dirty = true;
     }
 
     fn commit_pending(&mut self) {
@@ -132,6 +148,15 @@ impl App {
                 }
             }
         }
+        // hover alone leaves the keyboard alone; a click inside keeps it until the panel closes.
+        // An open box already has it (a pick from its category list must not end it).
+        if matches!(event, window::Event::Click { .. } | window::Event::RClick { .. })
+            && self.panel.is_open()
+            && !self.data.capture
+            && self.editing.is_none()
+        {
+            self.panel.focus();
+        }
         // what a click or key asked for, carried out after the match
         let mut action: Option<Action> = None;
         match event {
@@ -193,6 +218,11 @@ impl App {
                 if let Some(a) = self.list.iter_mut().rev().find_map(|f| f.key(key, &self.data)) {
                     action = a;
                     self.dirty = true;
+                }
+                // a menu asked for by keyboard opens at its card, not wherever the mouse was left
+                if let (features::Key::Menu, Some(Action::Menu(req))) = (key, &action) {
+                    let [x, y, ..] = req.edit.rect;
+                    self.pointer = Some(((x * self.place.scale) as _, (y * self.place.scale) as _));
                 }
             }
             window::Event::Key(_) => {}
@@ -305,6 +335,7 @@ impl App {
                     if !self.panel.behavior.focus_active(Instant::now()) {
                         self.panel.open(OpenReason::Wake, self.data.win_h, self.place.scale);
                         self.dirty = true;
+                        self.wake_notice();
                     }
                 }
             }
@@ -407,6 +438,15 @@ impl App {
             e.editor.set_suggesting(self.list.iter().any(|f| f.suggesting(&self.data)));
         }
         Ok(())
+    }
+
+    fn wake_notice(&self) {
+        let open = self.data.open_count;
+        let Some(tray) = self.tray.as_ref().filter(|_| open > 0) else { return };
+        // the date may have changed while asleep, so not `data.today`
+        let today = today();
+        let late = self.data.cache.tasks.iter().filter(|t| !t.completed && t.parent_id.is_none() && t.due_date.as_ref().is_some_and(|d| *d < today)).count();
+        tray.balloon(&format!("{open} tugas terbuka, {late} terlewat"));
     }
 
     fn on_press(&mut self, x: i32, y: i32, shown: f32) {
@@ -546,6 +586,12 @@ impl App {
                 let _ = self.tx.send(Cmd::Sync);
             }
             Some(tray::TrayCmd::Autostart) => autostart::toggle(self.hwnd),
+            Some(tray::TrayCmd::ResetNotch) => {
+                self.notch_y = 0.5;
+                let _ = self.tx.send(Cmd::SetNotchY(self.notch_y));
+                // same path as a DPI change: the window is placed from `notch_y`
+                window::push_event(self.hwnd, window::Event::Display);
+            }
             Some(tray::TrayCmd::Login) => {
                 let _ = self.tx.send(Cmd::Login);
             }
@@ -629,6 +675,9 @@ impl App {
         match action {
             None | Some(Action::Menu(_) | Action::Picked(..)) => {}
             Some(Action::SetStarred(ids)) => {
+                let old = self.data.cache.starred_task_ids.clone();
+                let text = if ids.iter().any(|id| !old.contains(id)) { "Disematkan ke Fokus" } else { "Dilepas dari Fokus" };
+                self.offer_undo(Pending { project_id: String::new(), task_id: String::new(), kind: Undoable::Star(old) }, text.into(), window::UNDO_DELETE_MS);
                 self.data.set_starred(&ids);
                 data_changed(&self.data, &mut self.list);
                 let _ = self.tx.send(Cmd::SetStarred(ids));
@@ -808,11 +857,7 @@ impl App {
         self.commit_pending();
         if done {
             let title = self.data.cache.tasks.iter().find(|t| t.id == task_id).map(|t| t.title.clone()).unwrap_or_default();
-            self.data.toast = Some(format!("Selesai: {title}"));
-            self.pending = Some(Pending { project_id, task_id, kind: Undoable::Done });
-            self.data.toast_ms = window::UNDO_DONE_MS;
-            self.data.toast_undo = true;
-            window::undo_timer(self.hwnd, Some(window::UNDO_DONE_MS));
+            self.offer_undo(Pending { project_id, task_id, kind: Undoable::Done }, format!("Selesai: {title}"), window::UNDO_DONE_MS);
         }
     }
 
@@ -854,11 +899,7 @@ impl App {
         self.commit_pending();
         let title = self.data.cache.tasks.iter().find(|t| t.id == task_id).map(|t| t.title.clone()).unwrap_or_default();
         self.data.hide(&task_id);
-        self.data.toast = Some(format!("Dihapus: {title}"));
-        self.pending = Some(Pending { project_id, task_id, kind: Undoable::Delete });
-        self.data.toast_ms = window::UNDO_DELETE_MS;
-        self.data.toast_undo = true;
-        window::undo_timer(self.hwnd, Some(window::UNDO_DELETE_MS));
+        self.offer_undo(Pending { project_id, task_id, kind: Undoable::Delete }, format!("Dihapus: {title}"), window::UNDO_DELETE_MS);
         data_changed(&self.data, &mut self.list);
         self.hover = None;
         self.dirty = true;
@@ -876,6 +917,16 @@ impl App {
                 Undoable::Done => {
                     apply(&mut self.data, &mut self.list, TaskChange { task_id: p.task_id.clone(), done: Some(false), title: None });
                     let _ = self.tx.send(Cmd::SetDone { project_id: p.project_id, task_id: p.task_id, done: false });
+                }
+                Undoable::Edit { title, notes } => {
+                    self.data.set_card(&p.task_id, title.as_deref(), notes.as_deref());
+                    data_changed(&self.data, &mut self.list);
+                    let _ = self.tx.send(Cmd::Edit { project_id: p.project_id, task_id: p.task_id, title, notes });
+                }
+                Undoable::Star(ids) => {
+                    self.data.set_starred(&ids);
+                    data_changed(&self.data, &mut self.list);
+                    let _ = self.tx.send(Cmd::SetStarred(ids));
                 }
             }
             self.hover = None;

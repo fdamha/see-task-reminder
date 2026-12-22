@@ -23,6 +23,7 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
     DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::anim::{ease_out, Smooth};
@@ -57,6 +58,8 @@ const HIT_CLEAR: u8 = 14;
 const HIT_COMPLETE_PARENT: u8 = 15;
 const MAX_STARRED: usize = 3;
 const DRAG_SLOP: f32 = 6.0;
+/// How far the pointer may wander between the two presses of a double click.
+const DOUBLE_SLOP: f32 = 4.0;
 const CONFIRM_SECS: f32 = 4.0;
 const RING_SECS: f32 = 1.8;
 // arrange mode can be left open for hours: a still picture costs nothing
@@ -215,6 +218,15 @@ struct DragState {
     reorder: bool,
 }
 
+/// The last single click on a card's text.
+struct TextClick {
+    at: Instant,
+    pos: (f32, f32),
+    card: String,
+    /// `None` = title or notes.
+    sub: Option<String>,
+}
+
 struct CardAnim {
     from: [f32; 4],
     to: [f32; 4],
@@ -265,6 +277,10 @@ pub struct Cards {
     ring_pops: HashMap<String, Instant>,
     prompt_parent: Option<(String, Instant)>,
     skeleton_since: Option<Instant>,
+    press_at: (f32, f32),
+    last_click: Option<TextClick>,
+    /// (card, subtask, rect) of the subtask titles as last drawn.
+    sub_rects: Vec<(usize, usize, [f32; 4])>,
 }
 
 /// Clamp `rect` vertically inside `feed` without changing its height.
@@ -444,6 +460,53 @@ impl Cards {
     /// A card that is not saved yet (temporary id); its controls ignore input until sync.
     fn unsaved(&self, idx: usize) -> bool {
         self.cards.get(idx).is_some_and(|c| c.id.starts_with("tmp-add-"))
+    }
+
+    /// One click on a card's body or text opens/closes the card; a second one in time edits
+    /// the text the first one landed on.
+    fn body_click(&mut self, hit: Hit, rect: [f32; 4], last: Option<TextClick>) -> Option<Action> {
+        let c = self.cards.get(hit.a)?;
+        let (now, pos) = (Instant::now(), self.press_at);
+        // SAFETY: plain system setting query.
+        let limit = Duration::from_millis(u64::from(unsafe { GetDoubleClickTime() }));
+        // opening the card moves its rows, so the second click may land on another part of it
+        let double = last.filter(|l| {
+            l.card == c.id
+                && now.saturating_duration_since(l.at) <= limit
+                && (pos.0 - l.pos.0).abs() <= DOUBLE_SLOP
+                && (pos.1 - l.pos.1).abs() <= DOUBLE_SLOP
+        });
+        if let Some(l) = double {
+            let Some(sub_id) = l.sub else {
+                let r = self.edit_rects.get(hit.a).copied().flatten().map_or(rect, |rs| rs.edit);
+                return Some(Action::Edit(card_edit_request(c, clamp_rect_y(r, self.feed))));
+            };
+            let (si, s) = c.subs.iter().enumerate().find(|(_, s)| s.id == sub_id)?;
+            let r = self.sub_rects.iter().find(|(a, b, _)| (*a, *b) == (hit.a, si)).map_or(rect, |x| x.2);
+            return Some(Action::Edit(EditRequest {
+                target: EditTarget::Title { project_id: c.project_id.clone(), task_id: s.id.clone() },
+                text: s.title.clone(),
+                // sub titles are drawn 1 DIP below their row
+                rect: [r[0], (r[1] + 1.0).max(self.feed[1]), r[2], r[3].min(self.feed[3])],
+                color: c.color,
+                display: false,
+                size: 10.5,
+            }));
+        }
+        let sub = match hit.kind {
+            HIT_SUB_TITLE => Some(c.subs.get(hit.b)?.id.clone()),
+            _ => None,
+        };
+        if hit.kind != HIT_CARD {
+            self.last_click = Some(TextClick { at: now, pos, card: c.id.clone(), sub });
+        }
+        if (!c.is_note && !c.notes.is_empty()) || !c.subs.is_empty() {
+            if !self.expanded.remove(&c.id) {
+                self.expanded.insert(c.id.clone());
+            }
+            self.height_cache.clear();
+        }
+        None
     }
 
     fn scroll_into_view(&mut self, rect: [f32; 4]) {
@@ -1235,6 +1298,16 @@ fn draw_card_body(
         }
     }
 
+    // in the free corner above the check box, clear of the title and the buttons
+    if card.failed {
+        // SAFETY: dc and brush valid.
+        unsafe {
+            // cards are pale in both themes, so the light theme's red is the readable one
+            brush.SetColor(&rgba(crate::theme::LIGHT.st_stuck, ctx.enter_alpha));
+            dc.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: cx0 + 6.0, Y: cy0 + 6.0 }, radiusX: 3.0, radiusY: 3.0 }, brush);
+        }
+    }
+
     // last, so its hit wins over the title under it
     if !card.done && !ctx.arranging && (card.starred || buttons) {
         let sx = cx1 - 6.0 - 10.0;
@@ -1522,6 +1595,7 @@ impl Feature for Cards {
     }
 
     fn press(&mut self, hit: Hit, x: f32, y: f32, data: &Shared) -> bool {
+        self.press_at = (x, y);
         // outside arrange mode only the card body drags: buttons and text keep their click
         // text is most of a card, so it drags too; a press that never moves stays a click
         let body = matches!(hit.kind, HIT_CARD | HIT_TITLE | HIT_SUB_TITLE | HIT_LINK);
@@ -2361,7 +2435,11 @@ impl Feature for Cards {
         if let Some(btn_r) = clear_btn_rect {
             f.hit(HIT_CLEAR, 0, 0, btn_r);
         }
+        self.sub_rects.clear();
         for (kind, a, b, rect) in hits {
+            if kind == HIT_SUB_TITLE {
+                self.sub_rects.push((a, b, rect));
+            }
             f.hit(kind, a, b, rect);
             let tip = match kind {
                 HIT_DELETE => Some("Hapus"),
@@ -2413,8 +2491,9 @@ impl Feature for Cards {
             }
             return None;
         }
-        let clip_v = |r: [f32; 4]| [r[0], r[1].max(self.feed[1]), r[2], r[3].min(self.feed[3])];
+        let last = self.last_click.take();
         match hit.kind {
+            HIT_CARD | HIT_TITLE | HIT_SUB_TITLE => self.body_click(hit, rect, last),
             HIT_CLEAR => {
                 let now = Instant::now();
                 match self.confirm_clear.take() {
@@ -2450,17 +2529,6 @@ impl Feature for Cards {
                 let target = links::parse_links(&c.notes).get(hit.b)?.2;
                 Some(Action::OpenUrl(target.to_owned()))
             }
-            HIT_CARD => {
-                let c = self.cards.get(hit.a)?;
-                let expandable = (!c.is_note && !c.notes.is_empty()) || !c.subs.is_empty();
-                if expandable {
-                    if !self.expanded.remove(&c.id) {
-                        self.expanded.insert(c.id.clone());
-                    }
-                    self.height_cache.clear();
-                }
-                None
-            }
             HIT_CHECK => {
                 let c = self.cards.get(hit.a)?;
                 Some(Action::SetDone {
@@ -2477,30 +2545,6 @@ impl Feature for Cards {
                     task_id: s.id.clone(),
                     done: !s.done,
                 })
-            }
-            HIT_TITLE => {
-                let c = self.cards.get(hit.a)?;
-                let r = self
-                    .edit_rects
-                    .get(hit.a)
-                    .copied()
-                    .flatten()
-                    .map(|rs| clamp_rect_y(rs.edit, self.feed))
-                    .unwrap_or_else(|| clamp_rect_y(rect, self.feed));
-                Some(Action::Edit(card_edit_request(c, r)))
-            }
-            HIT_SUB_TITLE => {
-                let c = self.cards.get(hit.a)?;
-                let s = c.subs.get(hit.b)?;
-                Some(Action::Edit(EditRequest {
-                    target: EditTarget::Title { project_id: c.project_id.clone(), task_id: s.id.clone() },
-                    text: s.title.clone(),
-                    // sub titles are drawn 1 DIP below their row
-                    rect: clip_v([rect[0], rect[1] + 1.0, rect[2], rect[3]]),
-                    color: c.color,
-                    display: false,
-                    size: 10.5,
-                }))
             }
             HIT_DELETE => {
                 let c = self.cards.get(hit.a)?;
@@ -2567,7 +2611,7 @@ impl Feature for Cards {
         }))
     }
 
-    fn key(&mut self, key: Key, _data: &Shared) -> Option<Option<Action>> {
+    fn key(&mut self, key: Key, data: &Shared) -> Option<Option<Action>> {
         if self.arranging {
             return match key {
                 Key::Escape => {
@@ -2582,7 +2626,24 @@ impl Feature for Cards {
             return Some(None);
         }
         match key {
-            Key::Menu | Key::Star => None,
+            Key::Menu => {
+                let idx = self.selected_index()?;
+                // a card scrolled out of sight has no rects yet: bring it back first
+                if self.edit_rects.get(idx).copied().flatten().is_none() {
+                    if let Some(&r) = self.card_rects.get(idx) {
+                        self.scroll_into_view(r);
+                    }
+                }
+                Some(self.context(Hit { owner: 0, kind: HIT_CARD, a: idx, b: 0 }, data))
+            }
+            Key::Star => {
+                let idx = self.selected_index()?;
+                // a finished card has no star button either
+                if self.cards[idx].done {
+                    return Some(None);
+                }
+                Some(self.click(Hit { owner: 0, kind: HIT_STAR, a: idx, b: 0 }, [0.0; 4], data))
+            }
             Key::Escape if self.carrying() => {
                 self.drag = None;
                 Some(None)
@@ -2815,6 +2876,50 @@ mod tests {
             Some(Action::Menu(m)) => assert_eq!(m.size, None),
             _ => panic!("expected menu action"),
         }
+    }
+
+    #[test]
+    fn one_click_expands_two_edit() {
+        let mut d = sample_shared();
+        d.cache.tasks[0].notes = Some("isi".into());
+        d.cache.tasks[0].due_date = Some("2026-12-30".into());
+        let mut cards = Cards::default();
+        cards.data_changed(&d);
+        cards.feed = [0.0, 100.0, 300.0, 500.0];
+        let a = cards.cards.iter().position(|c| c.id == "t1").unwrap();
+        let title = Hit { owner: 0, kind: HIT_TITLE, a, b: 0 };
+        let body = Hit { owner: 0, kind: HIT_CARD, a, b: 0 };
+        let rect = [10.0, 110.0, 100.0, 130.0];
+
+        assert!(cards.click(title, rect, &d).is_none());
+        assert!(cards.expanded.contains("t1"));
+        // the second click may land beside the text once the card has opened
+        assert!(matches!(cards.click(body, rect, &d), Some(Action::Edit(_))));
+        assert!(cards.expanded.contains("t1"));
+
+        // too slow: two single clicks
+        assert!(cards.click(title, rect, &d).is_none());
+        cards.last_click.as_mut().unwrap().at -= Duration::from_secs(6);
+        assert!(cards.click(title, rect, &d).is_none());
+        // elsewhere on the card: two single clicks
+        cards.press_at = (80.0, 0.0);
+        assert!(cards.click(title, rect, &d).is_none());
+        // the body alone never edits
+        cards.press_at = (0.0, 80.0);
+        assert!(cards.click(body, rect, &d).is_none());
+        assert!(cards.click(body, rect, &d).is_none());
+    }
+
+    #[test]
+    fn keyboard_menu_and_star() {
+        let d = sample_shared();
+        let mut cards = Cards::default();
+        cards.data_changed(&d);
+        assert!(cards.key(Key::Star, &d).is_none());
+        cards.selected = Some("t1".into());
+        assert!(matches!(cards.key(Key::Star, &d), Some(Some(Action::SetStarred(ids))) if ids == ["t1"]));
+        cards.edit_rects = vec![Some(CardRects { edit: [0.0; 4], next_sub: [0.0; 4] }); 2];
+        assert!(matches!(cards.key(Key::Menu, &d), Some(Some(Action::Menu(m))) if m.task_id == "t1"));
     }
 
     #[test]

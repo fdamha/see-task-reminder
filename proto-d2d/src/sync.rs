@@ -475,7 +475,14 @@ fn worker_loop(
                     }
                 }
             }
-            Ok(Cmd::RenameProject { .. }) => {}
+            Ok(Cmd::RenameProject { project_id, title }) => {
+                if guard_old_app(&mut last_cache, &mut needs_login, &send) {
+                    let res = rt.block_on(google_api::rename_project(project_id, title)).map(local);
+                    if !report(res, "Gagal ganti nama", &mut last_cache, &mut needs_login, &send) {
+                        return;
+                    }
+                }
+            }
             Ok(Cmd::DeleteProject(project_id)) => {
                 if guard_old_app(&mut last_cache, &mut needs_login, &send) {
                     let res = rt.block_on(google_api::delete_project(project_id)).map(local);

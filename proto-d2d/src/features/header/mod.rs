@@ -1,5 +1,5 @@
 //! Panel header (StatusBar): date badge, done-today chip, sync status, and pin/sync/settings/close buttons,
-//! plus the bars for an expired session and failed changes.
+//! plus the bars for an expired session, failed changes and a sync problem.
 
 use std::time::Instant;
 
@@ -356,6 +356,13 @@ impl Feature for Header {
                 (HIT_RETRY, "Coba lagi", 64.0, 0xf3b9aa, t.on_card),
             ];
             draw_bar(f, y, &format!("{failed} perubahan gagal"), &buttons)?;
+            f.top = y + BAR_H;
+        }
+        // The header is narrow and cuts the status text off, so a problem gets its own bar; the bars above already cover login and failed changes.
+        let problem = data.status.contains("Offline") || data.status.contains("Gagal") || data.status.contains("App lama aktif");
+        if !data.needs_login && failed == 0 && problem {
+            let y = f.top + 6.0;
+            draw_bar(f, y, &data.status, &[])?;
             f.top = y + BAR_H;
         }
         Ok(())
