@@ -3,9 +3,6 @@ use std::time::{Duration, Instant};
 
 const OPEN_DURATION_SECS: f32 = 0.23;
 const CLOSE_DURATION_SECS: f32 = 0.18;
-// Underdamped spring: zeta=0.8 (~1.5% overshoot), omega=32 rad/s (peak ~0.164 s, snap jump < 0.005).
-const SPRING_Z: f32 = 0.8;
-const SPRING_W: f32 = 32.0;
 
 pub struct Anim {
     open: bool,
@@ -107,17 +104,10 @@ impl Anim {
         if elapsed >= denom {
             return (target, true);
         }
-        if self.open {
-            let wd = SPRING_W * (1.0 - SPRING_Z * SPRING_Z).sqrt();
-            let decay = (-SPRING_Z * SPRING_W * elapsed).exp();
-            let x = 1.0 - decay * ((wd * elapsed).cos() + (SPRING_Z * SPRING_W / wd) * (wd * elapsed).sin());
-            (self.start_value + (1.0 - self.start_value) * x, false)
-        } else {
-            let t = (elapsed / denom).clamp(0.0, 1.0);
-            // ease-in: the panel visibly starts to leave (ease-out looked like it just vanished)
-            let eased = t * t;
-            ((self.start_value + (target - self.start_value) * eased).max(0.0), false)
-        }
+        // ease in and out both ways: the notch leaves gently and lands gently
+        let t = (elapsed / denom).clamp(0.0, 1.0);
+        let eased = if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 };
+        ((self.start_value + (target - self.start_value) * eased).clamp(0.0, 1.0), false)
     }
 }
 
@@ -227,22 +217,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn open_overshoots_within_bounds_and_snaps_to_one() {
+    fn open_is_monotonic_and_finishes_at_230ms() {
         let mut a = Anim::new();
         let t0 = Instant::now();
         a.toggle(t0);
-        let mut max_v = 0.0f32;
-        let mut last_v = 0.0f32;
+        let mut last = 0.0f32;
         for ms in 1..230 {
             let (v, done) = a.tick(t0 + Duration::from_millis(ms));
-            assert!(!done);
-            max_v = max_v.max(v);
-            last_v = v;
+            assert!(!done && v >= last && v <= 1.0);
+            last = v;
         }
-        assert!(max_v > 1.0 && max_v <= 1.02, "max_v={max_v}");
-        assert!((1.0 - last_v).abs() < 0.005, "snap jump={}", (1.0 - last_v).abs());
+        assert!(1.0 - last < 0.005);
         assert_eq!(a.tick(t0 + Duration::from_millis(230)), (1.0, true));
-        assert!(!a.is_running());
     }
 
     #[test]
@@ -271,7 +257,7 @@ mod tests {
         let t0 = Instant::now();
         // open -> close
         a.toggle(t0);
-        let t1 = t0 + Duration::from_millis(100);
+        let t1 = t0 + Duration::from_millis(140);
         let (before_close, done) = a.tick(t1);
         assert!(!done && before_close > 0.0);
         a.toggle(t1);

@@ -141,7 +141,7 @@ pub fn draw(
         owner: 0,
         tips: Vec::new(),
     };
-    // the open panel grows out of the notch: the shape first, its content once it is nearly there
+    // the open panel grows out of the notch: its content rides the left edge and fades in, so both read as one object
     let morph = !collapsed && !data.capture;
     let shape = morph.then(|| {
         let mix = |from: f32, to: f32| from + (to - from) * v;
@@ -151,13 +151,13 @@ pub fn draw(
         let left = mix(WIN_W - NOTCH_W, PANEL_X);
         // only the left corners round: the right side runs off the window
         let r = mix(NOTCH_FILLET, PANEL_R);
-        (rrect(left, top, WIN_W + r, bottom, r), top, bottom)
+        (rrect(left, top, WIN_W + r, bottom, r), top, bottom, left - PANEL_X)
     });
-    let content = if morph { ((v - 0.85) / 0.15).clamp(0.0, 1.0) } else { 1.0 };
+    let content = if morph { ((v - 0.3) / 0.6).clamp(0.0, 1.0) } else { 1.0 };
     let fill = mix_hex(t.canvas, NOTCH_BG, v.min(1.0));
     // focus mode dims the notch; the shape must land at the same strength
     let solid = if data.dim { (0.45 + 0.55 * v).min(1.0) } else { 1.0 };
-    if let Some((rr, top, bottom)) = &shape {
+    if let Some((rr, top, bottom, _)) = &shape {
         // SAFETY: dc and brush valid.
         unsafe {
             f.brush.SetColor(&rgba(fill, solid));
@@ -169,10 +169,13 @@ pub fn draw(
         unsafe { dc.PushAxisAlignedClip(&rr.rect, D2D1_ANTIALIAS_MODE_ALIASED) };
     }
     let mut err: Result<()> = Ok(());
-    if content > 0.0 {
+    // drawn even while still invisible: the cards measure the height the shape grows to
+    if !collapsed || data.capture || content > 0.0 {
         // every feature draws from y = 0; a shorter panel is just shifted down
         // SAFETY: dc is active.
-        unsafe { dc.SetTransform(&Matrix3x2::translation(0.0, data.panel_y)) };
+        let dx = shape.as_ref().map_or(0.0, |s| s.3);
+        let dy = if collapsed { 0.0 } else { data.panel_y };
+        unsafe { dc.SetTransform(&Matrix3x2::translation(dx, dy)) };
         for (i, feature) in list.iter_mut().enumerate() {
             if feature.capture() == data.capture && (data.capture || feature.collapsed() == collapsed) {
                 f.owner = i;
@@ -199,7 +202,7 @@ pub fn draw(
             dc.PopAxisAlignedClip();
         }
         // the notch's own marks come back as the shape lands on it
-        if v < 0.25 && err.is_ok() {
+        if v < 0.12 && err.is_ok() {
             for feature in list.iter_mut().filter(|x| x.collapsed()) {
                 if let Err(e) = feature.draw(&mut f, data) {
                     err = Err(e);
