@@ -160,6 +160,11 @@ pub fn migrate() {
     if (had_ours || legacy_active() || shortcut.is_some()) && !write_run() {
         return;
     }
+    // switched off in Task Manager: the entry still names the old exe, so drop it; off stays off
+    if !had_ours && !legacy_active() && shortcut.is_none() && read_sz(RUN_KEY, &ours).is_some() {
+        delete_value(RUN_KEY, VALUE_NAME);
+        delete_value(APPROVED_KEY, VALUE_NAME);
+    }
     delete_value(RUN_KEY, LEGACY_VALUE_NAME);
     delete_value(APPROVED_KEY, LEGACY_VALUE_NAME);
     if let Some(path) = shortcut {

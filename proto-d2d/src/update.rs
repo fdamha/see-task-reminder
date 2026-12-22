@@ -129,7 +129,7 @@ fn install(release: &Release) -> Result<(), String> {
     verify(&data, &release.signature, PUBKEY, &release.version)?;
     let dir = std::env::temp_dir().join("SeeTaskReminder-update");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = dir.join(format!("SeeTaskReminder_{}_x64-setup.exe", release.version));
+    let path = dir.join(format!("See_{}_x64-setup.exe", release.version));
     std::fs::write(&path, &data).map_err(|e| format!("Gagal menyimpan installer: {e}"))?;
     // passive (progress bar only), update in place, start the app again
     std::process::Command::new(&path)

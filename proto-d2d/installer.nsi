@@ -12,7 +12,9 @@ Unicode true
 !define PRODUCT "See Task Reminder"
 !define DISPLAY "See"
 !define PUBLISHER "See? That's me"
-!define MAIN "SeeTaskReminder.exe"
+!define MAIN "See.exe"
+; the native exe up to v0.6.2: stopped and removed on update
+!define OLD_MAIN "SeeTaskReminder.exe"
 !define TAURI_MAIN "see-task-reminder.exe"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT}"
 !define DIRKEY "Software\${PUBLISHER}\${PRODUCT}"
@@ -76,13 +78,18 @@ FunctionEnd
 !macro StopApps un
 Function ${un}StopApps
   StrCpy $1 0
+  ; wait on whichever native exe is installed
+  StrCpy $2 "$INSTDIR\${MAIN}"
+  ${IfNot} ${FileExists} "$2"
+    StrCpy $2 "$INSTDIR\${OLD_MAIN}"
+  ${EndIf}
   ${Do}
-    ${IfNot} ${FileExists} "$INSTDIR\${MAIN}"
+    ${IfNot} ${FileExists} "$2"
       ${ExitDo}
     ${EndIf}
     ; a running exe cannot be opened for writing
     ClearErrors
-    FileOpen $0 "$INSTDIR\${MAIN}" a
+    FileOpen $0 "$2" a
     ${IfNot} ${Errors}
       FileClose $0
       ${ExitDo}
@@ -91,6 +98,8 @@ Function ${un}StopApps
     IntOp $1 $1 + 1
   ${LoopUntil} $1 >= 30
   nsExec::Exec 'taskkill /F /IM "${MAIN}"'
+  Pop $0
+  nsExec::Exec 'taskkill /F /IM "${OLD_MAIN}"'
   Pop $0
   nsExec::Exec 'taskkill /F /IM "${TAURI_MAIN}"'
   Pop $0
@@ -112,6 +121,7 @@ Section
   File "/oname=${MAIN}" "${EXE}"
   File "/oname=icon.ico" "see.ico"
   Delete "$INSTDIR\${TAURI_MAIN}"
+  Delete "$INSTDIR\${OLD_MAIN}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   ; moves the old app's autostart to the new exe, so it does not start twice
@@ -144,6 +154,7 @@ Section Uninstall
   Call un.StopApps
   ExecWait '"$INSTDIR\${MAIN}" --remove-autostart'
   Delete "$INSTDIR\${MAIN}"
+  Delete "$INSTDIR\${OLD_MAIN}"
   Delete "$INSTDIR\icon.ico"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"

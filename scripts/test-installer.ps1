@@ -8,7 +8,8 @@ $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $approved = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
 $uninst = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\See Task Reminder'
 $dir = "$env:LOCALAPPDATA\See Task Reminder"
-$new = "$dir\SeeTaskReminder.exe"
+$new = "$dir\See.exe"
+$oldExe = "$dir\SeeTaskReminder.exe"   # native exe up to v0.6.2
 $old = "$dir\see-task-reminder.exe"
 $data = "$env:APPDATA\SeeTaskReminder"
 $oldName = 'See Task Reminder'
@@ -21,7 +22,7 @@ function Exec($path, $arguments) {
     if (-not $p.WaitForExit(180000)) { throw "$path timed out" }
     Assert ($p.ExitCode -eq 0) "$(Split-Path $path -Leaf) $arguments exit code $($p.ExitCode)"
 }
-function StopApp { Get-Process SeeTaskReminder -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1 }
+function StopApp { Get-Process See, SeeTaskReminder -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1 }
 $programs = [Environment]::GetFolderPath('Programs')
 $desktop = [Environment]::GetFolderPath('Desktop')
 # one entry and one shortcut of each kind, under the new name
@@ -33,6 +34,7 @@ function AssertNames($onDesktop) {
     Assert (-not (Test-Path "$programs\$oldName.lnk")) 'no old Start Menu shortcut'
     Assert ((Test-Path "$desktop\See.lnk") -eq $onDesktop) "desktop shortcut present: $onDesktop"
     Assert (-not (Test-Path "$desktop\$oldName.lnk")) 'no old desktop shortcut'
+    Assert (-not (Test-Path $oldExe)) 'old exe removed'
     Assert ((Get-Item $new).VersionInfo.FileDescription -eq 'See') 'exe is described as See'
 }
 function AssertNoShortcuts {
@@ -76,7 +78,7 @@ $version = (Select-String -Path "$PSScriptRoot/../proto-d2d/Cargo.toml" -Pattern
 Assert ((Get-ItemProperty $uninst).DisplayVersion -eq $version) "uninstall entry says $version"
 Assert ((Get-Content "$data\sentinel.txt") -eq 'keep me') 'data folder kept'
 Start-Sleep 8
-Assert ($null -ne (Get-Process SeeTaskReminder -ErrorAction SilentlyContinue)) '/R started the app and it stayed up'
+Assert ($null -ne (Get-Process See -ErrorAction SilentlyContinue)) '/R started the app and it stayed up'
 Assert ((Get-Content -Raw "$data\cache.json") -match 'ci_marker') 'cache.json kept'
 AssertNames (Test-Path "$desktop\See.lnk")   # v0.5.0 decides whether there is a desktop one
 
@@ -93,8 +95,10 @@ Write-Host '--- update from v0.6.2 with a desktop shortcut'
 # a silent v0.5.0 or v0.6.2 install may or may not add one; start from the case that must migrate
 Exec $previous '/S'
 Assert (Test-Path "$programs\$oldName.lnk") 'v0.6.2 installed under the old name'
+Assert (Test-Path $oldExe) 'v0.6.2 exe present'
 AddDesktopShortcut
-Set-ItemProperty $run -Name $newName -Value "`"$new`""
+Set-ItemProperty $run -Name $newName -Value "`"$oldExe`""
+Start-Process $oldExe; Start-Sleep 5   # update over the running old exe
 Exec $Setup '/P /UPDATE /R'
 AssertNames $true
 Assert ((RunValue $newName) -eq "`"$new`"") 'autostart kept'
