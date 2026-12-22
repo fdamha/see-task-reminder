@@ -8,7 +8,7 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 use windows_numerics::Vector2;
 
-use crate::data::{self, Shared};
+use crate::data::{self, Shared, TaskChange};
 use crate::features::{Action, Face, Feature, Frame, Hit};
 use crate::icons::{self, Icon};
 use crate::paint::{draw_text, min_hit_box, rect_f, rgba, rrect, CARD_R};
@@ -23,10 +23,12 @@ struct Item {
 #[derive(Default)]
 pub struct Focus {
     items: Vec<Item>,
+    // a task was checked or unchecked: rebuild from the shared data on the next draw
+    stale: bool,
 }
 
-impl Feature for Focus {
-    fn data_changed(&mut self, data: &Shared) {
+impl Focus {
+    fn rebuild(&mut self, data: &Shared) {
         self.items = data
             .cache
             .starred_task_ids
@@ -44,8 +46,21 @@ impl Feature for Focus {
             })
             .collect();
     }
+}
 
-    fn draw(&mut self, f: &mut Frame, _data: &Shared) -> Result<()> {
+impl Feature for Focus {
+    fn data_changed(&mut self, data: &Shared) {
+        self.rebuild(data);
+    }
+
+    fn task_changed(&mut self, _change: &TaskChange) {
+        self.stale = true;
+    }
+
+    fn draw(&mut self, f: &mut Frame, data: &Shared) -> Result<()> {
+        if std::mem::take(&mut self.stale) {
+            self.rebuild(data);
+        }
         let div_y = f.top;
         if self.items.is_empty() {
             f.top = div_y + 4.0;

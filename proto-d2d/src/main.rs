@@ -53,6 +53,8 @@ struct SubtaskEditor {
     color: u32,
     display: bool,
     size: f32,
+    /// lowest screen y the box may reach: the panel's bottom
+    floor: i32,
 }
 
 struct Editing {
@@ -96,8 +98,9 @@ enum Undoable {
 
 /// The undo window is over (or another action came): write what was held back.
 fn commit_pending(pending: &mut Option<Pending>, data: &mut Shared, hwnd: HWND, tx: &Sender<Cmd>) {
-    window::undo_timer(hwnd, None);
+    // no pending action: the running timer belongs to a notice, leave it
     let Some(p) = pending.take() else { return };
+    window::undo_timer(hwnd, None);
     data.toast = None;
     if p.kind == Undoable::Delete {
         let _ = tx.send(Cmd::Delete { project_id: p.project_id, task_id: p.task_id });
@@ -160,6 +163,7 @@ fn finish_edit(
     let Some(e) = editing.take() else { return false };
     let text = e.editor.text();
     let prev_fg = e.editor.prev_fg();
+    e.editor.retire();
     *closing = Some(e.editor);
     data.drafting = false;
     match e.target {
@@ -218,7 +222,7 @@ fn finish_edit(
                     title: title.to_owned(),
                 });
                 if let Some(mut next) = e.next_box {
-                    let step = (SUBTASK_ROW_STEP * scale).round() as i32;
+                    let step = ((SUBTASK_ROW_STEP * scale).round() as i32).min((next.floor - next.rect.bottom).max(0));
                     next.rect.top += step;
                     next.rect.bottom += step;
                     if let Ok(mut editor) = editor::Editor::open(
@@ -412,6 +416,7 @@ fn main() -> Result<()> {
         capture_prev: HWND::default(),
         pressed: None,
         dragging: None,
+        held: Vec::new(),
         pending: None,
         closing: None,
         editing: None,

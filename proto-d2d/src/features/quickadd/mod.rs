@@ -1,6 +1,8 @@
 //! Bottom quick-add bar, one row: mode toggle, input preview and pills inside one box. The editor
 //! (which grows upward) only spans the text area between them.
 
+use std::collections::VecDeque;
+
 use crate::parse;
 
 use windows::core::Result;
@@ -67,6 +69,8 @@ pub struct QuickAdd {
     selected: usize,
     /// Esc closed the list; it stays closed until the text changes.
     list_closed: bool,
+    /// Rejected drafts waiting for an empty box.
+    rejected: VecDeque<String>,
 }
 
 fn normalize_newlines(s: &str) -> String {
@@ -308,6 +312,9 @@ impl QuickAdd {
         self.dismissed_project = None;
         self.dismissed_star = false;
         self.picked = None;
+        if let Some(next) = self.rejected.pop_front() {
+            self.draft = next;
+        }
     }
 
     /// Project indexes to offer while the draft ends with "#...".
@@ -638,6 +645,11 @@ impl Feature for QuickAdd {
         self.sync_dismissals(data);
 
         if !submit {
+            if !data.drafting && self.draft.is_empty() {
+                if let Some(next) = self.rejected.pop_front() {
+                    self.draft = next;
+                }
+            }
             return None;
         }
 
@@ -724,6 +736,8 @@ impl Feature for QuickAdd {
     fn draft_rejected(&mut self, raw: &str) {
         if self.draft.is_empty() {
             self.draft = raw.to_owned();
+        } else {
+            self.rejected.push_back(raw.to_owned());
         }
     }
 }
@@ -766,5 +780,20 @@ mod tests {
         let w = fit_pills(&[96.0, 90.0, 50.0], true);
         assert_eq!(w[2], 50.0);
         assert!(w.iter().sum::<f32>() + 2.0 * GAP <= PILL_AREA);
+    }
+
+    #[test]
+    fn rejected_drafts_wait_in_queue_until_empty() {
+        let mut qa = QuickAdd::default();
+        qa.draft = "sedang ketik".into();
+        qa.draft_rejected("gagal 1");
+        qa.draft_rejected("gagal 2");
+        assert_eq!(qa.draft, "sedang ketik");
+        qa.clear_draft();
+        assert_eq!(qa.draft, "gagal 1");
+        qa.clear_draft();
+        assert_eq!(qa.draft, "gagal 2");
+        qa.clear_draft();
+        assert!(qa.draft.is_empty());
     }
 }

@@ -203,6 +203,11 @@ pub fn take_focus(hwnd: HWND) -> HWND {
     prev
 }
 
+pub fn in_front(hwnd: HWND) -> bool {
+    // SAFETY: reading the foreground window has no preconditions.
+    unsafe { GetForegroundWindow() == hwnd }
+}
+
 static HANDED_BACK: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 
 /// Note that we are about to give focus away ourselves.

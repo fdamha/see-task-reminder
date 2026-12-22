@@ -82,7 +82,7 @@ fn status_icon_color(status: &str, t: &Theme) -> (Icon, u32) {
         (Icon::Warning, t.st_stuck)
     } else if s.contains("offline") {
         (Icon::Offline, t.st_warn)
-    } else if s.contains("antrean") {
+    } else if s.contains("antre") {
         (Icon::Queue, t.st_warn)
     } else if s.contains("menyinkron") || s.contains("...") {
         (Icon::Refresh, t.st_info)
@@ -318,14 +318,25 @@ impl Feature for Header {
             f.dc.FillRectangle(&rect_f(x0, div_y, x1, div_y + 1.0), &f.brush);
         }
 
+        // the status text may be hidden or cut off, so the tooltip says what is wrong
+        let s = data.status.to_ascii_lowercase();
+        let sync_tip = if s.contains("gagal") {
+            "Gagal sinkron: klik untuk sinkron ulang"
+        } else if s.contains("offline") {
+            "Offline: klik untuk sinkron ulang"
+        } else if s.contains("hanya baca") {
+            "App lama aktif: hanya baca"
+        } else {
+            "Sinkron sekarang"
+        };
         f.hit(HIT_SYNC, 0, 0, [st_x, hy, st_max_x.max(st_x + 20.0), hy + HEADER_H]);
-        f.tip("Sinkron sekarang");
+        f.tip(sync_tip);
         f.hit(HIT_SEARCH, 0, 0, [search_x, btn_y, search_x + BTN_SIZE, btn_y + BTN_SIZE]);
         f.tip("Cari (Ctrl+K)");
         f.hit(HIT_PIN, 0, 0, [pin_x, btn_y, pin_x + BTN_SIZE, btn_y + BTN_SIZE]);
         f.tip(if data.pinned { "Lepas sematan" } else { "Sematkan panel" });
         f.hit(HIT_SYNC, 0, 0, [sync_x, btn_y, sync_x + BTN_SIZE, btn_y + BTN_SIZE]);
-        f.tip("Sinkron sekarang");
+        f.tip(sync_tip);
         f.hit(HIT_SETTINGS, 0, 0, [set_x, btn_y, set_x + BTN_SIZE, btn_y + BTN_SIZE]);
         f.tip("Pengaturan");
         f.hit(HIT_CLOSE, 0, 0, [close_x, btn_y, close_x + BTN_SIZE, btn_y + BTN_SIZE]);

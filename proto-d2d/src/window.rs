@@ -478,7 +478,10 @@ unsafe extern "system" fn wndproc(
             LRESULT(0)
         }
         WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => {
-            push_event(hwnd, Event::Escape);
+            // a held Esc that closed the text box must not go on to close the panel
+            if lparam.0 & (1 << 30) == 0 {
+                push_event(hwnd, Event::Escape);
+            }
             LRESULT(0)
         }
         WM_CHAR => {

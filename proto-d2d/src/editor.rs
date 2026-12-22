@@ -244,6 +244,15 @@ impl Editor {
         self.prev_fg = hwnd;
     }
 
+    pub fn popup(&self) -> HWND {
+        self.popup
+    }
+
+    /// The editor is being closed: the focus loss it is about to get must not end the next one.
+    pub fn retire(&self) {
+        self.state.done.set(true);
+    }
+
     pub fn set_suggesting(&self, on: bool) {
         self.state.suggesting.set(on);
     }
@@ -289,7 +298,10 @@ impl Drop for Editor {
                 let _ = DeleteObject(self.font.into());
             }
             if was_fg && !self.prev_fg.is_invalid() && self.prev_fg != self.popup {
-                crate::system::handing_back();
+                // back to the panel itself: it gets no blur to excuse
+                if self.prev_fg != self.state.owner {
+                    crate::system::handing_back();
+                }
                 let _ = SetForegroundWindow(self.prev_fg);
             }
         }
@@ -383,6 +395,8 @@ unsafe extern "system" fn subclass_proc(
 ) -> LRESULT {
     match msg {
         WM_KEYDOWN => match VIRTUAL_KEY(wparam.0 as u16) {
+            // bit 30: auto-repeat. A held Enter that picked a suggestion must not also send.
+            VK_RETURN if lparam.0 & (1 << 30) != 0 && !newline(ref_data) => LRESULT(0),
             key if to_list(ref_data, key) => LRESULT(0),
             VK_RETURN if !newline(ref_data) => {
                 finish(ref_data, true, true);

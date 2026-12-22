@@ -441,6 +441,11 @@ impl Cards {
         self.cards.iter().position(|c| c.id == id)
     }
 
+    /// A card that is not saved yet (temporary id); its controls ignore input until sync.
+    fn unsaved(&self, idx: usize) -> bool {
+        self.cards.get(idx).is_some_and(|c| c.id.starts_with("tmp-add-"))
+    }
+
     fn scroll_into_view(&mut self, rect: [f32; 4]) {
         let mut s = self.scroll.target();
         if rect[3] > s + self.view_h {
@@ -1429,6 +1434,7 @@ impl Feature for Cards {
     }
 
     fn panel_opened(&mut self) {
+        self.arranging = false;
         self.drag = None;
         self.confirm_clear = None;
         self.all_done_start = None;
@@ -1520,7 +1526,7 @@ impl Feature for Cards {
         let Some(card) = self.cards.get(hit.a) else {
             return false;
         };
-        if card.done {
+        if card.done || card.id.starts_with("tmp-add-") {
             return false;
         }
         let Some(&rect) = self.card_rects.get(hit.a) else {
@@ -2382,6 +2388,10 @@ impl Feature for Cards {
             self.drag = None;
             return None;
         }
+        // an unsaved card has no temporary id the app can act on yet
+        if hit.kind != HIT_CLEAR && self.unsaved(hit.a) {
+            return None;
+        }
         if self.arranging {
             if hit.kind == HIT_SIZE {
                 let c = self.cards.get(hit.a)?;
@@ -2516,7 +2526,7 @@ impl Feature for Cards {
 
     fn context(&mut self, hit: Hit, data: &Shared) -> Option<Action> {
         // the clear button belongs to no card
-        if self.arranging || hit.kind == HIT_CLEAR {
+        if self.arranging || hit.kind == HIT_CLEAR || self.unsaved(hit.a) {
             return None;
         }
         let c = self.cards.get(hit.a)?;
@@ -2560,6 +2570,9 @@ impl Feature for Cards {
                 }
                 _ => Some(None),
             };
+        }
+        if matches!(key, Key::Space | Key::Enter | Key::Delete) && self.selected_index().is_some_and(|i| self.unsaved(i)) {
+            return Some(None);
         }
         match key {
             Key::Escape if self.carrying() => {
