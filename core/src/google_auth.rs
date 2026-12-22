@@ -25,7 +25,7 @@ const TOKENS_TMP_FILE_NAME: &str = "tokens.json.tmp";
 const DEFAULT_AUTH_URI: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const DEFAULT_TOKEN_URI: &str = "https://oauth2.googleapis.com/token";
 const OAUTH_SCOPES: &str =
-    "https://www.googleapis.com/auth/tasks https://www.googleapis.com/auth/calendar.readonly";
+    "https://www.googleapis.com/auth/tasks";
 
 const TOKEN_EXPIRY_SKEW_SECS: i64 = 60;
 const OAUTH_CALLBACK_TIMEOUT_SECS: u64 = 180;

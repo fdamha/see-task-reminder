@@ -57,5 +57,5 @@ jobs:
       # test build without Google credentials and with a throwaway signature: installer only
       - uses: actions/upload-artifact@v4
         with:
-          name: SeeTaskReminder-test-installer
+          name: See-test-installer
           path: proto-d2d/dist/*-setup.exe

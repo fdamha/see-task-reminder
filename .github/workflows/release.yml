@@ -82,5 +82,5 @@ jobs:
             git tag $env:TAG
             git push origin $env:TAG
           }
-          gh release create $env:TAG --draft --verify-tag --title "See Task Reminder $env:TAG" --notes "Versi native (Direct2D)." `
+          gh release create $env:TAG --draft --verify-tag --title "See $env:TAG" --notes "Versi native (Direct2D)." `
             (Get-Item proto-d2d/dist/*-setup.exe).FullName (Get-Item proto-d2d/dist/*.sig).FullName proto-d2d/dist/latest.json

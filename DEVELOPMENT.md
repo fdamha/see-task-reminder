@@ -353,6 +353,13 @@ src/
 
 **Belum diputuskan:** IME (belum diuji), nasib Fase 14.3.
 
+### Fase 16: Nama "See" + Ikon Baru (`/grill-me`) — *(Diputuskan 2026-12-22, dikerjakan 2026-12-22; uji installer menunggu CI)*
+* **Nama tampilan:** `See` (Start Menu, shortcut, tooltip tray, dialog, daftar uninstall, installer, notifikasi).
+* **Nama file (diubah user 2026-12-22):** exe `See.exe`, installer `See_<versi>_x64-setup.exe`; `SeeTaskReminder.exe` lama dihentikan dan dihapus saat update, autostart dipindahkan.
+* **Tetap (internal & distribusi):** `%APPDATA%\SeeTaskReminder\`, folder instalasi dan kunci registry `See Task Reminder`, repo `see-task-reminder`, alamat updater. Di `installer.nsi`, nama tampilan dipisah dari `PRODUCT` yang dipakai sebagai kunci; shortcut lama dihapus saat update.
+* **Ikon:** persis Konsep #10 (`agent_analysis/2026-12-22_fase16-ikon/referensi-konsep-10.jpg`): tiga blok (kuning berlubang, biru, oranye; diganti user dari pink/mint/peach) dengan warna pekat yang dikalemkan (saturasi 0,78; disetujui user), membentuk "S", tanpa kotak gelap, latar transparan. Gambar dibuat lewat AGY Gemini Neon (`gemini-neon-kbo.jpg`, hasil transparan `see.ico`). Ikon tray tetap, tanpa penanda status.
+* **Teknis:** `.ico` berisi 16, 20, 24, 32, 40, 48, 64, 256 px; ikon ditanam ke exe; tray memuat ukuran sesuai DPI. Diuji di 16 px pada taskbar gelap dan terang sebelum disetujui.
+
 ---
 
 ## 6. Aturan Main Full Vibecoding

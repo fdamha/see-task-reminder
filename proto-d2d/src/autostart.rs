@@ -160,6 +160,11 @@ pub fn migrate() {
     if (had_ours || legacy_active() || shortcut.is_some()) && !write_run() {
         return;
     }
+    // switched off in Task Manager: the entry still names the old exe, so drop it; off stays off
+    if !had_ours && !legacy_active() && shortcut.is_none() && read_sz(RUN_KEY, &ours).is_some() {
+        delete_value(RUN_KEY, VALUE_NAME);
+        delete_value(APPROVED_KEY, VALUE_NAME);
+    }
     delete_value(RUN_KEY, LEGACY_VALUE_NAME);
     delete_value(APPROVED_KEY, LEGACY_VALUE_NAME);
     if let Some(path) = shortcut {
@@ -229,7 +234,7 @@ fn message(hwnd: HWND, text: &str, icon: windows::Win32::UI::WindowsAndMessaging
     let body = HSTRING::from(text);
     // SAFETY: body and caption are valid null-terminated wide strings for the call.
     unsafe {
-        MessageBoxW(Some(hwnd), &body, w!("See Task Reminder"), MB_OK | icon);
+        MessageBoxW(Some(hwnd), &body, w!("See"), MB_OK | icon);
     }
 }
 

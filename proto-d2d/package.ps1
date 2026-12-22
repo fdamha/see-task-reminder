@@ -10,9 +10,9 @@ cargo build --release
 $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
 if (-not $makensis) { $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe" }
 New-Item -ItemType Directory -Force dist | Out-Null
-$name = "SeeTaskReminder_${version}_x64-setup.exe"
+$name = "See_${version}_x64-setup.exe"
 $setup = Join-Path $PSScriptRoot "dist\$name"
-& $makensis /V3 "/DVERSION=$version" "/DEXE=$PSScriptRoot\target\release\SeeTaskReminder.exe" "/DOUTFILE=$setup" installer.nsi
+& $makensis /V3 "/DVERSION=$version" "/DEXE=$PSScriptRoot\target\release\See.exe" "/DOUTFILE=$setup" installer.nsi
 
 if ($env:TAURI_SIGNING_PRIVATE_KEY) {
     npx --yes "@tauri-apps/cli@2.12.6" signer sign --app-version $version $setup | Out-Null
@@ -22,7 +22,7 @@ if ($env:TAURI_SIGNING_PRIVATE_KEY) {
     }
     @{
         version   = $version
-        notes     = "See Task Reminder v$version"
+        notes     = "See v$version"
         pub_date  = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
         platforms = @{ 'windows-x86_64' = $asset; 'windows-x86_64-nsis' = $asset }
     } | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8NoBOM dist\latest.json
