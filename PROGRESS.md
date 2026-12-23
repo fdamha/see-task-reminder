@@ -10,6 +10,7 @@ Keep this file short (status + next step). Move finished history to [`PROGRESS_A
 
 ## Next
 
+- [ ] **17.1 (kehilangan data):** PR `claude/fase17-1-data-loss` menunggu "ya" user untuk di-merge. Sesudahnya **17.2 pengingat deadline**. Nomor versi belum dinaikkan.
 - [ ] User memperbarui laptop ke v0.7.0 dan cek ikon di taskbar (gelap dan terang).
 - [ ] Hapus teks Calendar di halaman `gh-pages` dan scope Calendar di Data Access Google Cloud.
 - [ ] Verifikasi branding Google: tugas terjadwal `see-verifikasi-dan-build` (2026-12-24 01:00).
@@ -21,11 +22,19 @@ Keep this file short (status + next step). Move finished history to [`PROGRESS_A
 - Temuan review 2026-12-22 "dilaporkan, belum diubah" (lihat arsip); kedipan saat Urungkan bertabrakan dengan sync; bintang dari quick add belum bisa diurungkan; ganti nama kategori belum dicoba ke Google asli; IME belum diuji; pemilih monitor ditunda.
 - Halaman browser setelah login masih menyebut "See Task" (`core/src/google_auth.rs`).
 - Ukur memori harian dengan akun asli (user).
+- Ditemukan saat 17.1, belum dikerjakan:
+  - Hapus, buat, pindah, dan subtugas saat Google 429/5xx masih gagal (tidak masuk antrean); teks subtugas yang gagal hilang.
+  - 403 `rateLimitExceeded` masuk daftar gagal, bukan antrean.
+  - Tugas yang pembuatannya ditolak Google lalu dicentang terhapus lokal.
+  - Urungkan/edit memakai id sementara sesudah antrean terkirim bisa tidak berpengaruh (`run_sync` yang gagal mengirim `cache: None`).
+  - Satu op antrean yang terus dijawab 5xx/409 menahan seluruh antrean.
+  - Status "Offline · N antre" juga muncul saat Google hanya sibuk.
 
 ## Handoff Log
 
 Tambahkan entri pendek di atas; yang lama pindah ke arsip.
 
+- **2026-12-23 (eksekusi 17.1):** dua jalur kehilangan data diperbaiki di `core/`: tugas offline yang dicentang tetap di antrean (bisa diurungkan); 429/5xx pada centang, urungkan, edit, dan refresh token masuk antrean; tulisan baru antre di belakang op lama tugas yang sama. `cargo test --release` lulus (core 102, native 85, 1 diabaikan). Belum dicoba di app terpasang atau akun Google asli.
 - **2026-12-23:** rancangan v0.8.0 (`DEVELOPMENT.md` Fase 17) disahkan user. **Tugas berikutnya: 17.1 perbaikan kehilangan data.**
 - **2026-12-23 (grilling v0.8.0):** keputusan di `DEVELOPMENT.md` Fase 17. Urutan kerja: kehilangan data → pengingat deadline → Ingatan File (didahului uji judul jendela). **Sesudah v0.8.0 rilis: ingatkan user soal v0.8.1 (tautan berlapis: file sejenis + seluruh proyek).**
 - **2026-12-23 (diskusi, Ingatan File):** dicatat sebagai Fase 17 di `DEVELOPMENT.md` + mockup interaktif. Berikutnya: user menilai mockup, lalu uji judul jendela di laptop. Belum ada kode; Tahap 0 (kehilangan data) belum dikerjakan.
