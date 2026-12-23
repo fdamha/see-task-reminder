@@ -180,7 +180,7 @@
   const INFO = {
     berganti: '<b>Kuncup Berganti.</b> Klik ikon waktu di kolom kiri (roda mouse geser 15 menit, Esc atau klik luar kembali): untungnya empat pilihan langsung terlihat tanpa memakan satu piksel pun di luar bentuk, ruginya ikon Sudah tahu dan Nanti ikut tersembunyi selama memilih.',
     satu: '<b>Satu Tombol.</b> Klik berulang, putar roda, atau tekan panah pada tombol Set waktu lalu tunggu cincin 1,2 detik untuk menyimpan: untungnya tidak ada elemen tambahan sama sekali, ruginya pilihan tidak terlihat sekaligus dan perlu menebak urutan putarannya.',
-    geser: '<b>Tahan dan Geser.</b> Klik dua kali = 2 jam lagi. Tahan lalu geser ke atas = makin lama (per 15 menit), lewat tengah malam loncat ke besok 09.00. Geser balik ke bawah = batal. Keyboard: Enter, panah, Enter.',
+    geser: '<b>Tahan dan Geser.</b> Klik dua kali = 2 jam lagi. Tahan lalu geser ke atas atau ke bawah, makin jauh makin lama (per 15 menit), lewat tengah malam loncat ke besok 09.00. Kembali ke titik awal = batal. Keyboard: Enter, panah, Enter.',
     tepi: '<b>Garis Tepi.</b> Klik atau geser titik bercahaya di garis bawah (atau roda mouse / panah lalu Enter) dan lepas untuk menyimpan: untungnya memakai kontur yang sudah ada dengan empat takik berikon tipis, ruginya jarak vertikal dari teks catatan sempit dan perlu gerak horizontal teliti.'
   };
 
@@ -924,8 +924,8 @@
   // Drag global untuk Tahan dan Geser (tahan terhadap rebuild SVG)
   addEventListener('pointermove', e => {
     if (idea === 'geser' && geserDragStartY !== null) {
-      const dy = geserDragStartY - e.clientY; // positif = geser ke atas
-      // geser ke bawah atau belum bergerak = batal
+      const dy = Math.abs(geserDragStartY - e.clientY); // ke atas atau ke bawah sama
+      // belum bergerak / kembali ke awal = batal
       const nextIdx = dy < 10 ? -1 : Math.min(GESER_LIST.length - 1, Math.floor((dy - 10) / GESER_PX));
       if (nextIdx !== geserStepIdx) {
         geserStepIdx = nextIdx;
