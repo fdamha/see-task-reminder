@@ -10,7 +10,7 @@ Keep this file short (status + next step). Move finished history to [`PROGRESS_A
 
 ## Next
 
-- [ ] **17.1 (kehilangan data):** PR `claude/fase17-1-data-loss` menunggu "ya" user untuk di-merge. Sesudahnya **17.2 pengingat deadline**. Nomor versi belum dinaikkan.
+- [ ] **17.2 pengingat deadline** (17.1 kehilangan data sudah di-merge lewat PR #4, disetujui user 2026-12-23; belum dirilis, nomor versi belum dinaikkan). Sesudah v0.8.0 terpasang: user coba offline → buat, centang, Urungkan → tugas ada di See dan HP.
 - [ ] User memperbarui laptop ke v0.7.0 dan cek ikon di taskbar (gelap dan terang).
 - [ ] Hapus teks Calendar di halaman `gh-pages` dan scope Calendar di Data Access Google Cloud.
 - [ ] Verifikasi branding Google: tugas terjadwal `see-verifikasi-dan-build` (2026-12-24 01:00).
