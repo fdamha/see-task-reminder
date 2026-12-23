@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<!--
+Kantilever Tepi v2: satu kontur untuk semua keadaan.
+- Badan, garis, warna dalam, dan cahaya memakai SATU path yang sama (Direct2D: satu ID2D1PathGeometry).
+- Cahaya = tumpukan stroke path terbuka, ujung bulat, alpha bertingkat: jarak ke kontur, jadi tidak punya tepi kotak.
+- Undakan bawah bagian dari path yang sama, disambung lengkung S (cembung 18 + cekung 14 = masuk 32).
+- Gerak memakai pegas teredam kritis, jadi hover boleh dipotong di tengah tanpa loncat.
+-->
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>See: Kantilever Tepi v2</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:"Poppins","Inter","Segoe UI",system-ui,sans-serif;background:#1b1c20;color:#d4d6de;padding:16px}
+  .wrap{max-width:680px;margin:0 auto}
+  .controls{display:grid;gap:6px;margin-bottom:12px}
+  .row{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+  .lbl{font-size:12px;font-weight:600;color:#b4b8c2;width:72px}
+  .controls button{font:600 12px/1 inherit;font-family:inherit;padding:8px 12px;border-radius:15px;border:1px solid #353844;background:#202226;color:#d4d6de;cursor:pointer}
+  .controls button:hover{background:#2e3138;color:#fff}
+  .controls button[aria-pressed="true"]{background:#f5f1e8;border-color:#f5f1e8;color:#111214}
+  #btnPlay{margin-left:auto}
+  button:focus-visible,[role="button"]:focus-visible{outline:2px solid #f5f1e8;outline-offset:2px}
+  svg.stage{display:block;width:100%;height:auto;background:#2a2c33;border-radius:8px 0 0 8px;user-select:none;-webkit-user-select:none}
+  .cap{margin-top:12px;font-size:13px;line-height:1.5;color:#b4b8c2;min-height:60px}
+  .cap b{color:#ecece8;font-weight:600}
+  .act{cursor:pointer}
+  .act>rect:first-child{transition:filter .15s}
+  .act:hover>rect:first-child{filter:brightness(1.18)}
+  .pri:hover>rect:first-child{filter:brightness(.92)}
+  .num{font-variant-numeric:tabular-nums}
+  .ln{fill:none;stroke-linecap:round;stroke-linejoin:round}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <div class="controls" role="toolbar" aria-label="Kendali keadaan">
+    <div class="row"><span class="lbl">Deadline</span>
+      <button type="button" data-s="a1">Tenang</button>
+      <button type="button" data-s="a2">Waktunya</button>
+      <button type="button" data-s="a3">Diabaikan</button>
+      <button type="button" data-s="a4">Mendesak</button>
+      <button type="button" data-s="a5">Selesai</button>
+      <button type="button" id="btnWide">Tahan lebar</button>
+    </div>
+    <div class="row"><span class="lbl">Buka file</span>
+      <button type="button" data-s="b1">Bernapas</button>
+      <button type="button" data-s="b2">Diklik</button>
+      <button type="button" data-s="b3">Ditanggapi</button>
+      <button type="button" data-s="b4">Tanpa catatan</button>
+    </div>
+    <div class="row"><span class="lbl">Gabungan</span>
+      <button type="button" data-s="c1">Tertutup</button>
+      <button type="button" data-s="c2">Dibuka</button>
+      <button type="button" data-s="p">Panel penuh</button>
+      <button type="button" id="btnPlay">Putar semua</button>
+    </div>
+  </div>
+
+  <svg class="stage" id="stage" viewBox="0 0 680 500" role="group" aria-label="Simulasi tepi kanan layar">
+    <defs>
+      <clipPath id="clip"><path id="cp"/></clipPath>
+      <linearGradient id="gCol" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="0" y2="1"><stop offset="0"/><stop offset="1"/></linearGradient>
+      <linearGradient id="gBody" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="0" y2="1"><stop offset="0"/><stop offset="1"/></linearGradient>
+      <linearGradient id="gEdge" gradientUnits="userSpaceOnUse" x1="652" x2="680" y1="0" y2="0"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity=".3"/></linearGradient>
+      <mask id="mEdge" maskUnits="userSpaceOnUse" x="0" y="0" width="680" height="500"><rect width="680" height="500" fill="url(#gEdge)"/></mask>
+      <g id="iClock" class="ln" stroke-width="1.5"><circle cx="7" cy="7" r="5.7"/><path d="M7 3.8V7l2.2 1.4"/></g>
+      <g id="iNote" class="ln" stroke-width="1.4"><rect x="1.5" y="1" width="11" height="12" rx="2.5"/><path d="M4.3 5h5.4M4.3 8.4h3.6"/></g>
+      <g id="iClip" class="ln" stroke-width="1.4"><path d="M12.2 6.6l-5.3 5.3a3 3 0 01-4.3-4.3l5.6-5.5a2 2 0 012.8 2.8l-5.5 5.5a1 1 0 01-1.4-1.4l4.9-4.9"/></g>
+      <path id="iCheck" class="ln" stroke-width="1.8" d="M2.5 7.4l3 3 6-6.4"/>
+    </defs>
+
+    <!-- Bidang kerja tiruan -->
+    <g pointer-events="none">
+      <rect x="18" y="18" width="600" height="464" rx="8" fill="#22242a" stroke="#323540"/>
+      <path d="M18 46V26a8 8 0 018-8h584a8 8 0 018 8v20z" fill="#1d1f24"/>
+      <g fill="#3a3d49"><circle cx="34" cy="32" r="3.5"/><circle cx="46" cy="32" r="3.5"/><circle cx="58" cy="32" r="3.5"/></g>
+      <text id="desk" x="76" y="36" font-size="11" fill="#8f93a2"></text>
+      <g stroke="#343743" fill="none"><path d="M42 76h236v196H42zM42 174h236M160 76v196M42 296h168v96H42zM224 296h54v96h-54zM42 420h236"/><path d="M306 76v376" stroke-dasharray="4 4"/></g>
+    </g>
+
+    <g mask="url(#mEdge)"><g id="glow" pointer-events="none" fill="none" stroke="url(#gCol)" stroke-linecap="round" stroke-linejoin="round"></g></g>
+
+    <g id="shape">
+      <path id="body" fill="url(#gBody)"/>
+      <g clip-path="url(#clip)">
+        <g id="inner" pointer-events="none" fill="none" stroke="url(#gCol)" stroke-linejoin="round"></g>
+        <path id="line" pointer-events="none" fill="none" stroke="url(#gCol)" stroke-width="3"/>
+
+        <!-- Notch 22x116 -->
+        <g id="vNotch" class="act" role="button" aria-label="Buka See">
+          <rect x="652" y="178" width="28" height="144" fill="transparent"/>
+          <use id="nIcon" href="#iNote" x="662" y="205"/>
+          <text class="num" x="669" y="254" font-size="11" font-weight="700" fill="#facc15" text-anchor="middle">04</text>
+          <rect x="664" y="292" width="10" height="4" rx="2" fill="#f5f1e8" opacity=".35"/>
+        </g>
+
+        <!-- Tab kecil 112x60 -->
+        <g id="vTab" class="act" role="button" aria-label="Buka pengingat">
+          <rect x="560" y="206" width="120" height="88" fill="transparent"/>
+          <use href="#iClock" x="584" y="233" stroke="#f87171"/>
+          <text id="tabTime" class="num" x="606" y="245" font-size="14" font-weight="700" fill="#fff">14.00</text>
+          <text x="584" y="265" font-size="11" fill="#c9ccd4">RS TUV</text>
+          <text id="tabMore" x="664" y="265" font-size="11" fill="#c9ccd4" text-anchor="end">+3</text>
+          <use id="tabClip" href="#iClip" x="651" y="254" stroke="#b6d4f7"/>
+        </g>
+
+        <!-- Kantilever deadline; y=0 di puncak bentuk -->
+        <g id="vDead">
+          <use href="#iClock" x="360" y="19" stroke="#f87171"/>
+          <text class="num" x="392" y="31" font-size="13" font-weight="700" fill="#f87171">14.00</text>
+          <text x="436" y="31" font-size="12" fill="#b4b8c2">RS TUV</text>
+          <text id="dState" class="num" x="660" y="31" font-size="12" font-weight="600" fill="#f87171" text-anchor="end"></text>
+          <text x="392" y="59" font-size="17" font-weight="700" fill="#fff">Kirim gambar kerja lantai 2</text>
+          <g id="aDone" class="act pri" role="button" aria-label="Selesai"><rect x="392" y="76" width="88" height="32" rx="16" fill="#f5f1e8"/><text x="436" y="96.5" font-size="12" font-weight="700" fill="#111214" text-anchor="middle">Selesai</text></g>
+          <g id="aLater" class="act" role="button" aria-label="Nanti"><rect x="488" y="76" width="72" height="32" rx="16" fill="#2e3138"/><text x="524" y="96.5" font-size="12" font-weight="500" fill="#ecece8" text-anchor="middle">Nanti</text></g>
+          <g id="aAck" class="act" role="button" aria-label="Sudah tahu"><rect x="568" y="76" width="92" height="32" rx="16" fill="#2e3138"/><text x="614" y="96.5" font-size="12" font-weight="500" fill="#ecece8" text-anchor="middle">Sudah tahu</text></g>
+        </g>
+
+        <!-- Undakan: antrean; y=0 di sambungan -->
+        <g id="vQueue" font-size="12" fill="#ecece8">
+          <rect x="392" y="8" width="6" height="6" rx="2" fill="#f0c873"/><text x="408" y="15">Cek RAB struktur</text><text x="660" y="15" font-size="11" fill="#b4b8c2" text-anchor="end">Waduk Sari</text>
+          <rect x="392" y="30" width="6" height="6" rx="2" fill="#b6d4f7"/><text x="408" y="37">Revisi denah toilet</text><text x="660" y="37" font-size="11" fill="#b4b8c2" text-anchor="end">RS TUV</text>
+          <rect x="392" y="52" width="6" height="6" rx="2" fill="#f0c873"/><text x="408" y="59">Rapat koordinasi</text><text x="660" y="59" font-size="11" fill="#b4b8c2" text-anchor="end">Waduk Sari</text>
+          <g id="qAll" class="act" role="button" aria-label="Lihat semua tugas"><rect x="384" y="68" width="284" height="24" rx="12" fill="transparent"/><text x="408" y="84" font-weight="600" fill="#b4b8c2">Lihat semua</text><path class="ln" stroke="#b4b8c2" stroke-width="1.5" d="M653 76l4 4-4 4"/></g>
+        </g>
+
+        <!-- Undakan: catatan file -->
+        <g id="vStep">
+          <use href="#iClip" x="392" y="6" stroke="#b6d4f7"/>
+          <text x="414" y="17" font-size="12" font-weight="600" fill="#fff">Denah_Lantai2_Rev3.dwg</text>
+          <text x="660" y="17" font-size="12" fill="#b6d4f7" text-anchor="end">RS TUV</text>
+          <text x="392" y="38" font-size="12" fill="#d9dce3">Cek elevasi ramp timur sebelum kirim.</text>
+          <g id="cAck" class="act pri" role="button" aria-label="Sudah tahu catatan file"><rect x="392" y="52" width="128" height="32" rx="16" fill="#b6d4f7"/><use href="#iCheck" x="408" y="61" stroke="#111214"/><text x="430" y="72.5" font-size="12" font-weight="700" fill="#111214">Sudah tahu</text></g>
+          <g id="cLater" class="act" role="button" aria-label="Nanti 30 menit"><rect x="528" y="52" width="132" height="32" rx="16" fill="#3a424d"/><use href="#iClock" x="541" y="61" stroke="#ecece8"/><text x="562" y="72.5" font-size="12" font-weight="500" fill="#ecece8">Nanti 30 mnt</text></g>
+        </g>
+
+        <!-- Kantilever catatan file -->
+        <g id="vFile">
+          <use href="#iClip" x="360" y="19" stroke="#b6d4f7"/>
+          <text x="392" y="31" font-size="13" font-weight="700" fill="#fff">Denah_Lantai2_Rev3.dwg</text>
+          <text x="660" y="31" font-size="12" fill="#b6d4f7" text-anchor="end">RS TUV</text>
+          <text x="392" y="57" font-size="13" fill="#ecece8">Cek elevasi ramp timur sebelum</text>
+          <text x="392" y="76" font-size="13" fill="#ecece8">kirim. Revisi kolom B4.</text>
+          <g id="fAck" class="act pri" role="button" aria-label="Sudah tahu catatan file"><rect x="392" y="94" width="128" height="32" rx="16" fill="#b6d4f7"/><use href="#iCheck" x="408" y="103" stroke="#111214"/><text x="430" y="114.5" font-size="12" font-weight="700" fill="#111214">Sudah tahu</text></g>
+          <g id="fLater" class="act" role="button" aria-label="Nanti 30 menit"><rect x="528" y="94" width="132" height="32" rx="16" fill="#3a424d"/><use href="#iClock" x="541" y="103" stroke="#ecece8"/><text x="562" y="114.5" font-size="12" font-weight="500" fill="#ecece8">Nanti 30 mnt</text></g>
+        </g>
+
+        <!-- Selesai -->
+        <g id="vDone">
+          <circle cx="474" cy="250" r="12" fill="#9ec97f"/>
+          <use href="#iCheck" x="467" y="243" stroke="#111214"/>
+          <text x="500" y="245" font-size="14" font-weight="700" fill="#fff">Selesai</text>
+          <text x="500" y="265" font-size="11" fill="#c9ccd4" text-decoration="line-through">Kirim gambar kerja lantai 2</text>
+        </g>
+
+        <!-- Panel penuh 368 -->
+        <g id="vPanel">
+          <rect x="322" y="28" width="196" height="36" rx="14" fill="#202226"/>
+          <text x="334" y="50.5" font-size="11.5" font-weight="700" fill="#ecece8">KAM 24 DES</text>
+          <rect x="478" y="36" width="32" height="20" rx="10" fill="#2a3324"/><text x="494" y="50" font-size="11" font-weight="700" fill="#9ec97f" text-anchor="middle">✓ 0</text>
+          <rect x="524" y="28" width="146" height="36" rx="14" fill="#202226"/>
+          <g fill="#2e3138"><circle cx="541" cy="46" r="12"/><circle cx="569" cy="46" r="12"/><circle cx="597" cy="46" r="12"/><circle cx="625" cy="46" r="12"/></g>
+          <g class="ln" stroke="#ecece8" stroke-width="1.4"><circle cx="540" cy="45" r="4"/><path d="M543 48l3 3M566 41h6M567 41v4l-2 3h8l-2-3v-4M569 48v4M592.5 46a4.5 4.5 0 018-2.7M601.500 46a4.500 4.500 0 01-8 2.700M600.800 40.500v3h-3M593.200 51.500v-3h3"/><circle cx="625" cy="46" r="2"/><circle cx="625" cy="46" r="5" stroke-dasharray="2.400 1.530"/></g>
+          <g id="pClose" class="act" role="button" aria-label="Tutup panel"><rect x="641" y="34" width="24" height="24" rx="12" fill="#2e3138"/><path class="ln" stroke="#ecece8" stroke-width="1.5" d="M649.500 42.500l7 7M656.500 42.500l-7 7"/></g>
+
+          <rect x="322" y="70" width="348" height="92" rx="14" fill="#202226"/>
+          <use href="#iClock" x="332" y="78" stroke="#f4d18c"/><text x="352" y="89.500" font-size="12" font-weight="700" fill="#f4d18c">Pengingat</text>
+          <rect x="612" y="75" width="52" height="20" rx="10" fill="#2e3138"/><text x="638" y="89" font-size="10.500" font-weight="600" fill="#ecece8" text-anchor="middle">Nanti</text>
+          <g font-size="11">
+            <rect x="328" y="100" width="336" height="26" rx="10" fill="#16171a"/><text x="338" y="117" fill="#f4d18c" font-weight="600">14.00</text><text x="384" y="117" fill="#ecece8">Kirim gambar kerja lantai 2</text>
+            <rect x="328" y="130" width="336" height="26" rx="10" fill="#16171a"/><text x="338" y="147" fill="#f4d18c" font-weight="600">Hari ini</text><text x="384" y="147" fill="#ecece8">Revisi denah toilet</text>
+            <g font-size="10.500" font-weight="600" fill="#ecece8" text-anchor="middle"><rect x="588" y="103" width="73" height="20" rx="10" fill="#2e3138"/><text x="624.500" y="117">Sudah tahu</text><rect x="588" y="133" width="73" height="20" rx="10" fill="#2e3138"/><text x="624.500" y="147">Sudah tahu</text></g>
+          </g>
+
+          <g id="pFile" class="act" role="button" aria-label="Buka catatan file">
+            <rect x="322.500" y="168.500" width="347" height="47" rx="14" fill="#2b333d" stroke="#b6d4f7" stroke-opacity=".55"/>
+            <use href="#iClip" x="332" y="176" stroke="#b6d4f7"/><text x="352" y="187.500" font-size="11.500" font-weight="700" fill="#fff">Denah_Lantai2_Rev3.dwg</text><text x="658" y="187.500" font-size="11" fill="#b6d4f7" text-anchor="end">RS TUV</text>
+            <text x="352" y="205" font-size="11" fill="#d9dce3">Cek elevasi ramp timur sebelum kirim.</text>
+          </g>
+
+          <path d="M322 254V234a10 10 0 0110-10h54a10 10 0 0110 10v20z" fill="#d9e3ac"/>
+          <path d="M322 254h334a14 14 0 0114 14v144a14 14 0 01-14 14H336a14 14 0 01-14-14z" fill="#2a2d22"/>
+          <g font-size="11" font-weight="700" fill="#181a1f" text-anchor="middle"><text x="359" y="243">Semua</text><rect x="402" y="224" width="92" height="26" rx="10" fill="#b89852"/><text x="448" y="241">Waduk Sari</text><rect x="500" y="224" width="76" height="26" rx="10" fill="#829cb8"/><text x="538" y="241">RS TUV</text></g>
+          <rect x="604" y="224" width="30" height="26" rx="10" fill="#2e3138"/><rect x="640" y="224" width="30" height="26" rx="10" fill="#2e3138"/><g class="ln" stroke="#ecece8" stroke-width="1.500"><path d="M619 232.500v9M614.500 237h9M650.500 237.500l3 3 6-6.500"/></g>
+
+          <g id="cards"></g>
+          <rect x="322" y="434" width="348" height="38" rx="14" fill="#202226"/><rect x="328" y="439" width="336" height="28" rx="12" fill="#f3d18e"/><circle cx="343" cy="453" r="9" fill="#fff" fill-opacity=".8"/><use href="#iCheck" x="336" y="446" stroke="#181a1f"/>
+          <text x="360" y="457" font-size="11" fill="#5a4a26">Tambah tugas... besok jam 14 #proyek</text><rect x="586" y="443" width="74" height="20" rx="10" fill="#fbf1da"/><text x="623" y="457" font-size="10.500" font-weight="700" fill="#181a1f" text-anchor="middle">Waduk Sari</text>
+        </g>
+      </g>
+    </g>
+  </svg>
+  <p class="cap" id="cap" aria-live="polite"></p>
+</main>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id), NS = 'http://www.w3.org/2000/svg';
+  const XR = 680, YC = 250, reduce = matchMedia('(prefers-reduced-motion: reduce)');
+  const RED = [239,68,68], BLUE = [182,212,247], GREEN = [158,201,127], WHITE = [255,255,255];
+  const INK = [10,10,10], CANVAS = [22,23,26];
+  const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+
+  // Bentuk: lebar, tinggi badan, tinggi undakan, radius. Warna: atas (deadline) dan bawah (undakan).
+  const look = (w, h1, h2, r, base, c, tint, line, inner, glow, br = 0, T = 2) =>
+    ({w, h1, h2, r, ft: mix(base, c, tint), fb: mix(base, c, tint), ct: c, cb: c, line, inner, glow, br, T});
+  const calm = () => look(22,116,0,14, INK, WHITE, 0, .16, 0, 0);
+  const L = {
+    calm:    calm(),
+    due:     look(112,60,0,16, INK, RED, .12, .9, .42, .72, .5, 2.4),
+    ignored: look(112,60,0,16, INK, RED, .04, .5, .12, 0),
+    urgent:  look(112,60,0,16, INK, RED, .28, 1, .6, 1, .55, 1.2),
+    dueW:    look(340,126,104,18, CANVAS, RED, .04, .6, .16, .4),
+    urgentW: look(340,126,104,18, CANVAS, RED, .12, .9, .3, .65, .35, 1.2),
+    done:    look(232,60,0,16, INK, GREEN, .1, .8, .3, .4),
+    file:    look(22,116,0,14, INK, BLUE, .36, .95, .75, .75, .75, 2),
+    fileSeen:look(22,116,0,14, INK, BLUE, .22, .6, .4, .22),
+    fileW:   look(340,144,0,18, CANVAS, BLUE, .17, .75, .34, .4),
+    panel:   look(368,464,0,24, CANVAS, WHITE, 0, .1, 0, 0)
+  };
+  L.bothW = {...L.dueW, h2: 102, fb: mix(CANVAS, BLUE, .17), cb: BLUE};
+
+  const D = 'Denah_Lantai2_Rev3.dwg';
+  const S = {
+    a1:{l:'calm', v:['vNotch'], cap:'<b>Tenang.</b> Notch asli 22 x 116. Klik untuk membuka panel penuh.'},
+    a2:{l:'due', W:'dueW', v:['vTab'], V:['vDead','vQueue'], cap:'<b>Waktunya.</b> Tab kecil dengan cahaya merah. Arahkan kursor: melebar. Kursor pergi: mengecil lagi. Klik: tetap terbuka sampai klik di luar atau Esc.'},
+    a3:{l:'ignored', W:'dueW', v:['vTab'], V:['vDead','vQueue'], cap:'<b>Diabaikan.</b> Pengingat lama tidak dijawab: tab yang sama di tempat yang sama, cahayanya padam, tinggal garis merah redup. Menyala lagi di waktu pengingat berikutnya.'},
+    a4:{l:'urgent', W:'urgentW', v:['vTab'], V:['vDead','vQueue'], cap:'<b>Mendesak.</b> Tab yang sama, merahnya mengisi badan, denyut lebih cepat, dan jam berganti sisa waktu. Tetap tidak melebar sendiri.'},
+    a5:{l:'done', v:['vDone'], cap:'<b>Selesai.</b> Kontur berubah hijau sebentar, lalu kembali menjadi notch.'},
+    b1:{l:'file', W:'fileW', v:['vNotch'], V:['vFile'], cap:'<b>File punya catatan.</b> Seluruh notch memakai warna proyek: badan, garis kontur, dan cahaya bernapas 2 detik. Klik untuk membaca.'},
+    b3:{l:'fileSeen', W:'fileW', v:['vNotch'], V:['vFile'], cap:'<b>Sudah ditanggapi.</b> Warna proyek tetap ada tetapi redup dan diam 5 menit, lalu kembali hitam.'},
+    b4:{l:'calm', v:['vNotch'], desk:'catatan_pribadi.txt', cap:'<b>File tanpa catatan.</b> Notch hitam biasa, sama dengan Tenang.'},
+    c1:{l:'due', W:'bothW', v:['vTab'], V:['vDead','vStep'], cap:'<b>Deadline dan catatan file.</b> Deadline menang: tab merah. Klip biru menandakan ada catatan file. Arahkan kursor: merah di atas menyambung ke warna proyek di undakan bawah.'},
+    p:{l:'panel', v:['vPanel'], cap:'<b>Panel penuh.</b> Bentuk yang sama melebar ke 368. Catatan file memakai warna proyek di seluruh kotaknya.'}
+  };
+  const ALIAS = {b2:['b1',true], c2:['c1',true]};
+  const VIEWS = ['vNotch','vTab','vDead','vQueue','vStep','vFile','vDone','vPanel'];
+  const WIDE = {vDead:'top', vFile:'top', vQueue:'step', vStep:'step'};
+
+  // Cahaya: alpha tiap lapis dihitung agar jumlahnya jatuh halus ke nol pada jarak R.
+  const layers = (host, R, n, peak, pow) => {
+    let acc = 0; const out = [];
+    for (let i = 0; i < n; i++) {
+      const h = R * (1 - i / n), want = peak * Math.pow((i + .5) / n, pow);
+      const a = 1 - (1 - want) / (1 - acc); acc = want;
+      const p = document.createElementNS(NS, 'path');
+      p.setAttribute('stroke-width', (h * 2).toFixed(2)); p.setAttribute('stroke-opacity', a.toFixed(4));
+      host.appendChild(p); out.push(p);
+    }
+    return out;
+  };
+  const glowP = layers($('glow'), 30, 24, .62, 2.1), innerP = layers($('inner'), 18, 14, .55, 1.8);
+
+  // Kartu pastel panel
+  [['Kirim gambar','kerja lantai 2','RS TUV','14.00','#b6d4f7'],['Cek RAB','struktur','WADUK SARI','Hari ini','#f0c873'],['Revisi denah','toilet','RS TUV','Hari ini','#d9e9fb'],['Rapat','koordinasi','WADUK SARI','Besok','#f3d18e']].forEach((c, i) => {
+    const x = 328 + (i % 2) * 171, y = 262 + (i >> 1) * 82;
+    $('cards').insertAdjacentHTML('beforeend', `<g transform="translate(${x},${y})" fill="#181a1f"><rect width="165" height="76" rx="13" fill="${c[4]}"/><circle cx="16" cy="17" r="6.5" opacity=".16"/><g font-size="11.5" font-weight="700"><text x="31" y="21">${c[0]}</text><text x="31" y="36">${c[1]}</text></g><text x="31" y="64" font-size="9.5" font-weight="600" opacity=".65">${c[2]}</text><rect x="107" y="52" width="51" height="17" rx="8.5" opacity=".12"/><text x="132.500" y="64" font-size="10" font-weight="700" text-anchor="middle">${c[3]}</text></g>`);
+  });
+
+  // Satu kontur terbuka: tepi layar atas -> badan -> (undakan) -> tepi layar bawah.
+  const contour = g => {
+    const y1 = YC - (g.h1 + g.h2) / 2, y2 = y1 + g.h1, y3 = y2 + g.h2, x = XR - g.w;
+    const f = Math.min(14, g.w / 2), c = Math.min(g.r, g.w / 2), n = v => v.toFixed(2);
+    let d = `M${XR} ${n(y1 - 14)}A${n(f)} 14 0 0 1 ${n(XR - f)} ${n(y1)}L${n(x + c)} ${n(y1)}A${n(c)} ${n(g.r)} 0 0 0 ${n(x)} ${n(y1 + g.r)}L${n(x)} ${n(y2 - g.r)}A${n(c)} ${n(g.r)} 0 0 0 ${n(x + c)} ${n(y2)}`;
+    if (g.h2 > .5 && g.w > 80) {
+      const k = Math.min(1, g.h2 / 32), cc = 14 * k, cv = 18 * k, sx = Math.min(x + c + 14, XR - 34);
+      d += `L${n(sx - cc)} ${n(y2)}A${n(cc)} ${n(cc)} 0 0 1 ${n(sx)} ${n(y2 + cc)}L${n(sx)} ${n(y3 - cv)}A${n(cv)} ${n(cv)} 0 0 0 ${n(sx + cv)} ${n(y3)}`;
+      return {y1, y2, y3, d: d + `L${n(XR - f)} ${n(y3)}A${n(f)} 14 0 0 1 ${XR} ${n(y3 + 14)}`};
+    }
+    return {y1, y2, y3: y2, d: d + `L${n(XR - f)} ${n(y2)}A${n(f)} 14 0 0 1 ${XR} ${n(y2 + 14)}`};
+  };
+
+  // ---- Pegas ----
+  const KEYS = ['w','h1','h2','r','line','inner','glow','br','ft','fb','ct','cb'];
+  const flat = o => KEYS.flatMap(k => o[k]);
+  const unflat = a => { const o = {}; let i = 0; for (const k of KEYS) o[k] = Array.isArray(L.calm[k]) ? a.slice(i, i += 3) : a[i++]; return o; };
+  let state = 'a2', open = false, pinned = false, hold = false, X, V, goal, span = 1, phase = 0, raf = 0, last = 0;
+  const alpha = Object.fromEntries(VIEWS.map(v => [v, 0]));
+  const lookNow = () => L[open && S[state].W ? S[state].W : S[state].l];
+  const viewsNow = () => open && S[state].V ? S[state].V : S[state].v;
+
+  const paint = () => {
+    const g = unflat(X), k = contour(g), rgb = c => `rgb(${c.map(v => Math.max(0, Math.min(255, Math.round(v)))).join(',')})`;
+    $('body').setAttribute('d', k.d + 'Z'); $('cp').setAttribute('d', k.d + 'Z'); $('line').setAttribute('d', k.d);
+    for (const p of glowP) p.setAttribute('d', k.d);
+    for (const p of innerP) p.setAttribute('d', k.d);
+    for (const [id, a, b] of [['gCol', g.ct, g.cb], ['gBody', g.ft, g.fb]]) {
+      const e = $(id); e.setAttribute('y1', k.y2 - 30); e.setAttribute('y2', k.y2 + 30);
+      e.children[0].setAttribute('stop-color', rgb(a)); e.children[1].setAttribute('stop-color', rgb(b));
+    }
+    const wave = 1 - Math.max(0, g.br) * (.5 + .5 * Math.cos(phase));
+    $('glow').setAttribute('opacity', Math.max(0, g.glow * wave).toFixed(3));
+    $('inner').setAttribute('opacity', Math.max(0, g.inner * (.6 + .4 * wave)).toFixed(3));
+    $('line').setAttribute('opacity', Math.max(0, g.line).toFixed(3));
+    const on = viewsNow(), dx = goal.w - g.w; // isi menempel pada tepi kiri yang bergerak
+    for (const v of VIEWS) {
+      const a = alpha[v], e = $(v), y = WIDE[v] === 'top' ? k.y1 : WIDE[v] === 'step' ? k.y2 : 0;
+      e.style.visibility = a < .01 ? 'hidden' : 'visible';
+      e.style.pointerEvents = on.includes(v) ? 'auto' : 'none';
+      e.setAttribute('opacity', a.toFixed(3));
+      e.setAttribute('transform', `translate(${on.includes(v) ? dx.toFixed(2) : 0},${y.toFixed(2)})`);
+    }
+  };
+
+  const tick = now => {
+    const dt = Math.min(.032, (now - last) / 1000 || .016); last = now;
+    const G = flat(goal), om = 15, ex = Math.exp(-om * dt); let moving = false;
+    for (let i = 0; i < X.length; i++) {
+      const y = X[i] - G[i], c = V[i] + om * y;
+      X[i] = G[i] + (y + c * dt) * ex; V[i] = (V[i] - om * c * dt) * ex;
+      if (Math.abs(X[i] - G[i]) > .002 || Math.abs(V[i]) > .01) moving = true; else { X[i] = G[i]; V[i] = 0; }
+    }
+    // Isi baru masuk setelah bentuk hampir sampai; isi lama pergi lebih dulu.
+    const near = Math.abs(X[0] - goal.w) / span < .25, on = viewsNow();
+    for (const v of VIEWS) {
+      const t = on.includes(v) && near ? 1 : 0;
+      alpha[v] += (t - alpha[v]) * (1 - Math.exp(-(t ? 16 : 34) * dt));
+      if (Math.abs(alpha[v] - t) < .004) alpha[v] = t; else moving = true;
+    }
+    phase += dt * 2 * Math.PI / goal.T;
+    paint();
+    raf = moving || goal.br ? requestAnimationFrame(tick) : 0;
+  };
+
+  let doneTimer = 0, playId = 0, enterT = 0, leaveT = 0, secs = 1122;
+  const mmss = () => `${String(secs / 60 | 0).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
+  const labels = () => {
+    const u = state === 'a4';
+    $('tabTime').textContent = u ? mmss() : '14.00';
+    $('dState').textContent = u ? 'Sisa ' + mmss() : state === 'a3' ? 'Belum dijawab' : 'Waktunya';
+    $('tabMore').style.display = state === 'c1' ? 'none' : ''; $('tabClip').style.display = state === 'c1' ? '' : 'none';
+    $('nIcon').setAttribute('stroke', state === 'b1' || state === 'b3' ? '#b6d4f7' : '#f5f1e8');
+  };
+  const update = () => {
+    goal = lookNow(); labels();
+    $('desk').textContent = S[state].desk || D; $('cap').innerHTML = S[state].cap;
+    const shown = open && state === 'b1' ? 'b2' : open && state === 'c1' ? 'c2' : state;
+    document.querySelectorAll('[data-s]').forEach(b => b.setAttribute('aria-pressed', b.dataset.s === shown));
+    $('btnWide').setAttribute('aria-pressed', hold);
+    const on = viewsNow();
+    VIEWS.forEach(v => [$(v), ...$(v).querySelectorAll('[role=button]')].forEach(e => e.getAttribute('role') && e.setAttribute('tabindex', on.includes(v) ? 0 : -1)));
+    if (!X || reduce.matches) {
+      X = flat(goal); V = X.map(() => 0); VIEWS.forEach(v => alpha[v] = on.includes(v) ? 1 : 0); phase = Math.PI; paint();
+      if (reduce.matches) return;
+    }
+    span = Math.max(1, Math.abs(X[0] - goal.w));
+    if (!raf) { last = performance.now(); raf = requestAnimationFrame(tick); }
+  };
+  const go = (s, o = false) => {
+    clearTimeout(doneTimer); clearTimeout(enterT); clearTimeout(leaveT);
+    if (ALIAS[s]) [s, o] = ALIAS[s];
+    state = s; pinned = o; open = o || (hold && isDue()); update();
+  };
+  const isDue = () => ['a2','a3','a4','c1'].includes(state);
+  const setOpen = o => { if (open !== o) { open = o; update(); } };
+
+  // Hover: masuk 70 ms, keluar 280 ms, supaya tidak berkedip saat kursor hanya lewat.
+  $('shape').addEventListener('pointerenter', e => {
+    clearTimeout(leaveT);
+    if (e.pointerType !== 'touch' && isDue()) enterT = setTimeout(() => setOpen(true), 70);
+  });
+  $('shape').addEventListener('pointerleave', () => {
+    clearTimeout(enterT);
+    if (isDue() && !pinned && !hold) leaveT = setTimeout(() => setOpen(false), 280);
+  });
+  const closeWide = () => { if (open && !hold) { pinned = false; setOpen(false); } else if (state === 'p') go('a1'); };
+  $('stage').addEventListener('click', e => { if (!$('shape').contains(e.target)) closeWide(); });
+  addEventListener('keydown', e => { if (e.key === 'Escape') closeWide(); });
+
+  const bind = (id, fn) => {
+    $(id).addEventListener('click', () => { stop(); fn(); });
+    $(id).addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); stop(); fn(); } });
+  };
+  const stop = () => { clearInterval(playId); playId = 0; $('btnPlay').textContent = 'Putar semua'; };
+  const answered = () => go(state === 'c1' ? 'b1' : 'a1');
+  bind('vNotch', () => S[state].W ? (pinned = true, setOpen(true)) : go('p'));
+  bind('vTab', () => { clearTimeout(enterT); pinned = true; setOpen(true); });
+  bind('aDone', () => { const next = state === 'c1' ? 'b1' : 'a1'; go('a5'); doneTimer = setTimeout(() => go(next), 1900); });
+  bind('aLater', answered); bind('aAck', answered);
+  bind('qAll', () => go('p')); bind('cAck', () => go('a2', true)); bind('cLater', () => go('a2', true));
+  bind('fAck', () => go('b3')); bind('fLater', () => go('b4'));
+  bind('pClose', () => go('a1')); bind('pFile', () => go('b2'));
+
+  document.querySelectorAll('[data-s]').forEach(b => b.addEventListener('click', () => { stop(); go(b.dataset.s); }));
+  $('btnWide').addEventListener('click', () => { stop(); hold = !hold; if (hold && !isDue()) state = 'a2'; pinned = false; open = hold; update(); });
+  $('btnPlay').addEventListener('click', () => {
+    if (playId) return stop();
+    hold = false;
+    const seq = [['a1'],['a2'],['a2',true],['a3'],['a4'],['a4',true],['a5'],['a1'],['b1'],['b2'],['b3'],['b4'],['c1'],['c2'],['p'],['a2']];
+    let i = 0; const next = () => i < seq.length ? go(...seq[i++]) : stop();
+    next(); playId = setInterval(next, 2200); $('btnPlay').textContent = 'Hentikan';
+  });
+  setInterval(() => { if (state === 'a4') { secs = secs > 1 ? secs - 1 : 1122; labels(); } }, 1000);
+
+  // Tautan langsung ke satu keadaan: #a4, #a4+ (melebar), #c2, dst.
+  const h = location.hash.slice(1), id = h.replace('+', '');
+  go(S[id] || ALIAS[id] ? id : 'a2', h.endsWith('+'));
+})();
+</script>
+</body>
+</html>

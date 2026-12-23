@@ -58,6 +58,8 @@ pub enum Cmd {
     SetOrder(Vec<String>),
     SetTheme(String),
     SetStarred(Vec<String>),
+    /// Reminder time of one task, kept on this laptop only.
+    SetTime { task_id: String, time: Option<String> },
     SetNotchY(f64),
     ClearCompleted,
     RetryFailed,
@@ -81,6 +83,8 @@ pub struct Update {
     pub cache: Option<AppCache>,
     pub status: String,
     pub needs_login: bool,
+    /// Only a marker: the sync after start or wake has ended, the list is as fresh as it gets.
+    pub settled: bool,
 }
 
 /// The handle lets quit wait for a queued write: drop every `Sender` first.
@@ -115,6 +119,7 @@ fn worker_loop(
                     cache,
                     status,
                     needs_login,
+                    settled: false,
                 })
                 .is_err()
             {
@@ -127,7 +132,17 @@ fn worker_loop(
         send_update(cache, status, needs_login, None)
     };
 
+    let settled = || {
+        let marker = Update { rejected: None, unhide: None, cache: None, status: String::new(), needs_login: false, settled: true };
+        let sent = upd_tx.send(marker).is_ok();
+        notify();
+        sent
+    };
+
     let mut last_cache = storage::load_cache().ok();
+    if !is_old_app_running() {
+        last_cache = stamp_created(true).or(last_cache);
+    }
     let mut needs_login = compute_needs_login(last_cache.as_ref());
     let init_status = if is_old_app_running() {
         OLD_APP_STATUS.to_string()
@@ -150,6 +165,9 @@ fn worker_loop(
             return;
         }
     }
+    if !settled() {
+        return;
+    }
 
     let mut paused = false;
     loop {
@@ -163,6 +181,9 @@ fn worker_loop(
             Ok(Cmd::Resume) => {
                 paused = false;
                 if !needs_login && !run_sync(rt, &mut last_cache, &mut needs_login, &send) {
+                    return;
+                }
+                if !settled() {
                     return;
                 }
             }
@@ -269,7 +290,7 @@ fn worker_loop(
                 if failed {
                     let status = if is_old_app_running() { OLD_APP_STATUS } else { "Gagal hapus" };
                     if upd_tx
-                        .send(Update { rejected: None, unhide: Some(task_id), cache: None, status: status.into(), needs_login })
+                        .send(Update { rejected: None, unhide: Some(task_id), cache: None, status: status.into(), needs_login, settled: false })
                         .is_err()
                     {
                         return;
@@ -317,6 +338,18 @@ fn worker_loop(
                             .map(|t| t.id.clone());
                         if !handle_write_result(Ok(wr), &mut last_cache, &mut needs_login, &send) {
                             return;
+                        }
+                        // the time and the moment of creation only exist on this laptop
+                        let timed = match (&parent_id, task.time) {
+                            (Some(pid), Some(time)) => storage::set_task_time(pid.clone(), Some(time)).ok(),
+                            _ => None,
+                        };
+                        if let Some(c) = stamp_created(false).or(timed) {
+                            let status = format_status(needs_login, false, false, false, queue_len(Some(&c)), failed_len(Some(&c)));
+                            last_cache = Some(c);
+                            if !send(last_cache.clone(), status, needs_login) {
+                                return;
+                            }
                         }
                         if let Some(pid) = parent_id.clone().filter(|_| task.starred) {
                             // newest star wins; the store keeps three
@@ -413,6 +446,14 @@ fn worker_loop(
                 if guard_old_app(&mut last_cache, &mut needs_login, &send) {
                     let res = storage::set_starred_task_ids(ids).map(local);
                     if !report(res, "Gagal simpan fokus", &mut last_cache, &mut needs_login, &send) {
+                        return;
+                    }
+                }
+            }
+            Ok(Cmd::SetTime { task_id, time }) => {
+                if guard_old_app(&mut last_cache, &mut needs_login, &send) {
+                    let res = storage::set_task_time(task_id, time).map(local);
+                    if !report(res, "Gagal simpan jam", &mut last_cache, &mut needs_login, &send) {
                         return;
                     }
                 }
@@ -537,6 +578,7 @@ fn run_sync(
     }
     match rt.block_on(google_api::sync_google_data(false)) {
         Ok(cache) => {
+            let cache = stamp_created(true).unwrap_or(cache);
             *needs_login = compute_needs_login(Some(&cache));
             let status = format_status(
                 *needs_login,
@@ -631,6 +673,18 @@ fn handle_write_result(
             send(last_cache.clone(), status, *needs_login)
         }
     }
+}
+
+/// Note when tasks were first seen here: reminders depend on it. `Some` = the cache changed.
+/// `found` = the tasks were not made just now, so on the first time ever they count as old.
+fn stamp_created(found: bool) -> Option<AppCache> {
+    let known = storage::load_cache().ok()?;
+    let when = if found && known.task_created.is_empty() {
+        "2000-01-01T00:00".to_owned()
+    } else {
+        chrono::Local::now().format("%Y-%m-%dT%H:%M").to_string()
+    };
+    storage::stamp_task_created(&when).ok().flatten()
 }
 
 /// Core calls that return only the cache never queue offline.

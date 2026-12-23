@@ -942,6 +942,30 @@ pub fn prune_local_ui_state(cache: &mut AppCache) {
     cache
         .all_tab_order
         .retain(|id| top_level_ids.contains(id.as_str()) && seen.insert(id.clone()));
+
+    prune_local_task_dates(cache);
+}
+
+/// Times and creation stamps exist nowhere else, so prune them more carefully than the rest:
+/// never against an empty list, and not while a queued or failed op still names the task.
+fn prune_local_task_dates(cache: &mut AppCache) {
+    if cache.tasks.is_empty() {
+        return;
+    }
+    let mut keep: HashSet<&str> = cache.tasks.iter().map(|t| t.id.as_str()).collect();
+    let failed = cache.failed_ops.iter().map(|f| &f.op);
+    for op in cache.offline_queue.iter().chain(failed) {
+        keep.insert(match op {
+            OfflineOp::CreateTask { temp_id, .. } => temp_id,
+            OfflineOp::CompleteTask { task_id, .. }
+            | OfflineOp::UncompleteTask { task_id, .. }
+            | OfflineOp::DeleteTask { task_id, .. }
+            | OfflineOp::UpdateTask { task_id, .. }
+            | OfflineOp::MoveTask { task_id, .. } => task_id,
+        });
+    }
+    cache.task_times.retain(|id, _| keep.contains(id.as_str()));
+    cache.task_created.retain(|id, _| keep.contains(id.as_str()));
 }
 
 pub fn remap_local_ui_state_task_id(cache: &mut AppCache, old_id: &str, new_id: &str) {
@@ -949,6 +973,12 @@ pub fn remap_local_ui_state_task_id(cache: &mut AppCache, old_id: &str, new_id: 
         return;
     }
     remap_starred_task_id(&mut cache.starred_task_ids, old_id, new_id);
+
+    for map in [&mut cache.task_times, &mut cache.task_created] {
+        if let Some(value) = map.remove(old_id) {
+            map.insert(new_id.to_string(), value);
+        }
+    }
 
     for tab_map in cache.card_layouts.values_mut() {
         if let Some(layout) = tab_map.remove(old_id) {
@@ -1093,6 +1123,58 @@ pub fn set_starred_task_ids_in_dir(
     })
 }
 
+fn is_valid_task_time(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 5
+        && bytes[2] == b':'
+        && [0, 1, 3, 4].iter().all(|&i| bytes[i].is_ascii_digit())
+        && &value[..2] <= "23"
+        && &value[3..] <= "59"
+}
+
+pub fn set_task_time_in_dir(
+    dir: &Path,
+    task_id: String,
+    time: Option<String>,
+) -> Result<AppCache, String> {
+    if let Some(value) = time.as_deref() {
+        if !is_valid_task_time(value) {
+            return Err(format!("Invalid task time: {value}"));
+        }
+    }
+    update_cache_in_dir(dir, |cache| match time {
+        Some(value) => {
+            cache.task_times.insert(task_id, value);
+        }
+        None => {
+            cache.task_times.remove(&task_id);
+        }
+    })
+}
+
+/// Gives every task without a creation stamp the value `now`. Ok(None) means nothing was written.
+pub fn stamp_task_created_in_dir(dir: &Path, now: &str) -> Result<Option<AppCache>, String> {
+    let _guard = CACHE_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _file_lock = acquire_file_lock(dir, CACHE_LOCK_FILE_NAME)?;
+    let mut cache = load_cache_from_dir(dir)?;
+    let missing: Vec<String> = cache
+        .tasks
+        .iter()
+        .filter(|t| !cache.task_created.contains_key(&t.id))
+        .map(|t| t.id.clone())
+        .collect();
+    if missing.is_empty() {
+        return Ok(None);
+    }
+    for id in missing {
+        cache.task_created.insert(id, now.to_string());
+    }
+    write_cache_unlocked(dir, &cache)?;
+    Ok(Some(cache))
+}
+
 pub fn clamp_notch_y_ratio(ratio: f64) -> f64 {
     if ratio.is_finite() {
         ratio.clamp(0.0, 1.0)
@@ -1181,6 +1263,16 @@ pub fn set_starred_task_ids(task_ids: Vec<String>) -> Result<AppCache, String> {
     set_starred_task_ids_in_dir(&dir, task_ids)
 }
 
+pub fn set_task_time(task_id: String, time: Option<String>) -> Result<AppCache, String> {
+    let dir = app_data_dir()?;
+    set_task_time_in_dir(&dir, task_id, time)
+}
+
+pub fn stamp_task_created(now: &str) -> Result<Option<AppCache>, String> {
+    let dir = app_data_dir()?;
+    stamp_task_created_in_dir(&dir, now)
+}
+
 pub fn set_card_layout(
     tab_key: String,
     task_id: String,
@@ -1249,6 +1341,8 @@ mod tests {
             auth_expired: false,
             notch_y_ratio: None,
             starred_task_ids: vec![],
+            task_times: HashMap::from([("t1".to_string(), "09:30".to_string())]),
+            task_created: HashMap::from([("t1".to_string(), "2026-11-28T08:00".to_string())]),
             card_layouts: HashMap::new(),
             all_tab_order: vec![],
             theme_mode: crate::models::DEFAULT_THEME_MODE.to_string(),
@@ -3044,6 +3138,100 @@ mod tests {
             "dark"
         );
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_task_time_sets_clears_and_rejects_invalid_values() {
+        let dir = make_temp_dir("task_time");
+        for ok in ["00:00", "09:05", "23:59"] {
+            let cache = set_task_time_in_dir(&dir, "t1".to_string(), Some(ok.to_string()))
+                .expect("valid time");
+            assert_eq!(cache.task_times["t1"], ok);
+        }
+        for bad in ["24:00", "12:60", "9:05", "09.05", "09:5", "ab:cd", "", " 09:05", "1é:00"] {
+            assert!(
+                set_task_time_in_dir(&dir, "t1".to_string(), Some(bad.to_string())).is_err(),
+                "{bad:?} must be rejected"
+            );
+        }
+        assert_eq!(load_cache_from_dir(&dir).expect("reload").task_times["t1"], "23:59");
+        let cleared = set_task_time_in_dir(&dir, "t1".to_string(), None).expect("clear");
+        assert!(cleared.task_times.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stamp_task_created_adds_only_missing_entries() {
+        let dir = make_temp_dir("stamp_created");
+        assert!(stamp_task_created_in_dir(&dir, "2026-12-23T10:00")
+            .expect("empty cache")
+            .is_none());
+        assert!(!dir.join(CACHE_FILE_NAME).exists());
+
+        let mut seed = AppCache {
+            tasks: vec![make_test_task("t1", "p1", None), make_test_task("t2", "p1", None)],
+            ..AppCache::default()
+        };
+        seed.task_created
+            .insert("t1".to_string(), "2026-12-01T08:00".to_string());
+        save_cache_to_dir(&dir, &seed).expect("save seed");
+
+        let cache = stamp_task_created_in_dir(&dir, "2026-12-23T10:00")
+            .expect("stamp")
+            .expect("one missing");
+        assert_eq!(cache.task_created["t1"], "2026-12-01T08:00");
+        assert_eq!(cache.task_created["t2"], "2026-12-23T10:00");
+        assert_eq!(load_cache_from_dir(&dir).expect("reload"), cache);
+        assert!(stamp_task_created_in_dir(&dir, "2026-12-24T10:00")
+            .expect("nothing left")
+            .is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn task_times_prune_keeps_completed_subtasks_and_pending_ops_and_ignores_empty_list() {
+        let mut done = make_test_task("done", "p1", None);
+        done.completed = true;
+        let ids = ["done", "sub", "deleting", "gone"];
+        let map: HashMap<String, String> = ids
+            .iter()
+            .map(|id| (id.to_string(), "09:00".to_string()))
+            .collect();
+        let mut cache = AppCache {
+            tasks: vec![done, make_test_task("sub", "p1", Some("done"))],
+            offline_queue: vec![OfflineOp::DeleteTask {
+                project_id: "p1".to_string(),
+                task_id: "deleting".to_string(),
+            }],
+            task_times: map.clone(),
+            task_created: map.clone(),
+            ..AppCache::default()
+        };
+        prune_local_ui_state(&mut cache);
+        for pruned in [&cache.task_times, &cache.task_created] {
+            assert_eq!(pruned.len(), 3);
+            assert!(!pruned.contains_key("gone"));
+        }
+
+        cache.tasks.clear();
+        cache.offline_queue.clear();
+        prune_local_ui_state(&mut cache);
+        assert_eq!(cache.task_times.len(), 3);
+        assert_eq!(cache.task_created.len(), 3);
+    }
+
+    #[test]
+    fn legacy_cache_without_task_times_loads_with_empty_maps() {
+        let dir = make_temp_dir("legacy_task_times");
+        let mut value = serde_json::to_value(AppCache::default()).expect("serialize");
+        let object = value.as_object_mut().expect("object");
+        assert!(object.remove("taskTimes").is_some());
+        assert!(object.remove("taskCreated").is_some());
+        fs::write(dir.join(CACHE_FILE_NAME), value.to_string()).expect("write legacy");
+        let cache = load_cache_from_dir(&dir).expect("load legacy");
+        assert!(cache.task_times.is_empty());
+        assert!(cache.task_created.is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 }

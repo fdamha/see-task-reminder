@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// The longest reminders wait for a sync before going by the list on this laptop.
+pub(crate) const SETTLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Fields are declared in the order they must drop (editors, then list and data, then graphics).
 pub(crate) struct App {
     pub tray: Option<tray::Tray>,
@@ -46,6 +49,16 @@ pub(crate) struct App {
     pub place: window::Placement,
     pub notch_y: f64,
     pub settings: settings::Settings,
+    pub reminder: reminder::Reminder,
+    /// The cache has arrived: before that, reminders would pass over an empty list.
+    pub loaded: bool,
+    /// Locked or asleep: reminders wait.
+    pub away: bool,
+    pub locked: bool,
+    /// Until then reminders wait for the sync after start or wake.
+    pub waiting: Option<Instant>,
+    /// The "N tugas terbuka" note after a wake is still to be said.
+    pub wake_due: bool,
 }
 
 impl App {
@@ -337,18 +350,30 @@ impl App {
             }
             window::Event::FocusPoll => {
                 self.panel.behavior.set_fullscreen(system::fullscreen_busy());
+                self.poll_reminders();
             }
-            window::Event::Power(system::Power::Pause) => {
+            window::Event::Power(power @ (system::Power::Pause | system::Power::Lock)) => {
+                match power {
+                    system::Power::Lock => self.locked = true,
+                    _ => self.away = true,
+                }
                 self.panel.behavior.pause();
                 let _ = self.tx.send(Cmd::Pause);
             }
-            window::Event::Power(system::Power::Resume) => {
+            window::Event::Power(power @ (system::Power::Resume | system::Power::Unlock)) => {
+                // waking may stop at the lock screen: each of the two clears only its own
+                match power {
+                    system::Power::Unlock => self.locked = false,
+                    _ => self.away = false,
+                }
                 if self.panel.behavior.resume(Instant::now()) {
                     let _ = self.tx.send(Cmd::Resume);
                     if !self.panel.behavior.focus_active(Instant::now()) {
                         self.panel.open(OpenReason::Wake, self.data.win_h, self.place.scale);
                         self.dirty = true;
-                        self.wake_notice();
+                        // said once the list has been synced again
+                        self.wake_due = true;
+                        self.waiting = Some(Instant::now() + SETTLE_LIMIT);
                     }
                 }
             }
@@ -360,6 +385,10 @@ impl App {
             }
             window::Event::Tray(tray::TrayClick::Left) => {
                 self.panel.toggle(self.data.win_h, self.place.scale);
+                self.dirty = true;
+            }
+            window::Event::Tray(tray::TrayClick::Notice) => {
+                self.panel.open(OpenReason::Click, self.data.win_h, self.place.scale);
                 self.dirty = true;
             }
             window::Event::Tray(tray::TrayClick::Menu) => {
@@ -460,6 +489,42 @@ impl App {
         let today = today();
         let late = self.data.cache.tasks.iter().filter(|t| !t.completed && t.parent_id.is_none() && t.due_date.as_ref().is_some_and(|d| *d < today)).count();
         tray.balloon(&format!("{open} tugas terbuka, {late} terlewat"));
+    }
+
+    /// Reminders, held back until the sync after start or wake has ended and someone is there.
+    fn poll_reminders(&mut self) {
+        if self.waiting.is_some_and(|until| Instant::now() < until) || self.away || self.locked {
+            return;
+        }
+        self.waiting = None;
+        let said = self.check_reminders();
+        // missed reminders say more than the plain count
+        if std::mem::take(&mut self.wake_due) && !said {
+            self.wake_notice();
+        }
+    }
+
+    /// Sound the moments that have come. Waits while locked or in focus mode. `true` = notified.
+    fn check_reminders(&mut self) -> bool {
+        if !self.loaded || self.panel.behavior.focus_active(Instant::now()) {
+            return false;
+        }
+        let now = chrono::Local::now().naive_local();
+        let Some(text) = self.reminder.tick(&self.data.cache, now, self.data.settings.times) else { return false };
+        if let Some(tray) = &self.tray {
+            tray.balloon(&text);
+        }
+        self.show_reminders();
+        true
+    }
+
+    /// Bring the notch and the banner in line with what is still unanswered.
+    fn show_reminders(&mut self) {
+        let alerts = self.reminder.alerts(&self.data.cache);
+        if alerts != self.data.reminder {
+            self.data.reminder = alerts;
+            self.dirty = true;
+        }
     }
 
     fn on_press(&mut self, x: i32, y: i32, shown: f32) {
@@ -863,6 +928,27 @@ impl App {
             }
             Some(Action::Delete { project_id, task_id }) => self.delete(project_id, task_id),
             Some(Action::Undo) => self.undo(),
+            Some(Action::SetTime { task_id, time }) => {
+                // a time on a task without a date means today
+                let dateless = self.data.cache.tasks.iter().find(|t| t.id == task_id && t.due_date.is_none());
+                if let Some(project_id) = dateless.filter(|_| time.is_some()).map(|t| t.project_id.clone()) {
+                    set_due(&mut self.data, &mut self.list, project_id, task_id.clone(), Some(today()), &self.tx);
+                }
+                self.data.set_time(&task_id, time.clone());
+                data_changed(&self.data, &mut self.list);
+                let _ = self.tx.send(Cmd::SetTime { task_id, time });
+                self.dirty = true;
+            }
+            Some(Action::RemindLater) => {
+                self.reminder.later();
+                self.hover = None;
+                self.dirty = true;
+            }
+            Some(Action::RemindAck(task_id)) => {
+                self.reminder.acknowledge(&self.data.cache, &task_id);
+                self.hover = None;
+                self.dirty = true;
+            }
         }
         Ok(())
     }
@@ -956,9 +1042,11 @@ impl App {
     pub fn update(&mut self) -> bool {
         // status shows at once, or the sync icon spins for as long as a card is being edited
         while let Ok(update) = self.rx.try_recv() {
-            self.data.status = update.status.clone();
-            self.data.needs_login = update.needs_login;
-            self.panel.needs_login = update.needs_login;
+            if !update.settled {
+                self.data.status = update.status.clone();
+                self.data.needs_login = update.needs_login;
+                self.panel.needs_login = update.needs_login;
+            }
             self.dirty = true;
             self.held.push(update);
         }
@@ -973,6 +1061,7 @@ impl App {
                         self.data.forget_pending();
                     }
                     self.data.set_data(&cache, &today());
+                    self.loaded = true;
                     for f in &mut self.list {
                         f.data_changed(&self.data);
                     }
@@ -991,6 +1080,10 @@ impl App {
                     self.data.unhide(&id);
                     data_changed(&self.data, &mut self.list);
                 }
+                if update.settled {
+                    self.waiting = None;
+                    self.poll_reminders();
+                }
             }
         }
 
@@ -1001,6 +1094,9 @@ impl App {
         }
 
         // state the drawing depends on, whatever changed it
+        if self.dirty {
+            self.show_reminders();
+        }
         let edited = self.editing.as_ref().and_then(|e| match &e.target {
             EditTarget::Title { task_id, .. } | EditTarget::Card { task_id, .. } => Some(task_id.clone()),
             EditTarget::NewSubtask { parent_id, .. } => Some(parent_id.clone()),

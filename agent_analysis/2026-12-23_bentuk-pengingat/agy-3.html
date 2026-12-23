@@ -1,0 +1,197 @@
+<!--
+Nama arah: Kantilever Tepi (Notch Melebar)
+Ide:
+1. Tonjolan notch di tepi kanan tidak melepaskan kartu, melainkan melebar langsung dari dinding layar seperti kantilever arsitektural.
+2. Tiga tugas yang menunggu membentuk undakan sekunder tepat di bawah badan utama, tetap berjangkar rata di tepi kanan.
+3. Saat diabaikan, seluruh massa menarik diri kembali menjadi tab horizontal ringkas yang mudah diklik lagi.
+Kekuatan: Selalu berjangkar kuat di tepi layar, hierarki aksi dan informasi tegas, transisi murni satu bentuk yang memuai dan menyusut, mudah digambar sebagai dua path Direct2D.
+Kelemahan: Saat melebar penuh bersama undakan antrean, lebar 340px menutup sebagian tepi kanan bidang kerja sementara waktu.
+-->
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>See: Kantilever Tepi</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:"Segoe UI",system-ui,-apple-system,sans-serif;background:transparent;color:#d4d6de;padding:12px}
+  .wrap{max-width:680px;margin:0 auto}
+  .bar{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+  .bar button{font:500 12.5px/1 "Segoe UI",system-ui,sans-serif;padding:8px 11px;border-radius:6px;border:1px solid #353844;background:#1c1d22;color:#d4d6de;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+  .bar button:hover{background:#262832;border-color:#4b4f60}
+  .bar button[aria-pressed="true"]{background:#facc15;border-color:#facc15;color:#111214;font-weight:700}
+  .bar button.play{margin-left:auto;border-color:#4b4f60}
+  .bar button.play.on{background:#4ade80;border-color:#4ade80;color:#111214;font-weight:700}
+  .bar button:focus-visible,[role="button"]:focus-visible{outline:2px solid #facc15;outline-offset:2px}
+  .stage{display:block;width:100%;max-width:680px;height:auto;aspect-ratio:680/380;background:#2a2c33;border-radius:8px;overflow:hidden;border:1px solid #3a3d48}
+  .cap{margin-top:9px;font-size:13px;line-height:1.45;color:#a7a9b2;min-height:20px}
+  .act,.stub{cursor:pointer}
+  .act:hover .bg-p{filter:brightness(1.08)}
+  .act:hover .bg-s{fill:#262832;stroke:#525668}
+  .act:hover .bg-t{fill:#1f2128}
+  .act:hover .tx-t{fill:#ffffff}
+  .stub:hover .stub-hl{opacity:1}
+  @media (prefers-reduced-motion:reduce){.bar button{transition:none}}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <div class="bar" role="toolbar" aria-label="Tahap pengingat">
+    <button type="button" data-s="1">1 Tenang</button>
+    <button type="button" data-s="2" aria-pressed="true">2 Waktunya</button>
+    <button type="button" data-s="3">3 Diabaikan</button>
+    <button type="button" data-s="4">4 Mendesak</button>
+    <button type="button" data-s="5">5 Selesai</button>
+    <button type="button" class="play" id="btnPlay">Putar semua</button>
+  </div>
+  <svg class="stage" viewBox="0 0 680 380" width="680" height="380" role="img" aria-label="Simulasi pengingat Kantilever Tepi di tepi kanan layar">
+    <defs>
+      <clipPath id="clipMain"><path id="cpMain"/></clipPath>
+      <clipPath id="clipQueue"><path id="cpQueue"/></clipPath>
+    </defs>
+    <!-- Desktop kerja samar (arsitektur CAD) & tepi kanan layar -->
+    <rect x="20" y="22" width="596" height="336" rx="6" fill="#23252b" stroke="#323540"/>
+    <rect x="20" y="22" width="596" height="26" rx="6" fill="#1e2026"/>
+    <circle cx="36" cy="35" r="3.5" fill="#3b3e4a"/><circle cx="48" cy="35" r="3.5" fill="#3b3e4a"/><circle cx="60" cy="35" r="3.5" fill="#3b3e4a"/>
+    <g stroke="#343742" stroke-width="1" fill="none" opacity="0.55">
+      <rect x="44" y="72" width="230" height="170"/><line x1="44" y1="156" x2="274" y2="156"/><line x1="158" y1="72" x2="158" y2="242"/>
+      <rect x="44" y="262" width="160" height="68"/><line x1="296" y1="72" x2="296" y2="330" stroke-dasharray="4 4"/>
+    </g>
+    <line x1="679.5" y1="0" x2="679.5" y2="380" stroke="#424552" stroke-width="1"/>
+    <!-- Undakan antrean 3 tugas (terjangkar di tepi kanan) -->
+    <g id="gQueue" opacity="1">
+      <path id="pQueue" fill="#16171b" stroke="#2c2e38" stroke-width="1"/>
+      <g clip-path="url(#clipQueue)"><g id="cQueue" font-size="11.5">
+        <rect x="432" y="255" width="5" height="5" rx="1" fill="#f0c873"/><text x="444" y="261" fill="#d4d6de">Cek RAB struktur</text><text x="664" y="261" fill="#9295a3" font-size="10.5" text-anchor="end">Waduk Sari</text>
+        <rect x="432" y="277" width="5" height="5" rx="1" fill="#b6d4f7"/><text x="444" y="283" fill="#d4d6de">Revisi denah toilet</text><text x="664" y="283" fill="#9295a3" font-size="10.5" text-anchor="end">RS TUV</text>
+        <rect x="432" y="299" width="5" height="5" rx="1" fill="#f0c873"/><text x="444" y="305" fill="#d4d6de">Rapat koordinasi</text><text x="664" y="305" fill="#9295a3" font-size="10.5" text-anchor="end">Waduk Sari</text>
+      </g></g>
+    </g>
+    <!-- Badan utama notch yang melebar dari tepi kanan -->
+    <path id="pMain" fill="#111214" stroke="#2c2e38" stroke-width="1"/>
+    <g clip-path="url(#clipMain)">
+      <g id="v1" opacity="0" pointer-events="none">
+        <rect x="664" y="158" width="4" height="4" rx="1" fill="#6d7080"/>
+        <line x1="666" y1="172" x2="666" y2="208" stroke="#444754" stroke-width="2" stroke-linecap="round"/>
+      </g>
+      <g id="v24" opacity="1">
+        <rect id="barTrack" x="376" y="94" width="288" height="2.5" rx="1.25" fill="#2a2c35"/>
+        <rect id="barFill" x="376" y="94" width="288" height="2.5" rx="1.25" fill="#facc15"/>
+        <text id="tJam" x="376" y="120" font-size="13" font-weight="700" fill="#facc15">14.00</text>
+        <rect id="sqProj" x="422" y="112" width="6" height="6" rx="1" fill="#b6d4f7"/>
+        <text id="tProj" x="434" y="120" font-size="12" font-weight="500" fill="#a7a9b2">RS TUV</text>
+        <text id="tState" x="664" y="120" font-size="10" font-weight="600" letter-spacing="0.08em" fill="#facc15" text-anchor="end">WAKTUNYA</text>
+        <g id="gTimer" opacity="0">
+          <text x="588" y="118" font-size="9.5" font-weight="600" letter-spacing="0.07em" fill="#a7a9b2" text-anchor="end">TERSISA</text>
+          <text id="tCount" x="664" y="124" font-size="23" font-weight="700" fill="#fb7185" text-anchor="end" style="font-variant-numeric:tabular-nums">18:42</text>
+        </g>
+        <text id="tTitle" x="376" y="153" font-size="17" font-weight="700" fill="#ffffff">Kirim gambar kerja lantai 2</text>
+        <line id="divLine" x1="376" y1="173" x2="664" y2="173" stroke="#262830" stroke-width="1"/>
+        <g id="gActs">
+          <g class="act" id="aDone" role="button" tabindex="0" aria-label="Tandai tugas selesai"><rect class="bg-p" id="bgDone" x="376" y="186" width="90" height="32" rx="7" fill="#facc15"/><text x="421" y="206" font-size="12.5" font-weight="700" fill="#111214" text-anchor="middle">Selesai</text></g>
+          <g class="act" id="aLater" role="button" tabindex="0" aria-label="Tunda pengingat nanti"><rect class="bg-s" x="476" y="186" width="72" height="32" rx="7" fill="#1c1d22" stroke="#353844"/><text x="512" y="206" font-size="12" font-weight="500" fill="#e6e7ec" text-anchor="middle">Nanti</text></g>
+          <g class="act" id="aAck" role="button" tabindex="0" aria-label="Sudah tahu, perkecil ke tepi"><rect class="bg-t" x="558" y="186" width="96" height="32" rx="7" fill="transparent"/><text class="tx-t" x="606" y="206" font-size="12" font-weight="500" fill="#a7a9b2" text-anchor="middle">Sudah tahu</text></g>
+        </g>
+      </g>
+      <g id="v3" class="stub" opacity="0" pointer-events="none" role="button" tabindex="-1" aria-label="Buka lagi pengingat Kirim gambar kerja lantai 2">
+        <rect x="576" y="160" width="104" height="60" fill="transparent"/>
+        <rect class="stub-hl" x="582" y="172" width="3" height="36" rx="1.5" fill="#facc15" opacity="0.88"/>
+        <text x="594" y="187" font-size="13.5" font-weight="700" fill="#ffffff" style="font-variant-numeric:tabular-nums">14.00</text>
+        <text x="594" y="204" font-size="10.5" fill="#a7a9b2">RS TUV · +3</text>
+      </g>
+      <g id="v5" class="stub" opacity="0" pointer-events="none" role="button" tabindex="-1" aria-label="Kembali ke kondisi tenang">
+        <rect x="444" y="146" width="236" height="88" fill="transparent"/>
+        <circle cx="478" cy="186" r="13" fill="#182e22" stroke="#4ade80" stroke-width="1.5"/>
+        <path id="chk" d="M472 186.5 L476.2 190.5 L484.5 182" fill="none" stroke="#4ade80" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="22" stroke-dashoffset="0"/>
+        <text x="502" y="183" font-size="15" font-weight="700" fill="#4ade80">Selesai</text>
+        <text x="502" y="202" font-size="11.5" fill="#a7a9b2" text-decoration="line-through">Kirim gambar kerja lantai 2</text>
+        <rect x="462" y="220" width="202" height="2" rx="1" fill="#4ade80"/>
+      </g>
+    </g>
+  </svg>
+  <p class="cap" id="cap"></p>
+</main>
+<script>
+(() => {
+  const S = {
+    1:{w:28,y1:134,y2:246,sh:18,r:10,qw:0,qy1:246,qy2:246,stroke:[44,46,56],cap:"Tenang: notch 28x112 menempel diam di tepi kanan, tidak mengganggu bidang kerja."},
+    2:{w:324,y1:86,y2:234,sh:20,r:14,qw:264,qy1:238,qy2:314,stroke:[54,56,68],cap:"Waktunya: notch melebar 324px dari tepi kanan dengan undakan 3 tugas menunggu di bawahnya."},
+    3:{w:104,y1:160,y2:220,sh:16,r:12,qw:0,qy1:220,qy2:220,stroke:[62,58,42],cap:"Diabaikan: notch menyusut jadi tab 104x60 dengan teks mendatar; klik tab untuk membuka lagi."},
+    4:{w:340,y1:82,y2:238,sh:20,r:14,qw:264,qy1:242,qy2:318,stroke:[96,46,58],cap:"Mendesak: kantilever melebar 340px dengan hitung mundur langsung dan bilah sisa waktu di puncak."},
+    5:{w:236,y1:146,y2:234,sh:16,r:12,qw:0,qy1:234,qy2:234,stroke:[42,84,58],cap:"Selesai: bentuk meringkas jadi konfirmasi hijau singkat, lalu siap kembali ke notch tenang."}
+  };
+  const el = id => document.getElementById(id), btns = [...document.querySelectorAll('[data-s]')], rm = matchMedia('(prefers-reduced-motion: reduce)');
+  let cur = {...S[2], stroke:[...S[2].stroke]}, stage = 2, raf = 0, playId = 0, secs = 1122;
+  const mainPath = ({w,y1,y2,sh,r}) => {
+    const xR = 680, xL = xR - w, sr = Math.min(sh, w * .55), cr = Math.min(r, w * .45, (y2 - y1) * .45);
+    return `M${xR},${y1-sh} C${xR},${y1-sh*.35} ${xR-sr*.35},${y1} ${xR-sr},${y1} L${xL+cr},${y1} Q${xL},${y1} ${xL},${y1+cr} L${xL},${y2-cr} Q${xL},${y2} ${xL+cr},${y2} L${xR-sr},${y2} C${xR-sr*.35},${y2} ${xR},${y2+sh*.35} ${xR},${y2+sh} Z`;
+  };
+  const queuePath = ({qw,qy1,qy2}) => {
+    if (qw < 2) return '';
+    const xR = 680, xL = xR - qw, r = 10, sh = 14, sr = Math.min(sh, qw * .4);
+    return `M${xR},${qy1} L${xL+r},${qy1} Q${xL},${qy1} ${xL},${qy1+r} L${xL},${qy2-r} Q${xL},${qy2} ${xL+r},${qy2} L${xR-sr},${qy2} C${xR-sr*.35},${qy2} ${xR},${qy2+sh*.35} ${xR},${qy2+sh} Z`;
+  };
+  const render = g => {
+    const mp = mainPath(g), qp = queuePath(g);
+    el('pMain').setAttribute('d', mp); el('cpMain').setAttribute('d', mp);
+    el('pMain').setAttribute('stroke', `rgb(${g.stroke.map(Math.round).join(',')})`);
+    el('pQueue').setAttribute('d', qp); el('cpQueue').setAttribute('d', qp);
+    el('gQueue').setAttribute('opacity', Math.max(0, Math.min(1, (g.qw - 120) / 144)).toFixed(3));
+    el('cQueue').setAttribute('transform', `translate(0,${(g.qy1 - 238).toFixed(1)})`);
+  };
+  const syncContent = (id, a = 1) => {
+    const show = (n, on) => {
+      const node = el(n); node.setAttribute('opacity', on ? a.toFixed(3) : '0'); node.setAttribute('pointer-events', on ? 'auto' : 'none');
+      if (node.hasAttribute('tabindex')) node.setAttribute('tabindex', on ? '0' : '-1');
+    };
+    show('v1', id === 1); show('v24', id === 2 || id === 4); show('v3', id === 3); show('v5', id === 5);
+    ['aDone','aLater','aAck'].forEach(k => el(k).setAttribute('tabindex', (id === 2 || id === 4) ? '0' : '-1'));
+    const u = id === 4, lx = u ? 360 : 376, bw = u ? 304 : 288, acc = u ? '#fb7185' : '#facc15';
+    el('barTrack').setAttribute('x', lx); el('barTrack').setAttribute('width', bw); el('barTrack').setAttribute('y', u ? 90 : 94);
+    el('barFill').setAttribute('x', lx); el('barFill').setAttribute('y', u ? 90 : 94); el('barFill').setAttribute('fill', acc);
+    el('barFill').setAttribute('width', u ? (bw * Math.max(.08, secs / 3600)).toFixed(1) : bw);
+    el('tJam').setAttribute('x', lx); el('tJam').setAttribute('fill', acc);
+    el('sqProj').setAttribute('x', lx + 46); el('tProj').setAttribute('x', lx + 58); el('tTitle').setAttribute('x', lx);
+    el('divLine').setAttribute('x1', lx); el('divLine').setAttribute('stroke', u ? '#35242b' : '#262830');
+    el('tState').setAttribute('opacity', u ? '0' : '1'); el('gTimer').setAttribute('opacity', u ? '1' : '0');
+    el('gActs').setAttribute('transform', `translate(${u ? -16 : 0},0)`); el('bgDone').setAttribute('fill', acc);
+    if (id === 5) el('chk').setAttribute('stroke-dashoffset', ((1 - a) * 22).toFixed(1));
+    el('cap').textContent = S[id].cap;
+    btns.forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.s === id)));
+  };
+  const stopPlay = () => { clearInterval(playId); playId = 0; el('btnPlay').classList.remove('on'); el('btnPlay').textContent = 'Putar semua'; };
+  const go = (id, keep) => {
+    if (!keep) stopPlay();
+    stage = id; const from = {...cur, stroke:[...cur.stroke]}, to = S[id]; cancelAnimationFrame(raf);
+    if (rm.matches) { cur = {...to, stroke:[...to.stroke]}; render(cur); syncContent(id, 1); return; }
+    const t0 = performance.now();
+    const step = now => {
+      const p = Math.min(1, (now - t0) / 380), e = 1 - Math.pow(1 - p, 3);
+      for (const k of ['w','y1','y2','sh','r','qw','qy1','qy2']) cur[k] = from[k] + (to[k] - from[k]) * e;
+      cur.stroke = from.stroke.map((v, i) => v + (to.stroke[i] - v) * e);
+      render(cur); syncContent(id, Math.max(0, Math.min(1, (p - .25) / .75)));
+      if (p < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+  };
+  btns.forEach(b => b.addEventListener('click', () => go(+b.dataset.s)));
+  el('btnPlay').addEventListener('click', () => {
+    if (playId) { stopPlay(); return; }
+    const seq = [1, 2, 3, 4, 5, 1]; let i = 0;
+    el('btnPlay').classList.add('on'); el('btnPlay').textContent = 'Hentikan'; go(seq[i++], true);
+    playId = setInterval(() => { if (i >= seq.length) stopPlay(); else go(seq[i++], true); }, 1900);
+  });
+  const bind = (id, fn) => { const n = el(id); n.addEventListener('click', fn); n.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); } }); };
+  bind('aDone', () => go(5)); bind('aLater', () => go(3)); bind('aAck', () => go(3)); bind('v3', () => go(2)); bind('v5', () => go(1));
+  setInterval(() => {
+    if (stage !== 4 || rm.matches) return;
+    secs = secs > 60 ? secs - 1 : 1122;
+    el('tCount').textContent = `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
+    el('barFill').setAttribute('width', (304 * Math.max(.08, secs / 3600)).toFixed(1));
+  }, 1000);
+  render(cur); syncContent(2);
+})();
+</script>
+</body>
+</html>

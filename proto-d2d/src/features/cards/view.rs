@@ -175,7 +175,8 @@ pub fn rebuild_cards(data: &Shared, visible_done: &HashSet<String>) -> Vec<Card>
                 .map(|l| (clamp_span(l.col_span), clamp_span(l.row_span)))
                 .unwrap_or((if is_note { 2 } else { 1 }, 1));
             let due = if !t.completed {
-                format_due(t.due_date.as_deref(), &data.today, tomorrow.as_deref())
+                let time = cache.task_times.get(&t.id).map(String::as_str);
+                format_due(t.due_date.as_deref(), &data.today, tomorrow.as_deref()).map(|d| with_time(d, time))
             } else {
                 None
             };
@@ -376,6 +377,14 @@ fn format_due(
     Some((label, Urgency::Upcoming))
 }
 
+/// "Besok" and "09:30" give "Besok 09.30"; an overdue chip stays one word.
+fn with_time((label, urgency): (String, Urgency), time: Option<&str>) -> (String, Urgency) {
+    match time {
+        Some(t) if urgency != Urgency::Overdue => (format!("{label} {}", t.replace(':', ".")), urgency),
+        _ => (label, urgency),
+    }
+}
+
 fn days_until_auto_delete(completed_at: Option<&str>, today: &str) -> Option<u32> {
     let raw = completed_at?.trim();
     if raw.len() < 10 {
@@ -512,6 +521,25 @@ mod tests {
         });
         let cards = rebuild_cards(&d, &HashSet::new());
         assert_eq!(cards.iter().map(|c| c.failed).collect::<Vec<_>>(), [false, false, true]);
+    }
+
+    #[test]
+    fn date_chip_shows_the_time() {
+        let mut d = Shared::new(700.0);
+        let mut cache = AppCache::default();
+        for (id, due) in [("a", "2026-12-20"), ("b", "2026-12-21"), ("c", "2026-12-24"), ("d", "2026-12-19"), ("e", "2026-12-20")] {
+            cache.tasks.push(TaskItem { due_date: Some(due.into()), ..task(id, "p1", id) });
+        }
+        cache.tasks[4].completed = true;
+        for (id, time) in [("a", "14:00"), ("b", "09:30"), ("c", "14:00"), ("d", "08:00"), ("e", "10:00")] {
+            cache.task_times.insert(id.into(), time.into());
+        }
+        d.set_data(&cache, "2026-12-20");
+        let chips = |d: &Shared| -> Vec<Option<String>> {
+            rebuild_cards(d, &HashSet::from(["e".to_owned()])).into_iter().map(|c| c.due.map(|x| x.0)).collect()
+        };
+        let want = [Some("Hari ini 14.00"), Some("Besok 09.30"), Some("24 Des 14.00"), Some("Terlewat"), None];
+        assert_eq!(chips(&d), want.map(|w| w.map(String::from)));
     }
 
     #[test]

@@ -1,0 +1,213 @@
+<!--
+Nama arah: Lembar Selip (Sumbu: Karakter & Perilaku Elemen)
+Ide:
+1. Pengingat berperilaku seperti tumpukan lembar kertas arsitek yang terselip di balik bingkai kanan monitor, bukan kotak melayang.
+2. Lembar aktif menyodorkan diri paling jauh ke kiri; 3 tugas lain bertumpuk berundak di bawahnya dan mengintip saat disentuh kursor.
+3. Saat diabaikan ia melipat jadi pembatas sudut (dog-ear); saat mendesak ujungnya condong maju dan mengetuk pelan tanpa berkedip.
+Kekuatan: Karakter fisik yang sopan dan akrab bagi arsitek, daftar 3 tugas lain langsung terbaca dan interaktif, transisi terasa berbobot.
+Kelemahan: Tumpukan 4 lembar memakan tinggi vertikal cukup besar di tahap aktif; gestur ketukan halus bisa luput jika pengguna tidak melihat tepi.
+-->
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>See: Arah 2 Lembar Selip</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:"Segoe UI",system-ui,sans-serif;background:transparent;color:#e4e5ea;display:flex;justify-content:center;padding:12px}
+main{width:100%;max-width:680px}
+.bar{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.bar button{font:600 12px/1 "Segoe UI",system-ui,sans-serif;padding:8px 11px;border-radius:6px;border:1px solid #3c3f4a;background:#1c1d22;color:#d0d2dc;cursor:pointer;transition:background .15s,border-color .15s}
+.bar button:hover{background:#272932;border-color:#565a6a}
+.bar button.on{background:#facc15;color:#111214;border-color:#facc15}
+.bar button.play{margin-left:auto;border-color:#525666;color:#fff}
+.bar button:focus-visible,[role="button"]:focus-visible{outline:2px solid #facc15;outline-offset:2px}
+svg{display:block;width:100%;height:auto;border-radius:10px;background:#2a2c33;user-select:none}
+.cap{margin-top:9px;font-size:13px;line-height:1.45;color:#a7a9b2;min-height:20px}
+.act{cursor:pointer}
+.act:hover .bg{filter:brightness(1.12)}
+.sub{transition:transform .2s cubic-bezier(.2,.8,.2,1);cursor:pointer}
+.sub:hover{transform:translateX(-12px)}
+@media(prefers-reduced-motion:reduce){.sub{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <nav class="bar" aria-label="Tahap pengingat">
+    <button data-s="1">1 Tenang</button>
+    <button data-s="2" class="on">2 Waktunya</button>
+    <button data-s="3">3 Diabaikan</button>
+    <button data-s="4">4 Mendesak</button>
+    <button data-s="5">5 Selesai</button>
+    <button id="play" class="play">Putar semua</button>
+  </nav>
+  <svg viewBox="0 0 680 380" width="680" height="380" role="img" aria-label="Prototipe Lembar Selip di tepi kanan layar">
+    <g opacity=".85">
+      <rect x="20" y="24" width="492" height="332" rx="6" fill="#23252b" stroke="#333640"/>
+      <rect x="20" y="24" width="492" height="24" rx="6" fill="#1e2026"/>
+      <line x1="20" y1="48" x2="512" y2="48" stroke="#333640"/>
+      <g stroke="#2d303a" fill="none">
+        <rect x="44" y="72" width="210" height="148"/>
+        <rect x="254" y="72" width="142" height="96"/>
+        <rect x="254" y="168" width="142" height="52"/>
+        <line x1="44" y1="146" x2="254" y2="146" stroke-dasharray="4 4"/>
+        <rect x="44" y="240" width="352" height="92"/>
+      </g>
+    </g>
+    <path id="notch" d="M 680,130 L 660,130 Q 652,130 652,138 L 652,242 Q 652,250 660,250 L 680,250 Z" fill="#111214" stroke="#2c2f3a"/>
+    <line id="notchBar" x1="666" y1="168" x2="666" y2="212" stroke="#3c404d" stroke-width="2" stroke-linecap="round"/>
+    <g id="subs"></g>
+    <g id="mainWrap">
+      <path id="sheet" fill="#111214" stroke="#2f323e"/>
+      <rect id="spine" width="6" fill="#facc15"/>
+      <rect id="progTrack" height="3" fill="#2a2d37" opacity="0"/>
+      <rect id="progFill" height="3" fill="#fb7185" opacity="0"/>
+      <g id="body">
+        <rect id="pSw" width="8" height="8" rx="2" fill="#f0c873"/>
+        <text id="pNm" font-size="11" fill="#a7a9b2">RS TUV</text>
+        <text id="urgTag" font-size="10.5" font-weight="700" fill="#fb7185" opacity="0">KURANG 1 JAM</text>
+        <text id="timeTxt" font-size="13.5" font-weight="700" fill="#facc15" text-anchor="end">14.00</text>
+        <text id="title" font-size="15.5" font-weight="600" fill="#ffffff">Kirim gambar kerja lantai 2</text>
+        <g id="btnDone" class="act" role="button" tabindex="0" aria-label="Tandai selesai">
+          <rect class="bg" width="74" height="26" rx="5" fill="#facc15"/>
+          <text x="37" y="17" font-size="11.5" font-weight="700" fill="#111214" text-anchor="middle">Selesai</text>
+        </g>
+        <g id="btnLater" class="act" role="button" tabindex="0" aria-label="Tunda nanti">
+          <rect class="bg" width="60" height="26" rx="5" fill="#1c1d22" stroke="#3c404e"/>
+          <text x="30" y="17" font-size="11.5" font-weight="500" fill="#ffffff" text-anchor="middle">Nanti</text>
+        </g>
+        <g id="btnAck" class="act" role="button" tabindex="0" aria-label="Sudah tahu">
+          <rect class="bg" width="82" height="26" rx="5" fill="transparent"/>
+          <text x="41" y="17" font-size="11.5" font-weight="500" fill="#a7a9b2" text-anchor="middle">Sudah tahu</text>
+        </g>
+      </g>
+      <g id="ear" class="act" role="button" tabindex="0" aria-label="Buka kembali pengingat" opacity="0" pointer-events="none">
+        <rect id="earHit" fill="transparent"/>
+        <text id="earT" font-size="12" font-weight="700" fill="#facc15" text-anchor="middle">14.00</text>
+        <text id="earP" font-size="9.5" fill="#a7a9b2" text-anchor="middle">RS TUV</text>
+      </g>
+      <g id="doneG" opacity="0" pointer-events="none">
+        <path id="chk" d="M 0,6 L 4,10 L 12,1" fill="none" stroke="#4ade80" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+        <text id="dTxt" font-size="13" font-weight="600" fill="#ffffff">Tuntas</text>
+        <text id="dSub" font-size="10.5" fill="#4ade80" text-anchor="end">RS TUV</text>
+      </g>
+    </g>
+    <line x1="679.5" y1="0" x2="679.5" y2="380" stroke="#4c5060"/>
+  </svg>
+  <p class="cap" id="cap"></p>
+</main>
+<script>
+const $=id=>document.getElementById(id),E=t=>document.createElementNS('http://www.w3.org/2000/svg',t);
+const CAPS={
+  1:"Tenang: seluruh lembar terselip rapi di balik bingkai kanan, hanya menyisakan notch hitam 28x120.",
+  2:"Waktunya: lembar aktif menyodorkan diri dari tepi; 3 tugas lain berundak di bawahnya dan mengintip saat disentuh kursor.",
+  3:"Diabaikan: lembar mundur menjadi pembatas sudut kecil (dog-ear) dengan punggung amber; klik untuk menariknya keluar lagi.",
+  4:"Mendesak: tepi kiri lembar condong maju dengan bilah progres dan hitung mundur, mengetuk pelan setiap beberapa detik.",
+  5:"Selesai: segel hijau menandai tuntas saat lembar ditarik masuk kembali ke balik bingkai kanan."
+};
+const SUBS=[
+  {n:"Cek RAB struktur",p:"Waduk Sari",c:"#b6d4f7",y:206,w2:220,w4:180},
+  {n:"Revisi denah toilet",p:"RS TUV",c:"#f0c873",y:238,w2:206,w4:166},
+  {n:"Rapat koordinasi",p:"Waduk Sari",c:"#b6d4f7",y:270,w2:192,w4:152}
+];
+const ST={
+  1:{x:680,y:130,w:0,h:120,skew:0,cham:0,bo:0,eo:0,do:0,no:1,sw:0,so:0},
+  2:{x:356,y:86,w:324,h:112,skew:0,cham:6,bo:1,eo:0,do:0,no:0,sw:1,so:1},
+  3:{x:612,y:132,w:68,h:52,skew:0,cham:14,bo:0,eo:1,do:0,no:0,sw:.07,so:.8},
+  4:{x:334,y:84,w:346,h:116,skew:14,cham:0,bo:1,eo:0,do:0,no:0,sw:.82,so:.75},
+  5:{x:518,y:166,w:162,h:48,skew:0,cham:6,bo:0,eo:0,do:1,no:1,sw:0,so:0}
+};
+let cur={...ST[2]},stage=2,anim=0,playT=0,nudgeT=0,sec=41*60+58;
+const rm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const subEls=SUBS.map(s=>{
+  const g=E('g');g.setAttribute('class','sub');
+  const bg=E('rect'),sp=E('rect'),tn=E('text'),tp=E('text');
+  bg.setAttribute('y',s.y);bg.setAttribute('height',28);bg.setAttribute('rx',4);bg.setAttribute('fill','#1c1d22');bg.setAttribute('stroke','#2f323e');
+  sp.setAttribute('x',675);sp.setAttribute('y',s.y);sp.setAttribute('width',5);sp.setAttribute('height',28);sp.setAttribute('fill',s.c);
+  tn.setAttribute('y',s.y+18);tn.setAttribute('font-size','11');tn.setAttribute('fill','#e4e5ea');tn.textContent=s.n;
+  tp.setAttribute('x',666);tp.setAttribute('y',s.y+18);tp.setAttribute('font-size','10');tp.setAttribute('fill','#a7a9b2');tp.setAttribute('text-anchor','end');tp.textContent=s.p;
+  g.append(bg,sp,tn,tp);$('subs').appendChild(g);return{g,bg,tn,tp,s};
+});
+function sheetPath(x,y,w,h,sk,ch){
+  if(w<1)return'';
+  const bx=x+sk;
+  if(ch>0&&sk<1)return `M 680,${y} L ${x+ch},${y} L ${x},${y+ch} L ${x},${y+h-4} Q ${x},${y+h} ${x+4},${y+h} L 680,${y+h} Z`;
+  return `M 680,${y} L ${x},${y} L ${bx},${y+h} L 680,${y+h} Z`;
+}
+function draw(p,dx=0){
+  $('notch').setAttribute('opacity',p.no);
+  $('notchBar').setAttribute('opacity',p.no);
+  $('notchBar').setAttribute('stroke',stage===5?'#4ade80':'#3c404d');
+  $('mainWrap').setAttribute('transform',`translate(${dx},0)`);
+  const x=p.x,y=p.y,w=p.w,h=p.h;
+  $('sheet').setAttribute('d',sheetPath(x,y,w,h,p.skew,p.cham));
+  const col=stage===4?'#fb7185':stage===5?'#4ade80':'#facc15';
+  $('spine').setAttribute('x',674);$('spine').setAttribute('y',y);$('spine').setAttribute('height',w>2?h:0);$('spine').setAttribute('fill',col);
+  const urg=stage===4;
+  $('progTrack').setAttribute('x',x+p.skew+2);$('progTrack').setAttribute('y',y+h-3);$('progTrack').setAttribute('width',Math.max(0,w-p.skew-8));$('progTrack').setAttribute('opacity',urg?1:0);
+  $('progFill').setAttribute('x',x+p.skew+2);$('progFill').setAttribute('y',y+h-3);$('progFill').setAttribute('width',Math.max(0,(w-p.skew-8)*(sec/3600)));$('progFill').setAttribute('opacity',urg?1:0);
+  const b=$('body');b.setAttribute('opacity',p.bo);b.setAttribute('pointer-events',p.bo>.5?'auto':'none');
+  const lx=x+22,rx=660,y1=y+22,y2=y+52,y3=y+72;
+  $('pSw').setAttribute('x',lx);$('pSw').setAttribute('y',y1-8);
+  $('pNm').setAttribute('x',lx+13);$('pNm').setAttribute('y',y1);
+  $('urgTag').setAttribute('x',lx+64);$('urgTag').setAttribute('y',y1);$('urgTag').setAttribute('opacity',urg?1:0);
+  $('timeTxt').setAttribute('x',rx);$('timeTxt').setAttribute('y',y1);$('timeTxt').setAttribute('fill',col);
+  $('timeTxt').textContent=urg?fmt(sec):'14.00';
+  $('title').setAttribute('x',lx);$('title').setAttribute('y',y2);
+  $('btnDone').setAttribute('transform',`translate(${lx},${y3})`);
+  $('btnDone').querySelector('rect').setAttribute('fill',col);
+  $('btnLater').setAttribute('transform',`translate(${lx+82},${y3})`);
+  $('btnAck').setAttribute('transform',`translate(${lx+150},${y3})`);
+  const ear=$('ear');ear.setAttribute('opacity',p.eo);ear.setAttribute('pointer-events',p.eo>.5?'auto':'none');
+  $('earHit').setAttribute('x',x);$('earHit').setAttribute('y',y);$('earHit').setAttribute('width',w);$('earHit').setAttribute('height',h);
+  $('earT').setAttribute('x',x+w/2-2);$('earT').setAttribute('y',y+28);
+  $('earP').setAttribute('x',x+w/2-2);$('earP').setAttribute('y',y+43);
+  const dg=$('doneG');dg.setAttribute('opacity',p.do);
+  $('chk').setAttribute('transform',`translate(${x+16},${y+18})`);
+  $('dTxt').setAttribute('x',x+36);$('dTxt').setAttribute('y',y+28);
+  $('dSub').setAttribute('x',664);$('dSub').setAttribute('y',y+28);
+  subEls.forEach(({g,bg,tn,tp,s})=>{
+    const tw=s.w2*p.sw,tx=680-tw;
+    g.setAttribute('opacity',p.so);
+    bg.setAttribute('x',tx);bg.setAttribute('width',tw+6);
+    tn.setAttribute('x',tx+12);tn.setAttribute('opacity',tw>120?1:0);
+    tp.setAttribute('opacity',tw>170?1:0);
+  });
+}
+const fmt=s=>`${String(Math.floor(s/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
+function go(s){
+  stage=s;$('cap').textContent=CAPS[s];clearInterval(nudgeT);
+  document.querySelectorAll('.bar button[data-s]').forEach(b=>b.classList.toggle('on',+b.dataset.s===s));
+  const from={...cur},to=ST[s];cancelAnimationFrame(anim);
+  if(rm){cur={...to};draw(cur);return;}
+  const t0=performance.now(),dur=400;
+  (function step(now){
+    const k=Math.min(1,(now-t0)/dur),e=1-Math.pow(1-k,3);
+    for(const m in to)cur[m]=from[m]+(to[m]-from[m])*e;
+    draw(cur);if(k<1)anim=requestAnimationFrame(step);
+  })(t0);
+  if(s===4&&!rm)nudgeT=setInterval(()=>{
+    if(stage!==4)return;
+    const nt=performance.now();
+    (function n(now){
+      const k=Math.min(1,(now-nt)/460);
+      draw(cur,-Math.sin(k*Math.PI)*6);
+      if(k<1)requestAnimationFrame(n);
+    })(nt);
+  },3200);
+}
+document.querySelectorAll('.bar button[data-s]').forEach(b=>b.onclick=()=>{stopPlay();go(+b.dataset.s);});
+const bind=(id,fn)=>{const el=$(id);el.onclick=()=>{stopPlay();fn();};el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();stopPlay();fn();}};};
+bind('btnDone',()=>go(5));bind('btnLater',()=>go(3));bind('btnAck',()=>go(3));bind('ear',()=>go(2));
+function stopPlay(){clearInterval(playT);playT=0;$('play').textContent='Putar semua';}
+$('play').onclick=()=>{
+  if(playT){stopPlay();return;}
+  let seq=[1,2,3,4,5,1],i=0;go(seq[i++]);$('play').textContent='Hentikan';
+  playT=setInterval(()=>{if(i>=seq.length){stopPlay();return;}go(seq[i++]);},1900);
+};
+setInterval(()=>{if(stage===4&&sec>0){sec--;$('timeTxt').textContent=fmt(sec);draw(cur);}},1000);
+go(2);
+</script>
+</body>
+</html>

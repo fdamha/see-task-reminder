@@ -1,0 +1,1344 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>See: Set Waktu Tanpa Tambahan Tempat</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:"Poppins","Inter","Segoe UI",system-ui,sans-serif;background:#1b1c20;color:#d4d6de;padding:16px}
+  .wrap{max-width:712px;margin:0 auto}
+  .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+  .controls{display:grid;gap:6px;margin-bottom:12px}
+  .row{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+  .lbl{font-size:12px;font-weight:600;color:#b4b8c2;width:68px;flex-shrink:0}
+  .tablist{display:flex;flex-wrap:wrap;gap:6px;flex:1}
+  .tablist button,.reset-btn{
+    font:600 12px/1 inherit;
+    font-family:inherit;
+    min-height:36px;
+    padding:8px 12px;
+    border-radius:10px;
+    border:1px solid #353844;
+    background:#202226;
+    color:#d4d6de;
+    cursor:pointer;
+    transition:background-color .15s,color .15s,border-color .15s;
+  }
+  .tablist button:hover,.reset-btn:hover{background:#2e3138;color:#fff}
+  .tablist button:active,.reset-btn:active{background:#3a3e48}
+  .tablist button[aria-selected="true"]{background:#f5f1e8;border-color:#f5f1e8;color:#111214}
+  .reset-btn{margin-left:auto;border-color:#444857;color:#ecece8}
+  button:focus-visible,[role="button"]:focus-visible,[role="slider"]:focus-visible{outline:2px solid #f5f1e8;outline-offset:2px}
+  .stage-wrap{position:relative;width:100%;max-width:680px;margin:0 auto;border-radius:8px 0 0 8px;overflow:visible}
+  svg.stage{display:block;width:100%;height:auto;background:#2a2c33;border-radius:8px 0 0 8px;user-select:none;-webkit-user-select:none;touch-action:none}
+  .act,.row-act{cursor:pointer}
+  .act:focus{outline:none}
+  .act .focus-ring{opacity:0;pointer-events:none;transition:opacity .1s}
+  .act:focus-visible .focus-ring{opacity:1}
+  .row-act:hover>rect.bg{fill:rgba(255,255,255,.06)}
+  .row-act:active>rect.bg{fill:rgba(255,255,255,.11)}
+  .row-act:focus-visible{outline:2px solid #f5f1e8;outline-offset:-2px}
+  .drag-zone{cursor:ns-resize}
+  .slider-zone{cursor:ew-resize}
+  .num{font-variant-numeric:tabular-nums}
+  .ln{fill:none;stroke-linecap:round;stroke-linejoin:round}
+  .icon-btn-glyph{transform-box:fill-box;transform-origin:center;transition:transform .08s ease-out}
+  .act:active .icon-btn-glyph{transform:scale(.92)}
+  .tradeoff{margin-top:12px;font-size:13px;line-height:1.55;color:#b4b8c2;min-height:44px}
+  .tradeoff b{color:#ecece8;font-weight:600}
+  .meta-line{margin-top:6px;font-size:11.5px;color:#9ea3b0;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+  @media (prefers-reduced-motion: reduce){
+    *{transition:none!important;animation:none!important}
+  }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <h1 class="sr-only">Pembanding Empat Konsep Set Waktu Tanpa Tambahan Tempat</h1>
+
+  <div class="controls">
+    <div class="row">
+      <span class="lbl" id="lblIdea">Konsep</span>
+      <div class="tablist" role="tablist" aria-labelledby="lblIdea" id="ideaTabs">
+        <button type="button" role="tab" data-idea="berganti" aria-selected="false">Kuncup Berganti</button>
+        <button type="button" role="tab" data-idea="satu" aria-selected="false">Satu Tombol</button>
+        <button type="button" role="tab" data-idea="geser" aria-selected="true">Tahan dan Geser</button>
+        <button type="button" role="tab" data-idea="tepi" aria-selected="false">Garis Tepi</button>
+      </div>
+    </div>
+    <div class="row">
+      <span class="lbl" id="lblState">Keadaan</span>
+      <div class="tablist" role="tablist" aria-labelledby="lblState" id="stateTabs">
+        <button type="button" role="tab" data-state="file" aria-selected="true">Catatan file</button>
+        <button type="button" role="tab" data-state="gabungan" aria-selected="false">Gabungan</button>
+      </div>
+      <button type="button" class="reset-btn" id="btnReset" aria-label="Ulang ke keadaan awal konsep">Ulang</button>
+    </div>
+  </div>
+
+  <div class="stage-wrap" id="stageWrap">
+    <svg class="stage" id="stage" viewBox="0 0 680 500" width="680" height="500" role="group" aria-label="Panggung pembanding Set waktu hemat tempat">
+      <defs>
+        <clipPath id="clip"><path id="cp"/></clipPath>
+        <clipPath id="clipTitle"><rect x="380" y="30" width="166" height="28"/></clipPath>
+        <linearGradient id="gCol" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="0" y2="1"><stop offset="0"/><stop offset="1"/></linearGradient>
+        <linearGradient id="gBody" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="0" y2="1"><stop offset="0"/><stop offset="1"/></linearGradient>
+        <linearGradient id="gEdge" gradientUnits="userSpaceOnUse" x1="652" x2="680" y1="0" y2="0"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity=".3"/></linearGradient>
+        <mask id="mEdge" maskUnits="userSpaceOnUse" x="0" y="0" width="680" height="500"><rect width="680" height="500" fill="url(#gEdge)"/></mask>
+        <radialGradient id="gBeadGlow" cx="50%" cy="50%" r="50%">
+          <stop offset="0" stop-color="#f5f1e8" stop-opacity="0.65"/>
+          <stop offset="0.45" stop-color="#b6d4f7" stop-opacity="0.35"/>
+          <stop offset="1" stop-color="#b6d4f7" stop-opacity="0"/>
+        </radialGradient>
+        <!-- Ikon v3 16x16 -->
+        <g id="iClock" class="ln" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><path d="M8 4.4V8l2.5 1.5"/></g>
+        <g id="iClip" class="ln" stroke-width="1.45"><path d="M12.6 7.1l-5.3 5.3a3 3 0 01-4.3-4.3l5.5-5.5a2 2 0 012.8 2.8l-5.4 5.4a1 1 0 01-1.4-1.4l4.8-4.8"/></g>
+        <g id="iSnooze" class="ln" stroke-width="1.5"><path d="M13.2 8.4a5.2 5.2 0 11-1.7-3.8"/><path d="M11.6 2.2v2.5H9.1"/><path d="M8 5.6V8.4l2.1 1.3"/></g>
+        <g id="iEye" class="ln" stroke-width="1.5"><path d="M1.6 8s2.5-4.4 6.4-4.4S14.4 8 14.4 8s-2.5 4.4-6.4 4.4S1.6 8 1.6 8z"/><circle cx="8" cy="8" r="2"/></g>
+        <g id="iCalClock" class="ln" stroke-width="1.4"><path d="M12.6 7.6V4.4a1.4 1.4 0 00-1.4-1.4H3.4A1.4 1.4 0 002 4.4v7.4a1.4 1.4 0 001.4 1.4H7"/><path d="M2 6.2h10.6M5 1.6v2.2M9.6 1.6v2.2"/><circle cx="11.5" cy="11.5" r="3.1"/><path d="M11.5 10v1.5l1 .7"/></g>
+        <path id="iChevUp" class="ln" stroke-width="1.6" d="M3.5 10L8 5.5 12.5 10"/>
+      </defs>
+
+      <!-- Bidang kerja tiruan -->
+      <g id="workArea" pointer-events="all">
+        <rect x="18" y="18" width="600" height="464" rx="8" fill="#22242a" stroke="#323540"/>
+        <path d="M18 46V26a8 8 0 018-8h584a8 8 0 018 8v20z" fill="#1d1f24"/>
+        <g fill="#3a3d49"><circle cx="34" cy="32" r="3.5"/><circle cx="46" cy="32" r="3.5"/><circle cx="58" cy="32" r="3.5"/></g>
+        <text x="76" y="36" font-size="11" fill="#8f93a2">Denah_Lantai2_Rev3.dwg</text>
+        <g stroke="#343743" fill="none">
+          <path d="M42 76h236v196H42zM42 174h236M160 76v196M42 296h168v96H42zM224 296h54v96h-54zM42 420h236"/>
+          <path d="M306 76v376" stroke-dasharray="4 4"/>
+        </g>
+      </g>
+
+      <!-- Cahaya hanya pada kontur bentuk pengingat (lebar, tinggi, kontur tetap) -->
+      <g mask="url(#mEdge)"><g id="glow" pointer-events="none" fill="none" stroke="url(#gCol)" stroke-linecap="round" stroke-linejoin="round"></g></g>
+
+      <g id="shape">
+        <path id="body" fill="url(#gBody)"/>
+        <g clip-path="url(#clip)">
+          <g id="inner" pointer-events="none" fill="none" stroke="url(#gCol)" stroke-linejoin="round"></g>
+          <path id="line" pointer-events="none" fill="none" stroke="url(#gCol)" stroke-width="3"/>
+
+          <!-- Garis pemisah tipis antara baris deadline dan catatan file (Gabungan) -->
+          <line id="sep" x1="336" x2="662" y1="201" y2="201" stroke="#fff" stroke-opacity=".14" stroke-width="1"/>
+
+          <!-- Baris deadline terlipat (Gabungan: merah di atas) -->
+          <g id="vDeadRow" class="row-act" role="button" tabindex="0" aria-label="Pengingat deadline 14.00 Waduk Sari">
+            <rect class="bg" x="320" y="5" width="352" height="38" rx="8" fill="transparent"/>
+            <use id="drClock" href="#iClock" x="324" y="16" stroke="#f87171"/>
+            <text id="drTime" class="num" x="360" y="28" font-size="12" font-weight="700" fill="#f87171">14.00</text>
+            <text id="drTitle" x="406" y="28" font-size="12" fill="#d9dce3">Kirim revisi Waduk Sari</text>
+            <use href="#iChevUp" x="646" y="16" stroke="#f87171"/>
+          </g>
+
+          <!-- Isi catatan file + kontrol dalam kontur (tanpa elemen di luar bentuk) -->
+          <g id="vActive"></g>
+
+          <!-- Kilatan konfirmasi tipis di dalam bentuk -->
+          <g id="vFx" pointer-events="none"></g>
+        </g>
+      </g>
+    </svg>
+  </div>
+
+  <p class="tradeoff" id="tradeoff" aria-live="polite"></p>
+  <div class="meta-line">
+    <span>Contoh sekarang: 14.10. Ukuran bentuk tetap 368x144 (Gabungan 368x190).</span>
+    <span id="statusReadout" class="num" aria-live="polite">Pengingat belum diatur</span>
+  </div>
+</main>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const NS = 'http://www.w3.org/2000/svg';
+  const XR = 680;
+  const W_FIXED = 368;
+  const H_FILE = 144;
+  const S_OFF_COMB = 46;
+  const NOW_MIN = 14 * 60 + 10; // 14.10
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+
+  const RED = [239, 68, 68];
+  const BLUE = [182, 212, 247];
+  const GREEN = [158, 201, 127];
+  const CANVAS = [22, 23, 26];
+  const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+  const rgb = c => `rgb(${c.map(v => Math.max(0, Math.min(255, Math.round(v)))).join(',')})`;
+
+  const PRI_FILE = '#b6d4f7';
+  const GREEN_HEX = '#9ec97f';
+  const INK_PRI = '#111214';
+  const ICON_IDLE = '#ecece8';
+  const BODY_BG = '#26303d';
+  const FULL_FILE = 'Denah_Lantai2_Rev3.dwg';
+  const PROJECT_NAME = 'RS TUV';
+
+  // Satu kalimat cara pakai dan untung-rugi per konsep
+  const INFO = {
+    berganti: '<b>Kuncup Berganti.</b> Klik ikon waktu di kolom kiri (roda mouse geser 15 menit, Esc atau klik luar kembali): untungnya empat pilihan langsung terlihat tanpa memakan satu piksel pun di luar bentuk, ruginya ikon Sudah tahu dan Nanti ikut tersembunyi selama memilih.',
+    satu: '<b>Satu Tombol.</b> Klik berulang, putar roda, atau tekan panah pada tombol Set waktu lalu tunggu cincin 1,2 detik untuk menyimpan: untungnya tidak ada elemen tambahan sama sekali, ruginya pilihan tidak terlihat sekaligus dan perlu menebak urutan putarannya.',
+    geser: '<b>Tahan dan Geser.</b> Klik dua kali = 2 jam lagi. Tahan lalu geser ke atas atau ke bawah, makin jauh makin lama (per 15 menit), lewat tengah malam loncat ke besok 09.00. Kembali ke titik awal = batal. Keyboard: Enter, panah, Enter.',
+    tepi: '<b>Garis Tepi.</b> Klik atau geser titik bercahaya di garis bawah (atau roda mouse / panah lalu Enter) dan lepas untuk menyimpan: untungnya memakai kontur yang sudah ada dengan empat takik berikon tipis, ruginya jarak vertikal dari teks catatan sempit dan perlu gerak horizontal teliti.'
+  };
+
+  const fmtMin = m => {
+    const mm = ((m % 1440) + 1440) % 1440;
+    const h = Math.floor(mm / 60), mi = mm % 60;
+    return `${String(h).padStart(2, '0')}.${String(mi).padStart(2, '0')}`;
+  };
+
+  const fmtExact = (m, tomorrow = false) => `${tomorrow ? 'bsk ' : ''}${fmtMin(m)}`;
+
+  const TIME_OPTS = [
+    {id: '30m', num: '30', exact: fmtMin(NOW_MIN + 30), full: `30 menit lagi (${fmtMin(NOW_MIN + 30)})`, glyph: 'gSetengah', minutes: NOW_MIN + 30, tomorrow: false, offset: 30},
+    {id: '1j',  num: '1',  exact: fmtMin(NOW_MIN + 60), full: `1 jam lagi (${fmtMin(NOW_MIN + 60)})`,   glyph: 'gSejam',    minutes: NOW_MIN + 60, tomorrow: false, offset: 60},
+    {id: '16',  num: '16', exact: '16.00',              full: 'Sore 16.00',                             glyph: 'gSore',     minutes: 16 * 60,      tomorrow: false, offset: 110},
+    {id: '9',   num: '9',  exact: 'bsk 09.00',          full: 'Besok 09.00',                            glyph: 'gBesok',    minutes: 9 * 60,       tomorrow: true,  offset: 1130}
+  ];
+
+  // Pilih ikon berdasarkan selisih menit dari NOW_MIN
+  const glyphForMinutes = (min, tomorrow) => {
+    if (tomorrow) return 'gBesok';
+    const d = min - NOW_MIN;
+    if (d <= 45) return 'gSetengah';
+    if (d <= 90) return 'gSejam';
+    return 'gSore';
+  };
+
+  const el = (tag, attrs = {}, parent = null) => {
+    const n = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v !== undefined && v !== null) n.setAttribute(k, v);
+    }
+    if (parent) parent.appendChild(n);
+    return n;
+  };
+
+  // Ikon waktu 24x24 persis waktu.html
+  const appendGlyph = (kind, parent, {x = 0, y = 0, size = 20, color = ICON_IDLE, cut = BODY_BG, strokeScale = 1} = {}) => {
+    const sc = size / 24;
+    const sw = (1.5 / strokeScale).toFixed(2);
+    const swHand = (1.8 / strokeScale).toFixed(2);
+    const g = el('g', {
+      transform: `translate(${(x - size / 2).toFixed(2)},${(y - size / 2).toFixed(2)}) scale(${sc.toFixed(4)})`,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round'
+    }, parent);
+    if (kind === 'gSetengah') {
+      el('circle', {cx: 12, cy: 12, r: 9, fill: 'none', stroke: color, 'stroke-width': sw}, g);
+      el('path', {d: 'M12 3A9 9 0 0 1 12 21Z', fill: color, stroke: 'none'}, g);
+    } else if (kind === 'gSejam') {
+      el('circle', {cx: 12, cy: 12, r: 9, fill: color, stroke: 'none'}, g);
+      el('path', {class: 'glyph-cut', d: 'M12 12V5.5', fill: 'none', stroke: cut, 'stroke-width': swHand}, g);
+    } else if (kind === 'gSore') {
+      el('path', {d: 'M2 17H22', fill: 'none', stroke: color, 'stroke-width': sw}, g);
+      el('path', {d: 'M7 17A5 5 0 0 1 17 17Z', fill: color, stroke: 'none'}, g);
+      el('path', {d: 'M12 3V8.2M9.8 6L12 8.2L14.2 6', fill: 'none', stroke: color, 'stroke-width': sw}, g);
+    } else if (kind === 'gBesok') {
+      el('path', {d: 'M8 4A4.5 4.5 0 1 0 9.8 10.6A5.5 5.5 0 0 1 8 4Z', fill: color, stroke: 'none'}, g);
+      el('circle', {cx: 16.5, cy: 12, r: 3.5, fill: color, stroke: 'none'}, g);
+      el('path', {d: 'M16.5 5.6V7M21.4 7.1L20.4 8.1M23 12H21.6', fill: 'none', stroke: color, 'stroke-width': sw}, g);
+      el('path', {d: 'M2 19H22', fill: 'none', stroke: color, 'stroke-width': sw}, g);
+    }
+    return g;
+  };
+
+  const recolorGlyph = (g, color, cut = BODY_BG) => {
+    if (!g) return;
+    g.querySelectorAll('circle,path').forEach(n => {
+      if (n.classList.contains('glyph-cut')) { n.setAttribute('stroke', cut); return; }
+      if (n.getAttribute('stroke') && n.getAttribute('stroke') !== 'none') n.setAttribute('stroke', color);
+      if (n.getAttribute('fill') && n.getAttribute('fill') !== 'none') n.setAttribute('fill', color);
+    });
+  };
+
+  // Cahaya tumpuk kontur (sama dengan waktu.html)
+  const makeLayers = (host, R, n, peak, pow) => {
+    let acc = 0;
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const h = R * (1 - i / n), want = peak * Math.pow((i + .5) / n, pow);
+      const a = 1 - (1 - want) / (1 - acc);
+      acc = want;
+      const p = document.createElementNS(NS, 'path');
+      p.setAttribute('stroke-width', (h * 2).toFixed(2));
+      p.setAttribute('stroke-opacity', a.toFixed(4));
+      host.appendChild(p);
+      out.push(p);
+    }
+    return out;
+  };
+  const glowP = makeLayers($('glow'), 30, 24, .62, 2.1);
+  const innerP = makeLayers($('inner'), 18, 14, .55, 1.8);
+
+  // Status utama
+  let idea = 'geser';    // berganti | satu | geser | tepi
+  let mode = 'file';        // file | gabungan
+
+  let savedLabel = '';      // contoh: "15.10" atau "bsk 09.00"
+  let savedGlyph = '';      // ikon terakhir yang disimpan
+  let previewLabel = '';    // teks kanan atas sementara (hover/fokus/geser)
+  let previewColor = PRI_FILE;
+  let noticeMsg = '';       // pesan singkat seperti "Dibatalkan" / "Sudah tahu"
+  let noticeColor = PRI_FILE;
+  let noticeTimer = 0;
+
+  // Status Kuncup Berganti
+  let bergantiOpen = true;
+  let bergantiFreeMin = null; // null berarti belum digeser roda
+  let bergantiFreeTomorrow = false;
+  let colButtons = [];
+
+  // Status Satu Tombol
+  let satuIdx = -1;         // -1 = idle, 0..3 = pilihan aktif
+  let satuRingStart = 0;
+  let satuRingActive = false;
+  let satuRingDur = 1200;
+  let satuSavedFallbackTimer = 0;
+  let satuRotAngle = 0;
+  let satuRotGoal = 0;
+
+  // Status Tahan dan Geser
+  let geserMode = false;    // aktif saat tekan-tahan atau keyboard Enter
+  let geserKeyboard = false;
+  let geserDragStartY = null;
+  let geserStepIdx = -1;    // indeks di GESER_STEPS, -1 = batal (posisi awal)
+
+  // Daftar langkah Tahan dan Geser: naik = makin lama, per 15 menit dari 14.30 sampai 23.45;
+  // lewat tengah malam langsung loncat ke besok 09.00 (ujung daftar).
+  const GESER_LIST = [];
+  for (let m = 14 * 60 + 30; m < 24 * 60; m += 15) {
+    GESER_LIST.push({label: fmtMin(m), glyph: glyphForMinutes(m, false)});
+  }
+  GESER_LIST.push({label: TIME_OPTS[3].exact, glyph: TIME_OPTS[3].glyph});
+  const GESER_PX = 6; // jarak geser per 15 menit
+
+  // Klik dua kali = 2 jam dari sekarang (dihitung sendiri, tombol digambar ulang tiap tekan)
+  let geserLastTap = 0;
+  const saveTwoHours = () => {
+    const m = NOW_MIN + 120;
+    if (m >= 24 * 60) saveReminder(TIME_OPTS[3].exact, TIME_OPTS[3].glyph);
+    else saveReminder(fmtMin(m), glyphForMinutes(m, false));
+  };
+
+  // Status Garis Tepi
+  const TEPI_X0 = 334;
+  const TEPI_X1 = 660;
+  const TEPI_TICKS = [
+    {x: 382, opt: TIME_OPTS[0]},
+    {x: 468, opt: TIME_OPTS[1]},
+    {x: 554, opt: TIME_OPTS[2]},
+    {x: 640, opt: TIME_OPTS[3]}
+  ];
+  let tepiRatio = 0.44;     // 0..1 sepanjang garis bawah
+  let tepiDragging = false;
+  let tepiActive = false;   // true saat drag / fokus / klik
+  let tepiPresetIdx = 1;    // 0..3 bila dekat takik, -1 bila di antara
+
+  // Animasi loop rAF
+  const KEYS = ['ft','fb','ct','cb','split'];
+  const flat = o => KEYS.flatMap(k => o[k]);
+  const unflat = a => {
+    const o = {}; let i = 0;
+    for (const k of KEYS) o[k] = k === 'split' ? a[i++] : a.slice(i, i += 3);
+    return o;
+  };
+  let X = null, V = null, goal = null, raf = 0, last = 0;
+  let animStart = 0;
+  let entryProgress = 1; // 0..1 animasi masuk tiap ganti konsep/muat
+
+  const getConfig = () => {
+    const isComb = mode === 'gabungan';
+    const sOff = isComb ? S_OFF_COMB : 0;
+    const hTotal = sOff + H_FILE;
+    const y1 = isComb ? 155 : 178;
+    return {
+      isComb,
+      sOff,
+      hTotal,
+      y1,
+      look: {
+        ft: isComb ? mix(CANVAS, RED, .05) : mix(CANVAS, BLUE, .16),
+        fb: mix(CANVAS, BLUE, .16),
+        ct: isComb ? RED : BLUE,
+        cb: BLUE,
+        split: isComb ? S_OFF_COMB : 0
+      }
+    };
+  };
+
+  // Kontur dikunci: lebar 368, tinggi 144 (atau 190 gabungan), 0px berubah saat memilih waktu
+  const contourPath = (g, cfg) => {
+    const y1 = cfg.y1, h = cfg.hTotal, y2 = y1 + h, x = XR - W_FIXED;
+    const r = 18, f = 14, n = v => v.toFixed(2);
+    const d =
+      `M${XR} ${n(y1 - 14)}A${f} 14 0 0 1 ${XR - f} ${n(y1)}` +
+      `L${n(x + r)} ${n(y1)}A${r} ${r} 0 0 0 ${n(x)} ${n(y1 + r)}` +
+      `L${n(x)} ${n(y2 - r)}` +
+      `A${r} ${r} 0 0 0 ${n(x + r)} ${n(y2)}` +
+      `L${XR - f} ${n(y2)}` +
+      `A${f} 14 0 0 1 ${XR} ${n(y2 + 14)}`;
+    return {y1, y2, d};
+  };
+
+  const fitFileName = (textEl, maxX, fullText) => {
+    const startX = 382, maxW = maxX - startX;
+    textEl.textContent = fullText;
+    try {
+      if (textEl.getComputedTextLength() <= maxW) return;
+      let lo = 1, hi = fullText.length;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        textEl.textContent = fullText.slice(0, mid) + '...';
+        if (textEl.getComputedTextLength() <= maxW) lo = mid;
+        else hi = mid - 1;
+      }
+      textEl.textContent = fullText.slice(0, Math.max(1, lo)) + '...';
+    } catch (_) {
+      textEl.textContent = fullText.slice(0, Math.floor(maxW / 7)) + '...';
+    }
+  };
+
+  const updateMetaRight = () => {
+    const mt = $('metaTime');
+    const titleEl = $('fileTitle');
+    const sr = $('statusReadout');
+    if (mt) {
+      let text = PROJECT_NAME, color = PRI_FILE, weight = 400, size = 12;
+      if (previewLabel) {
+        text = previewLabel; color = previewColor; weight = 700; size = 12.5;
+      } else if (noticeMsg) {
+        text = noticeMsg; color = noticeColor; weight = 600; size = 12;
+      } else if (savedLabel) {
+        text = `Diingat ${savedLabel}`; color = GREEN_HEX; weight = 700; size = 12;
+      }
+      mt.textContent = text;
+      mt.setAttribute('fill', color);
+      mt.setAttribute('font-weight', String(weight));
+      mt.setAttribute('font-size', String(size));
+      if (titleEl) {
+        const narrow = text.length > 8;
+        fitFileName(titleEl, narrow ? 536 : 596, FULL_FILE);
+      }
+    }
+    if (sr) {
+      sr.textContent = savedLabel ? `Diingat ${savedLabel} (Esc untuk batal)` : 'Pengingat belum diatur';
+    }
+  };
+
+  const setPreview = (label, color = PRI_FILE) => {
+    previewLabel = label || '';
+    previewColor = color;
+    updateMetaRight();
+  };
+
+  const flashNotice = (msg, color = PRI_FILE, ms = 1500) => {
+    clearTimeout(noticeTimer);
+    noticeMsg = msg;
+    noticeColor = color;
+    updateMetaRight();
+    noticeTimer = setTimeout(() => {
+      noticeMsg = '';
+      updateMetaRight();
+    }, ms);
+  };
+
+  const spawnPulse = (yRel, color = GREEN_HEX, startX = 332) => {
+    if (reduce.matches) return;
+    const fx = $('vFx');
+    const cfg = getConfig();
+    const y = cfg.y1 + cfg.sOff + yRel;
+    const line = el('line', {
+      x1: startX, x2: startX + 26, y1: y, y2: y,
+      stroke: color, 'stroke-width': 2.5, 'stroke-linecap': 'round', opacity: 0.9
+    }, fx);
+    const t0 = performance.now();
+    const step = now => {
+      const p = Math.min(1, (now - t0) / 220);
+      line.setAttribute('x1', (startX + p * (676 - startX)).toFixed(1));
+      line.setAttribute('x2', (startX + 34 + p * (676 - startX - 34)).toFixed(1));
+      line.setAttribute('opacity', (1 - p).toFixed(3));
+      if (p < 1) requestAnimationFrame(step); else line.remove();
+    };
+    requestAnimationFrame(step);
+  };
+
+  const saveReminder = (label, glyph, {closeBerganti = true} = {}) => {
+    clearTimeout(satuSavedFallbackTimer);
+    satuRingActive = false;
+    savedLabel = label;
+    savedGlyph = glyph || 'gSejam';
+    previewLabel = '';
+    noticeMsg = '';
+    if (idea === 'berganti' && closeBerganti) {
+      bergantiOpen = false;
+      bergantiFreeMin = null;
+    }
+    spawnPulse(142, GREEN_HEX, idea === 'tepi' ? TEPI_X0 + (TEPI_X1 - TEPI_X0) * tepiRatio : 332);
+    buildActive();
+    kickLoop();
+  };
+
+  const cancelSaved = () => {
+    if (!savedLabel) return false;
+    savedLabel = '';
+    savedGlyph = '';
+    previewLabel = '';
+    flashNotice('Dibatalkan', ICON_IDLE, 1300);
+    buildActive();
+    kickLoop();
+    return true;
+  };
+
+  // Konversi posisi x pada garis bawah ke waktu & ikon
+  const evalTepiAtX = x => {
+    const cx = Math.max(TEPI_X0, Math.min(TEPI_X1, x));
+    const ratio = (cx - TEPI_X0) / (TEPI_X1 - TEPI_X0);
+    // Snap magnetik ringan bila dalam 12px dari takik
+    for (let i = 0; i < TEPI_TICKS.length; i++) {
+      if (Math.abs(cx - TEPI_TICKS[i].x) <= 12) {
+        const o = TEPI_TICKS[i].opt;
+        return {x: TEPI_TICKS[i].x, ratio: (TEPI_TICKS[i].x - TEPI_X0) / (TEPI_X1 - TEPI_X0), label: o.exact, glyph: o.glyph, minutes: o.minutes, tomorrow: o.tomorrow, presetIdx: i};
+      }
+    }
+    // Interpolasi 15 menit antar takik
+    if (cx <= TEPI_TICKS[0].x) {
+      const o = TEPI_TICKS[0].opt;
+      return {x: cx, ratio, label: o.exact, glyph: o.glyph, minutes: o.minutes, tomorrow: o.tomorrow, presetIdx: 0};
+    }
+    if (cx >= TEPI_TICKS[3].x) {
+      const o = TEPI_TICKS[3].opt;
+      return {x: cx, ratio, label: o.exact, glyph: o.glyph, minutes: o.minutes, tomorrow: o.tomorrow, presetIdx: 3};
+    }
+    for (let i = 0; i < 3; i++) {
+      const a = TEPI_TICKS[i], b = TEPI_TICKS[i + 1];
+      if (cx >= a.x && cx <= b.x) {
+        const t = (cx - a.x) / (b.x - a.x);
+        if (i === 0) {
+          // 14.40 .. 15.10
+          const m = Math.round((a.opt.minutes + t * (b.opt.minutes - a.opt.minutes)) / 15) * 15;
+          return {x: cx, ratio, label: fmtMin(m), glyph: glyphForMinutes(m, false), minutes: m, tomorrow: false, presetIdx: -1};
+        } else if (i === 1) {
+          // 15.10 .. 16.00
+          const m = Math.round((a.opt.minutes + t * (b.opt.minutes - a.opt.minutes)) / 15) * 15;
+          return {x: cx, ratio, label: fmtMin(m), glyph: glyphForMinutes(m, false), minutes: m, tomorrow: false, presetIdx: -1};
+        } else {
+          // 16.00 .. bsk 09.00 (lewati malam dalam kelipatan 15 menit)
+          const totalA = a.opt.minutes;
+          const totalB = 24 * 60 + b.opt.minutes;
+          const raw = Math.round((totalA + t * (totalB - totalA)) / 15) * 15;
+          const tomorrow = raw >= 24 * 60;
+          const m = raw % 1440;
+          return {x: cx, ratio, label: fmtExact(m, tomorrow), glyph: glyphForMinutes(m, tomorrow), minutes: m, tomorrow, presetIdx: -1};
+        }
+      }
+    }
+    return {x: cx, ratio, label: TIME_OPTS[1].exact, glyph: TIME_OPTS[1].glyph, minutes: TIME_OPTS[1].minutes, tomorrow: false, presetIdx: 1};
+  };
+
+  const clientToSvgX = clientX => {
+    const svg = $('stage');
+    const pt = svg.createSVGPoint();
+    pt.x = clientX; pt.y = 0;
+    const ctm = svg.getScreenCTM();
+    if (!ctm) return TEPI_X0;
+    return pt.matrixTransform(ctm.inverse()).x;
+  };
+
+  const bindBasicBtn = (node, {label, color = PRI_FILE, onClick}) => {
+    node.addEventListener('pointerenter', () => setPreview(label, color));
+    node.addEventListener('pointerleave', () => setPreview(''));
+    node.addEventListener('focus', () => setPreview(label, color));
+    node.addEventListener('blur', () => setPreview(''));
+    node.addEventListener('click', e => { e.stopPropagation(); if (onClick) onClick(e); });
+    node.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault(); e.stopPropagation();
+        if (onClick) onClick(e);
+      }
+    });
+  };
+
+  // --- Render isi aktif dalam kontur ---
+  const buildActive = () => {
+    const host = $('vActive');
+    host.innerHTML = '';
+    colButtons = [];
+
+    // 1. Baris pertama (nama file + RS TUV / jam pasti / Diingat HH.MM)
+    el('use', {href: '#iClip', x: 360, y: 38, stroke: PRI_FILE}, host);
+    el('text', {id: 'fileTitle', x: 382, y: 50, 'font-size': 12.5, 'font-weight': 700, fill: '#fff', 'clip-path': 'url(#clipTitle)'}, host).textContent = FULL_FILE;
+    el('text', {id: 'metaTime', class: 'num', x: 662, y: 50, 'font-size': 12, fill: PRI_FILE, 'text-anchor': 'end'}, host).textContent = PROJECT_NAME;
+
+    // 2. Isi catatan file (tetap terbaca di x 360-662, y 78 & 98)
+    el('text', {x: 360, y: 78, 'font-size': 12.5, fill: '#ecece8'}, host).textContent = 'Cek elevasi ramp timur sebelum kirim.';
+    el('text', {x: 360, y: 98, 'font-size': 12.5, fill: '#ecece8'}, host).textContent = 'Revisi kolom B4 sesuai catatan rapat.';
+
+    // Garis pemisah tipis antara kolom kiri dan isi catatan
+    el('line', {x1: 353, x2: 353, y1: 18, y2: 126, stroke: '#fff', 'stroke-opacity': (idea === 'berganti' && bergantiOpen) ? '0.16' : '0.07', 'stroke-width': 1}, host);
+
+    // 3. Kolom kiri sesuai konsep
+    if (idea === 'berganti' && bergantiOpen) {
+      buildBergantiColumn(host);
+    } else {
+      buildStandardColumn(host);
+    }
+
+    // 4. Garis Tepi (kontrol terintegrasi di tepi bawah dalam kontur)
+    if (idea === 'tepi') {
+      buildTepiBar(host);
+    }
+
+    updateMetaRight();
+  };
+
+  // --- Kolom kiri standar (Eye, Snooze, Set waktu) ---
+  const buildStandardColumn = host => {
+    const eyeCol = savedLabel ? ICON_IDLE : PRI_FILE;
+    const eyeBtn = el('g', {class: 'act', role: 'button', tabindex: 0, 'aria-label': 'Sudah tahu'}, host);
+    el('circle', {class: 'focus-ring', cx: 332, cy: 38, r: 15, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, eyeBtn);
+    const eg = el('g', {class: 'icon-btn-glyph'}, eyeBtn);
+    el('use', {href: '#iEye', x: 324, y: 30, stroke: eyeCol}, eg);
+    el('rect', {x: 314, y: 22, width: 36, height: 32, fill: 'transparent'}, eyeBtn);
+    bindBasicBtn(eyeBtn, {label: 'Sudah tahu', color: PRI_FILE, onClick: () => flashNotice('Sudah tahu', PRI_FILE)});
+
+    const snBtn = el('g', {class: 'act', role: 'button', tabindex: 0, 'aria-label': 'Nanti'}, host);
+    el('circle', {class: 'focus-ring', cx: 332, cy: 72, r: 15, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, snBtn);
+    const sg = el('g', {class: 'icon-btn-glyph'}, snBtn);
+    el('use', {href: '#iSnooze', x: 324, y: 64, stroke: ICON_IDLE}, sg);
+    el('rect', {x: 314, y: 56, width: 36, height: 32, fill: 'transparent'}, snBtn);
+    bindBasicBtn(snBtn, {label: 'Nanti', color: ICON_IDLE, onClick: () => flashNotice('Ditunda 30m', PRI_FILE)});
+
+    if (idea === 'berganti') {
+      buildBergantiTrigger(host);
+    } else if (idea === 'satu') {
+      buildSatuTrigger(host);
+    } else if (idea === 'geser') {
+      buildGeserTrigger(host);
+    } else {
+      // Pada Garis Tepi, tombol kalender menjadi pintasan fokus ke penggeser garis bawah
+      const calBtn = el('g', {class: 'act', role: 'button', tabindex: 0, 'aria-label': 'Fokus ke penggeser waktu garis bawah'}, host);
+      el('circle', {class: 'focus-ring', cx: 332, cy: 106, r: 15, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, calBtn);
+      if (savedLabel) el('circle', {cx: 332, cy: 106, r: 12.5, fill: 'none', stroke: GREEN_HEX, 'stroke-width': 1.2, 'stroke-opacity': 0.8}, calBtn);
+      const cg = el('g', {class: 'icon-btn-glyph'}, calBtn);
+      if (savedLabel) appendGlyph(savedGlyph || 'gSejam', cg, {x: 332, y: 106, size: 17, color: GREEN_HEX, cut: BODY_BG});
+      else el('use', {href: '#iCalClock', x: 324, y: 98, stroke: ICON_IDLE}, cg);
+      el('rect', {x: 314, y: 90, width: 36, height: 32, fill: 'transparent'}, calBtn);
+      bindBasicBtn(calBtn, {
+        label: savedLabel ? `Diingat ${savedLabel}` : 'Set waktu di bawah',
+        color: savedLabel ? GREEN_HEX : PRI_FILE,
+        onClick: () => {
+          const sl = $('tepiSlider');
+          if (sl) sl.focus();
+        }
+      });
+    }
+  };
+
+  // --- KONSEP 1: KUNCUP BERGANTI ---
+  const buildBergantiTrigger = host => {
+    const calBtn = el('g', {class: 'act', role: 'button', tabindex: 0, 'aria-label': 'Set waktu pengingat'}, host);
+    el('circle', {class: 'focus-ring', cx: 332, cy: 106, r: 15, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, calBtn);
+    if (savedLabel) el('circle', {cx: 332, cy: 106, r: 12.5, fill: 'none', stroke: GREEN_HEX, 'stroke-width': 1.3}, calBtn);
+    const cg = el('g', {class: 'icon-btn-glyph'}, calBtn);
+    if (savedLabel) appendGlyph(savedGlyph || 'gSejam', cg, {x: 332, y: 106, size: 17, color: GREEN_HEX, cut: BODY_BG});
+    else el('use', {href: '#iCalClock', x: 324, y: 98, stroke: ICON_IDLE}, cg);
+    el('rect', {x: 314, y: 90, width: 36, height: 32, fill: 'transparent'}, calBtn);
+    bindBasicBtn(calBtn, {
+      label: savedLabel ? `Diingat ${savedLabel}` : 'Set waktu',
+      color: savedLabel ? GREEN_HEX : PRI_FILE,
+      onClick: () => {
+        bergantiOpen = true;
+        bergantiFreeMin = null;
+        animStart = performance.now();
+        entryProgress = reduce.matches ? 1 : 0;
+        buildActive();
+        if (colButtons[0]) colButtons[0].focus();
+        kickLoop();
+      }
+    });
+  };
+
+  const buildBergantiColumn = host => {
+    const col = el('g', {id: 'bergantiCol'}, host);
+    // Area tangkap roda mouse di atas seluruh kolom kiri
+    el('rect', {x: 312, y: 4, width: 41, height: 136, fill: 'transparent'}, col);
+
+    // 4 slot tepat 32px: pusat y = 24, 56, 88, 120 (total 128px, muat dalam tinggi 144px)
+    TIME_OPTS.forEach((opt, i) => {
+      const cy = 24 + i * 32;
+      const btn = el('g', {
+        class: 'act col-slot', role: 'button', tabindex: 0,
+        'aria-label': opt.full, 'data-idx': i
+      }, col);
+      const pill = el('rect', {x: 316, y: cy - 14, width: 34, height: 28, rx: 8, fill: 'rgba(255,255,255,0)'}, btn);
+      el('rect', {class: 'focus-ring', x: 316, y: cy - 14, width: 34, height: 28, rx: 8, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 1.8}, btn);
+      const gg = appendGlyph(opt.glyph, btn, {x: 326, y: cy, size: 15, color: ICON_IDLE, cut: BODY_BG});
+      const num = el('text', {class: 'num', x: 336, y: cy + 3.5, 'font-size': 9.5, 'font-weight': 600, fill: '#d9dce3', 'text-anchor': 'start'}, btn);
+      num.textContent = opt.num;
+      el('rect', {x: 314, y: cy - 16, width: 38, height: 32, fill: 'transparent'}, btn);
+
+      const setHov = on => {
+        pill.setAttribute('fill', on ? PRI_FILE : 'rgba(255,255,255,0)');
+        recolorGlyph(gg, on ? INK_PRI : ICON_IDLE, on ? PRI_FILE : BODY_BG);
+        num.setAttribute('fill', on ? INK_PRI : '#d9dce3');
+      };
+      btn.addEventListener('pointerenter', () => {
+        setHov(true);
+        setPreview(bergantiFreeMin !== null ? `${fmtExact(bergantiFreeMin, bergantiFreeTomorrow)} (klik simpan)` : opt.exact, PRI_FILE);
+      });
+      btn.addEventListener('pointerleave', () => { setHov(false); setPreview(''); });
+      btn.addEventListener('focus', () => {
+        setHov(true);
+        setPreview(bergantiFreeMin !== null ? fmtExact(bergantiFreeMin, bergantiFreeTomorrow) : opt.exact, PRI_FILE);
+      });
+      btn.addEventListener('blur', () => { setHov(false); setPreview(''); });
+      btn.addEventListener('click', e => {
+        e.stopPropagation();
+        if (bergantiFreeMin !== null) {
+          saveReminder(fmtExact(bergantiFreeMin, bergantiFreeTomorrow), glyphForMinutes(bergantiFreeMin, bergantiFreeTomorrow));
+        } else {
+          saveReminder(opt.exact, opt.glyph);
+        }
+      });
+      btn.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault(); e.stopPropagation();
+          if (bergantiFreeMin !== null) {
+            saveReminder(fmtExact(bergantiFreeMin, bergantiFreeTomorrow), glyphForMinutes(bergantiFreeMin, bergantiFreeTomorrow));
+          } else {
+            saveReminder(opt.exact, opt.glyph);
+          }
+        } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault(); e.stopPropagation();
+          const dir = e.key === 'ArrowDown' ? 1 : -1;
+          colButtons[(i + dir + 4) % 4].focus();
+        }
+      });
+      colButtons.push(btn);
+    });
+
+    // Jam bebas: roda mouse di atas kolom menggeser 15 menit
+    col.addEventListener('wheel', e => {
+      e.preventDefault(); e.stopPropagation();
+      const step = e.deltaY < 0 ? 15 : -15;
+      if (bergantiFreeMin === null) {
+        bergantiFreeMin = Math.round((NOW_MIN + 45) / 15) * 15;
+        bergantiFreeTomorrow = false;
+      } else {
+        let raw = (bergantiFreeTomorrow ? 1440 : 0) + bergantiFreeMin + step;
+        if (raw < NOW_MIN + 15) raw = NOW_MIN + 15;
+        if (raw > 1440 + 12 * 60) raw = 1440 + 12 * 60;
+        bergantiFreeTomorrow = raw >= 1440;
+        bergantiFreeMin = raw % 1440;
+      }
+      setPreview(fmtExact(bergantiFreeMin, bergantiFreeTomorrow), PRI_FILE);
+      // Sorot slot terdekat di kolom
+      const targetG = glyphForMinutes(bergantiFreeMin, bergantiFreeTomorrow);
+      const hiIdx = TIME_OPTS.findIndex(o => o.glyph === targetG);
+      colButtons.forEach((b, idx) => {
+        const pill = b.querySelector('rect');
+        const txt = b.querySelector('text');
+        const active = idx === hiIdx;
+        pill.setAttribute('fill', active ? 'rgba(182,212,247,0.22)' : 'rgba(255,255,255,0)');
+        txt.setAttribute('fill', active ? PRI_FILE : '#d9dce3');
+      });
+    }, {passive: false});
+  };
+
+  // --- KONSEP 2: SATU TOMBOL ---
+  const buildSatuTrigger = host => {
+    const rRing = 14.5;
+    const circum = 2 * Math.PI * rRing;
+    const btn = el('g', {
+      id: 'satuBtn', class: 'act', role: 'button', tabindex: 0,
+      'aria-label': satuIdx >= 0 ? `Waktu ${TIME_OPTS[satuIdx].full}, klik lagi untuk ganti` : 'Set waktu, klik untuk mengganti pilihan'
+    }, host);
+    el('circle', {class: 'focus-ring', cx: 332, cy: 106, r: 17, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, btn);
+    el('circle', {cx: 332, cy: 106, r: rRing, fill: 'rgba(255,255,255,0.03)', stroke: '#fff', 'stroke-opacity': '0.14', 'stroke-width': 1.6}, btn);
+    el('circle', {
+      id: 'satuRingArc', cx: 332, cy: 106, r: rRing,
+      fill: 'none', stroke: savedLabel && !satuRingActive ? GREEN_HEX : PRI_FILE, 'stroke-width': 2,
+      'stroke-linecap': 'round',
+      'stroke-dasharray': circum.toFixed(2),
+      'stroke-dashoffset': (savedLabel && !satuRingActive ? 0 : circum).toFixed(2),
+      transform: 'rotate(-90 332 106)'
+    }, btn);
+
+    const spin = el('g', {id: 'satuSpin', transform: `rotate(${satuRotAngle.toFixed(1)} 332 106)`}, btn);
+    if (satuIdx >= 0) {
+      const opt = TIME_OPTS[satuIdx];
+      appendGlyph(opt.glyph, spin, {x: 332, y: 106, size: 17, color: satuRingActive ? PRI_FILE : (savedLabel ? GREEN_HEX : ICON_IDLE), cut: BODY_BG});
+    } else if (savedLabel) {
+      appendGlyph(savedGlyph || 'gSejam', spin, {x: 332, y: 106, size: 17, color: GREEN_HEX, cut: BODY_BG});
+    } else {
+      el('use', {href: '#iCalClock', x: 324, y: 98, stroke: ICON_IDLE}, spin);
+    }
+    el('rect', {x: 314, y: 89, width: 36, height: 34, fill: 'transparent'}, btn);
+
+    const stepSatu = dir => {
+      clearTimeout(satuSavedFallbackTimer);
+      if (satuIdx < 0) satuIdx = dir > 0 ? 0 : 3;
+      else satuIdx = (satuIdx + dir + 4) % 4;
+      satuRingActive = true;
+      satuRingStart = performance.now();
+      satuRotGoal += dir * 90;
+      const opt = TIME_OPTS[satuIdx];
+      setPreview(opt.exact, PRI_FILE);
+      buildActive();
+      const nb = $('satuBtn');
+      if (nb) nb.focus();
+      if (reduce.matches) {
+        satuSavedFallbackTimer = setTimeout(() => {
+          if (satuRingActive && idea === 'satu' && satuIdx >= 0) {
+            const o = TIME_OPTS[satuIdx];
+            saveReminder(o.exact, o.glyph);
+          }
+        }, satuRingDur);
+      }
+      kickLoop();
+    };
+
+    btn.addEventListener('pointerenter', () => {
+      if (satuRingActive && satuIdx >= 0) setPreview(TIME_OPTS[satuIdx].exact, PRI_FILE);
+      else if (savedLabel) setPreview(`Diingat ${savedLabel}`, GREEN_HEX);
+      else setPreview('Klik untuk putar', PRI_FILE);
+    });
+    btn.addEventListener('pointerleave', () => {
+      if (!satuRingActive) setPreview('');
+    });
+    btn.addEventListener('click', e => { e.stopPropagation(); stepSatu(1); });
+    btn.addEventListener('wheel', e => { e.preventDefault(); e.stopPropagation(); stepSatu(e.deltaY < 0 ? 1 : -1); }, {passive: false});
+    btn.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); stepSatu(1); }
+      else if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); stepSatu(1); }
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); stepSatu(-1); }
+    });
+  };
+
+  // --- KONSEP 3: TAHAN DAN GESER ---
+  const buildGeserTrigger = host => {
+    const active = geserMode;
+    const stepObj = active && geserStepIdx >= 0 ? GESER_LIST[geserStepIdx] : null;
+    const btn = el('g', {
+      id: 'geserBtn', class: 'act drag-zone', role: 'button', tabindex: 0,
+      'aria-label': active
+        ? (stepObj ? `Pilih ${stepObj.label}, Enter untuk simpan` : 'Posisi batal, geser atau tekan panah')
+        : 'Tahan dan geser naik turun untuk atur waktu'
+    }, host);
+
+    if (active) {
+      el('line', {x1: 332, x2: 332, y1: 20, y2: 128, stroke: PRI_FILE, 'stroke-opacity': '0.28', 'stroke-width': 1.2, 'stroke-dasharray': '2 3', 'pointer-events': 'none'}, host);
+    }
+    el('circle', {class: 'focus-ring', cx: 332, cy: 106, r: 16, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, btn);
+    if (active) {
+      el('circle', {cx: 332, cy: 106, r: 13.5, fill: stepObj ? 'rgba(182,212,247,0.18)' : 'rgba(255,255,255,0.06)', stroke: stepObj ? PRI_FILE : '#9ea3b0', 'stroke-width': 1.5}, btn);
+    } else if (savedLabel) {
+      el('circle', {cx: 332, cy: 106, r: 12.5, fill: 'none', stroke: GREEN_HEX, 'stroke-width': 1.3}, btn);
+    }
+
+    const cg = el('g', {class: 'icon-btn-glyph'}, btn);
+    if (stepObj) {
+      appendGlyph(stepObj.glyph, cg, {x: 332, y: 106, size: 17, color: PRI_FILE, cut: BODY_BG});
+    } else if (active) {
+      el('use', {href: '#iCalClock', x: 324, y: 98, stroke: '#9ea3b0'}, cg);
+    } else if (savedLabel) {
+      appendGlyph(savedGlyph || 'gSejam', cg, {x: 332, y: 106, size: 17, color: GREEN_HEX, cut: BODY_BG});
+    } else {
+      el('use', {href: '#iCalClock', x: 324, y: 98, stroke: ICON_IDLE}, cg);
+    }
+    el('rect', {x: 314, y: 88, width: 36, height: 36, fill: 'transparent'}, btn);
+
+    const updateGeserPreview = () => {
+      if (geserStepIdx < 0) setPreview('Lepas = batal', '#9ea3b0');
+      else setPreview(GESER_LIST[geserStepIdx].label, PRI_FILE);
+    };
+
+    btn.addEventListener('pointerenter', () => {
+      if (!active) setPreview(savedLabel ? `Diingat ${savedLabel}` : 'Tahan & geser', savedLabel ? GREEN_HEX : PRI_FILE);
+    });
+    btn.addEventListener('pointerleave', () => {
+      if (!active) setPreview('');
+    });
+
+    btn.addEventListener('pointerdown', e => {
+      e.preventDefault(); e.stopPropagation();
+      geserMode = true;
+      geserKeyboard = false;
+      geserDragStartY = e.clientY;
+      geserStepIdx = -1;
+      setPreview('Lepas = batal', '#9ea3b0');
+      buildActive();
+    });
+
+    btn.addEventListener('wheel', e => {
+      e.preventDefault(); e.stopPropagation();
+      const dir = e.deltaY < 0 ? 1 : -1;
+      geserMode = true;
+      geserKeyboard = true;
+      if (geserStepIdx < 0) geserStepIdx = 0;
+      else geserStepIdx = Math.max(0, Math.min(GESER_LIST.length - 1, geserStepIdx + dir));
+      updateGeserPreview();
+      buildActive();
+      $('geserBtn')?.focus();
+    }, {passive: false});
+
+    btn.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault(); e.stopPropagation();
+        if (!geserMode) {
+          geserMode = true;
+          geserKeyboard = true;
+          geserStepIdx = 0;
+          updateGeserPreview();
+          buildActive();
+          $('geserBtn')?.focus();
+        } else if (geserStepIdx >= 0) {
+          const picked = GESER_LIST[geserStepIdx];
+          geserMode = false; geserKeyboard = false; geserStepIdx = -1;
+          saveReminder(picked.label, picked.glyph);
+        } else {
+          geserMode = false; geserKeyboard = false; geserStepIdx = -1;
+          setPreview('');
+          buildActive();
+        }
+      } else if (geserMode && (e.key === 'ArrowUp' || e.key === 'ArrowRight')) {
+        e.preventDefault(); e.stopPropagation();
+        geserStepIdx = Math.min(GESER_LIST.length - 1, geserStepIdx + 1);
+        updateGeserPreview();
+        buildActive();
+        $('geserBtn')?.focus();
+      } else if (geserMode && (e.key === 'ArrowDown' || e.key === 'ArrowLeft')) {
+        e.preventDefault(); e.stopPropagation();
+        geserStepIdx = Math.max(0, geserStepIdx - 1);
+        updateGeserPreview();
+        buildActive();
+        $('geserBtn')?.focus();
+      }
+    });
+  };
+
+  // Drag global untuk Tahan dan Geser (tahan terhadap rebuild SVG)
+  addEventListener('pointermove', e => {
+    if (idea === 'geser' && geserDragStartY !== null) {
+      const dy = Math.abs(geserDragStartY - e.clientY); // ke atas atau ke bawah sama
+      // belum bergerak / kembali ke awal = batal
+      const nextIdx = dy < 10 ? -1 : Math.min(GESER_LIST.length - 1, Math.floor((dy - 10) / GESER_PX));
+      if (nextIdx !== geserStepIdx) {
+        geserStepIdx = nextIdx;
+        if (geserStepIdx < 0) setPreview('Lepas = batal', '#9ea3b0');
+        else setPreview(GESER_LIST[geserStepIdx].label, PRI_FILE);
+        buildActive();
+      }
+    } else if (idea === 'tepi' && tepiDragging) {
+      applyTepiFromX(clientToSvgX(e.clientX), false);
+    }
+  });
+
+  addEventListener('pointerup', () => {
+    if (idea === 'geser' && geserDragStartY !== null) {
+      const pickedIdx = geserStepIdx;
+      geserDragStartY = null;
+      geserMode = false;
+      geserStepIdx = -1;
+      if (pickedIdx >= 0) {
+        const picked = GESER_LIST[pickedIdx];
+        saveReminder(picked.label, picked.glyph);
+      } else if (performance.now() - geserLastTap < 400) {
+        geserLastTap = 0;
+        saveTwoHours();
+      } else {
+        geserLastTap = performance.now();
+        setPreview('2x klik = +2 jam', '#9ea3b0');
+        buildActive();
+      }
+    } else if (idea === 'tepi' && tepiDragging) {
+      tepiDragging = false;
+      tepiActive = false;
+      const ev = evalTepiAtX(TEPI_X0 + (TEPI_X1 - TEPI_X0) * tepiRatio);
+      saveReminder(ev.label, ev.glyph);
+    }
+  });
+
+  addEventListener('pointercancel', () => {
+    if (geserDragStartY !== null) {
+      geserDragStartY = null; geserMode = false; geserStepIdx = -1;
+      setPreview(''); buildActive();
+    }
+    if (tepiDragging) {
+      tepiDragging = false; tepiActive = false;
+      setPreview(''); buildActive();
+    }
+  });
+
+  // --- KONSEP 4: GARIS TEPI ---
+  const applyTepiFromX = (svgX, commit = false) => {
+    const ev = evalTepiAtX(svgX);
+    tepiRatio = ev.ratio;
+    tepiPresetIdx = ev.presetIdx;
+    setPreview(ev.label, PRI_FILE);
+    updateTepiVisual(ev);
+    if (commit) saveReminder(ev.label, ev.glyph);
+  };
+
+  const updateTepiVisual = ev => {
+    const bar = $('tepiFillBar');
+    const bead = $('tepiBead');
+    const glow = $('tepiBeadGlow');
+    const miniIcon = $('tepiMiniGlyph');
+    const sl = $('tepiSlider');
+    if (!bar || !bead) return;
+    bar.setAttribute('x2', ev.x.toFixed(1));
+    bead.setAttribute('cx', ev.x.toFixed(1));
+    if (glow) glow.setAttribute('cx', ev.x.toFixed(1));
+    if (miniIcon) {
+      miniIcon.innerHTML = '';
+      appendGlyph(ev.glyph, miniIcon, {x: Math.max(368, Math.min(646, ev.x)), y: 127, size: 12, color: PRI_FILE, cut: BODY_BG});
+    }
+    if (sl) {
+      sl.setAttribute('aria-valuenow', String(Math.round(ev.ratio * 100)));
+      sl.setAttribute('aria-valuetext', ev.label);
+    }
+    TEPI_TICKS.forEach((tk, i) => {
+      const g = $('tepiTickIcon' + i);
+      if (!g) return;
+      const near = i === ev.presetIdx;
+      recolorGlyph(g, near ? PRI_FILE : ICON_IDLE, BODY_BG);
+      g.setAttribute('opacity', near ? '1' : '0.45');
+    });
+  };
+
+  const buildTepiBar = host => {
+    const ev = evalTepiAtX(TEPI_X0 + (TEPI_X1 - TEPI_X0) * tepiRatio);
+    const wrap = el('g', {id: 'tepiWrap'}, host);
+
+    // Garis dasar bercahaya tipis menempel tepat di kontur bawah (y = 142.5, di dalam clip 144)
+    el('line', {x1: TEPI_X0, x2: TEPI_X1, y1: 142.5, y2: 142.5, stroke: '#fff', 'stroke-opacity': '0.18', 'stroke-width': 2}, wrap);
+    el('line', {id: 'tepiFillBar', x1: TEPI_X0, x2: ev.x.toFixed(1), y1: 142.5, y2: 142.5, stroke: savedLabel && !tepiActive ? GREEN_HEX : PRI_FILE, 'stroke-width': 2.5, 'stroke-linecap': 'round'}, wrap);
+
+    // Empat takik kecil berikon tipis di dalam tepi bawah (y=127, jauh di bawah teks y=98)
+    TEPI_TICKS.forEach((tk, i) => {
+      el('line', {x1: tk.x, x2: tk.x, y1: 138, y2: 143, stroke: '#ecece8', 'stroke-opacity': '0.55', 'stroke-width': 1}, wrap);
+      const gi = el('g', {id: 'tepiTickIcon' + i, opacity: i === ev.presetIdx ? '1' : '0.45', 'pointer-events': 'none'}, wrap);
+      appendGlyph(tk.opt.glyph, gi, {x: tk.x, y: 127, size: 13, color: i === ev.presetIdx ? PRI_FILE : ICON_IDLE, cut: BODY_BG});
+    });
+
+    // Ikon mini melayang mengikuti titik hanya saat di antara takik (masih di dalam kontur)
+    el('g', {id: 'tepiMiniGlyph', opacity: tepiActive && ev.presetIdx < 0 ? '1' : '0', 'pointer-events': 'none'}, wrap);
+
+    // Titik bercahaya menempel di garis bawah
+    el('circle', {id: 'tepiBeadGlow', cx: ev.x.toFixed(1), cy: 142, r: 13, fill: 'url(#gBeadGlow)', 'pointer-events': 'none'}, wrap);
+    el('circle', {id: 'tepiBead', cx: ev.x.toFixed(1), cy: 142, r: 4.5, fill: '#f5f1e8', stroke: savedLabel && !tepiActive ? GREEN_HEX : PRI_FILE, 'stroke-width': 1.5, 'pointer-events': 'none'}, wrap);
+
+    // Area geser & fokus keyboard
+    const sl = el('g', {
+      id: 'tepiSlider', class: 'act slider-zone', role: 'slider', tabindex: 0,
+      'aria-label': 'Penggeser waktu di garis tepi bawah',
+      'aria-valuemin': 0, 'aria-valuemax': 100,
+      'aria-valuenow': Math.round(ev.ratio * 100),
+      'aria-valuetext': ev.label
+    }, wrap);
+    el('rect', {class: 'focus-ring', x: TEPI_X0 - 4, y: 116, width: TEPI_X1 - TEPI_X0 + 8, height: 28, rx: 8, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 1.8}, sl);
+    el('rect', {x: TEPI_X0 - 10, y: 114, width: TEPI_X1 - TEPI_X0 + 20, height: 32, fill: 'transparent'}, sl);
+
+    sl.addEventListener('pointerenter', () => {
+      if (!tepiDragging) setPreview(evalTepiAtX(TEPI_X0 + (TEPI_X1 - TEPI_X0) * tepiRatio).label, PRI_FILE);
+    });
+    sl.addEventListener('pointerleave', () => {
+      if (!tepiDragging) setPreview('');
+    });
+    sl.addEventListener('pointerdown', e => {
+      e.preventDefault(); e.stopPropagation();
+      tepiDragging = true;
+      tepiActive = true;
+      applyTepiFromX(clientToSvgX(e.clientX), false);
+      const mg = $('tepiMiniGlyph');
+      if (mg) mg.setAttribute('opacity', tepiPresetIdx < 0 ? '1' : '0');
+    });
+    sl.addEventListener('wheel', e => {
+      e.preventDefault(); e.stopPropagation();
+      const dir = e.deltaY < 0 ? 1 : -1;
+      tepiRatio = Math.max(0, Math.min(1, tepiRatio + dir * 0.06));
+      tepiActive = true;
+      const cur = evalTepiAtX(TEPI_X0 + (TEPI_X1 - TEPI_X0) * tepiRatio);
+      setPreview(cur.label, PRI_FILE);
+      updateTepiVisual(cur);
+      const mg = $('tepiMiniGlyph');
+      if (mg) mg.setAttribute('opacity', cur.presetIdx < 0 ? '1' : '0');
+    }, {passive: false});
+    sl.addEventListener('keydown', e => {
+      if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+        e.preventDefault(); e.stopPropagation();
+        const curIdx = TEPI_TICKS.findIndex(t => (t.x - TEPI_X0) / (TEPI_X1 - TEPI_X0) > tepiRatio + 0.01);
+        const target = curIdx >= 0 ? TEPI_TICKS[curIdx] : TEPI_TICKS[3];
+        tepiActive = true;
+        applyTepiFromX(target.x, false);
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+        e.preventDefault(); e.stopPropagation();
+        const rev = [...TEPI_TICKS].reverse().find(t => (t.x - TEPI_X0) / (TEPI_X1 - TEPI_X0) < tepiRatio - 0.01);
+        const target = rev || TEPI_TICKS[0];
+        tepiActive = true;
+        applyTepiFromX(target.x, false);
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault(); e.stopPropagation();
+        tepiActive = false;
+        const cur = evalTepiAtX(TEPI_X0 + (TEPI_X1 - TEPI_X0) * tepiRatio);
+        saveReminder(cur.label, cur.glyph);
+      }
+    });
+  };
+
+  // --- Paint & rAF loop ---
+  const paint = (now = performance.now()) => {
+    const cfg = getConfig();
+    const g = unflat(X);
+    const k = contourPath(g, cfg);
+
+    $('body').setAttribute('d', k.d + 'Z');
+    $('cp').setAttribute('d', k.d + 'Z');
+    $('line').setAttribute('d', k.d);
+    for (const p of glowP) p.setAttribute('d', k.d);
+    for (const p of innerP) p.setAttribute('d', k.d);
+
+    const sy = g.split > 1 ? k.y1 + g.split : k.y1 + cfg.hTotal / 2;
+    const half = g.split > 1 ? 18 : 30;
+    for (const [id, a, b] of [['gCol', g.ct, g.cb], ['gBody', g.ft, g.fb]]) {
+      const e = $(id);
+      e.setAttribute('y1', sy - half);
+      e.setAttribute('y2', sy + half);
+      e.children[0].setAttribute('stop-color', rgb(a));
+      e.children[1].setAttribute('stop-color', rgb(b));
+    }
+    $('glow').setAttribute('opacity', '0.4');
+    $('inner').setAttribute('opacity', '0.3');
+    $('line').setAttribute('opacity', '0.72');
+
+    const vDeadRow = $('vDeadRow');
+    vDeadRow.style.visibility = cfg.isComb ? 'visible' : 'hidden';
+    vDeadRow.style.pointerEvents = cfg.isComb ? 'auto' : 'none';
+    vDeadRow.setAttribute('transform', `translate(0,${k.y1.toFixed(2)})`);
+    vDeadRow.setAttribute('tabindex', cfg.isComb ? '0' : '-1');
+
+    $('sep').setAttribute('y1', (k.y1 + S_OFF_COMB).toFixed(2));
+    $('sep').setAttribute('y2', (k.y1 + S_OFF_COMB).toFixed(2));
+    $('sep').setAttribute('opacity', cfg.isComb ? '0.14' : '0');
+
+    $('vActive').setAttribute('transform', `translate(0,${(k.y1 + cfg.sOff).toFixed(2)})`);
+
+    // Animasi sub-konsep
+    if (idea === 'berganti' && bergantiOpen) {
+      document.querySelectorAll('.col-slot').forEach((slot, i) => {
+        if (reduce.matches) { slot.setAttribute('opacity', '1'); slot.setAttribute('transform', ''); return; }
+        const dt = Math.max(0, (now - animStart) - i * 32);
+        const t = Math.min(1, dt / 200);
+        const ease = 1 - Math.pow(1 - t, 3);
+        slot.setAttribute('opacity', ease.toFixed(2));
+        slot.setAttribute('transform', `translate(0,${((1 - ease) * 6).toFixed(1)})`);
+      });
+    } else if (idea === 'satu') {
+      const spin = $('satuSpin');
+      if (spin) spin.setAttribute('transform', `rotate(${satuRotAngle.toFixed(1)} 332 106)`);
+      const arc = $('satuRingArc');
+      if (arc && satuRingActive) {
+        const circum = 2 * Math.PI * 14.5;
+        const p = Math.min(1, (now - satuRingStart) / satuRingDur);
+        arc.setAttribute('stroke-dashoffset', (circum * (1 - p)).toFixed(2));
+        if (p >= 1 && satuIdx >= 0) {
+          const o = TIME_OPTS[satuIdx];
+          saveReminder(o.exact, o.glyph);
+        }
+      }
+    } else if (idea === 'tepi' && !reduce.matches) {
+      const glow = $('tepiBeadGlow');
+      if (glow) {
+        const pulse = 0.72 + 0.28 * Math.sin(now * 0.004);
+        glow.setAttribute('opacity', tepiActive ? '1' : pulse.toFixed(2));
+      }
+    }
+  };
+
+  const springStep = (x, v, g, om, dt) => {
+    const ex = Math.exp(-om * dt), y = x - g, c = v + om * y;
+    const nx = g + (y + c * dt) * ex;
+    const nv = (v - om * c * dt) * ex;
+    if (Math.abs(nx - g) < 0.005 && Math.abs(nv) < 0.01) return [g, 0, false];
+    return [nx, nv, true];
+  };
+
+  const tick = now => {
+    const dt = Math.min(0.032, (now - last) / 1000 || 0.016);
+    last = now;
+    const G = flat(goal);
+    let moving = false;
+    for (let i = 0; i < X.length; i++) {
+      const [nx, nv, m] = springStep(X[i], V[i], G[i], 15, dt);
+      X[i] = nx; V[i] = nv;
+      if (m) moving = true;
+    }
+    if (idea === 'berganti' && bergantiOpen && !reduce.matches) {
+      const elapsed = now - animStart;
+      if (elapsed < 340) moving = true;
+    }
+    if (idea === 'satu') {
+      if (Math.abs(satuRotAngle - satuRotGoal) > 0.4) {
+        satuRotAngle += (satuRotGoal - satuRotAngle) * (1 - Math.exp(-16 * dt));
+        moving = true;
+      } else {
+        satuRotAngle = satuRotGoal;
+      }
+      if (satuRingActive && !reduce.matches) moving = true;
+    }
+    if (idea === 'tepi' && !reduce.matches) {
+      if (now - animStart < 900 || tepiActive) moving = true;
+    }
+    paint(now);
+    raf = moving ? requestAnimationFrame(tick) : 0;
+  };
+
+  const kickLoop = () => {
+    if (reduce.matches) {
+      satuRotAngle = satuRotGoal;
+      paint();
+      return;
+    }
+    if (!raf) {
+      last = performance.now();
+      raf = requestAnimationFrame(tick);
+    }
+  };
+
+  const syncTabs = () => {
+    document.querySelectorAll('#ideaTabs [role="tab"]').forEach(b => {
+      b.setAttribute('aria-selected', String(b.dataset.idea === idea));
+    });
+    document.querySelectorAll('#stateTabs [role="tab"]').forEach(b => {
+      b.setAttribute('aria-selected', String(b.dataset.state === mode));
+    });
+    $('tradeoff').innerHTML = INFO[idea];
+  };
+
+  const refresh = (rebuild = true) => {
+    const cfg = getConfig();
+    goal = cfg.look;
+    if (rebuild) buildActive();
+    syncTabs();
+    if (!X || reduce.matches) {
+      X = flat(goal);
+      V = X.map(() => 0);
+      paint();
+      kickLoop(); // pastikan animasi awal selesai sejak halaman dibuka
+      return;
+    }
+    kickLoop();
+  };
+
+  const resetView = () => {
+    clearTimeout(noticeTimer);
+    clearTimeout(satuSavedFallbackTimer);
+    savedLabel = '';
+    savedGlyph = '';
+    previewLabel = '';
+    noticeMsg = '';
+    bergantiOpen = true;
+    bergantiFreeMin = null;
+    bergantiFreeTomorrow = false;
+    satuIdx = -1;
+    satuRingActive = false;
+    satuRotAngle = 0;
+    satuRotGoal = 0;
+    geserMode = false;
+    geserKeyboard = false;
+    geserDragStartY = null;
+    geserStepIdx = -1;
+    tepiDragging = false;
+    tepiActive = false;
+    tepiRatio = (468 - TEPI_X0) / (TEPI_X1 - TEPI_X0);
+    tepiPresetIdx = 1;
+    animStart = performance.now();
+    refresh(true);
+  };
+
+  const wireTabGroup = (selector, onSelect) => {
+    const tabs = [...document.querySelectorAll(selector)];
+    tabs.forEach((btn, idx) => {
+      btn.addEventListener('click', () => onSelect(btn));
+      btn.addEventListener('keydown', e => {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          const next = tabs[(idx + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
+          next.focus();
+          onSelect(next);
+        }
+      });
+    });
+  };
+
+  wireTabGroup('#ideaTabs [role="tab"]', btn => { idea = btn.dataset.idea; resetView(); });
+  wireTabGroup('#stateTabs [role="tab"]', btn => { mode = btn.dataset.state; resetView(); });
+  $('btnReset').addEventListener('click', resetView);
+
+  $('vDeadRow').addEventListener('click', () => flashNotice('Deadline 14.00', '#f87171', 1400));
+  $('vDeadRow').addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flashNotice('Deadline 14.00', '#f87171', 1400); }
+  });
+
+  // Klik di luar kolom pada Kuncup Berganti menutup pilihan ke tiga ikon normal
+  $('stage').addEventListener('click', () => {
+    if (idea === 'berganti' && bergantiOpen) {
+      bergantiOpen = false;
+      bergantiFreeMin = null;
+      previewLabel = '';
+      buildActive();
+      kickLoop();
+    }
+  });
+
+  // Keyboard global: Esc membatalkan mode aktif atau membatalkan konfirmasi "Diingat ..."
+  addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (idea === 'berganti' && bergantiOpen) {
+        bergantiOpen = false;
+        bergantiFreeMin = null;
+        previewLabel = '';
+        buildActive();
+        return;
+      }
+      if (idea === 'satu' && satuRingActive) {
+        clearTimeout(satuSavedFallbackTimer);
+        satuRingActive = false;
+        satuIdx = -1;
+        previewLabel = '';
+        buildActive();
+        return;
+      }
+      if (idea === 'geser' && geserMode) {
+        geserMode = false;
+        geserKeyboard = false;
+        geserDragStartY = null;
+        geserStepIdx = -1;
+        previewLabel = '';
+        buildActive();
+        return;
+      }
+      if (idea === 'tepi' && tepiActive) {
+        tepiActive = false;
+        tepiDragging = false;
+        previewLabel = '';
+        buildActive();
+        return;
+      }
+      cancelSaved();
+    }
+  });
+
+  // Mulai: Kuncup Berganti + Catatan file, animasi selesai lewat rAF sejak muat
+  animStart = performance.now();
+  refresh(true);
+})();
+</script>
+</body>
+</html>

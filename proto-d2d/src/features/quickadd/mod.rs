@@ -32,6 +32,8 @@ const HINT_ALPHA: f32 = 0.75;
 const MAX_PROJECT_PILL_W: f32 = 84.0;
 const MAX_TAG_PILL_W: f32 = 96.0;
 const MAX_DATE_PILL_W: f32 = 96.0;
+/// Date and time in one pill, e.g. "Hari ini · 14.00".
+const MAX_WHEN_PILL_W: f32 = 108.0;
 const MAX_STAR_PILL_W: f32 = 64.0;
 const STAR_ICON_SZ: f32 = 10.0;
 const DEFAULT_FILL: u32 = 0xd9e3ac;
@@ -57,6 +59,7 @@ pub struct QuickAdd {
     note_mode: bool,
     target_id: Option<String>,
     dismissed_date: Option<String>,
+    dismissed_time: Option<String>,
     dismissed_project: Option<String>,
     dismissed_star: bool,
     /// Category chosen from the list: the typed "#..." word and the project id.
@@ -83,6 +86,10 @@ fn clamp_chars(s: &str, max: usize) -> String {
 
 fn date_key(tok: &parse::ParsedTodoDateToken) -> String {
     format!("{}|{}", tok.raw_token.to_lowercase(), tok.due_date)
+}
+
+fn time_key(tok: &parse::ParsedTime) -> String {
+    tok.raw_token.to_lowercase()
 }
 
 /// The "#..." word the one-line draft ends with.
@@ -128,16 +135,13 @@ fn alloc_pill_widths(desired: &[f32], max_total: f32, gap: f32) -> Vec<f32> {
     desired.iter().map(|&w| (w * scale).floor()).collect()
 }
 
-/// Widths within `PILL_AREA`; with `keep_last` the last pill (Fokus) is not shrunk.
-fn fit_pills(desired: &[f32], keep_last: bool) -> Vec<f32> {
-    match desired.split_last() {
-        Some((&last, rest)) if keep_last => {
-            let mut w = alloc_pill_widths(rest, PILL_AREA - last - GAP, GAP);
-            w.push(last);
-            w
-        }
-        _ => alloc_pill_widths(desired, PILL_AREA, GAP),
-    }
+/// Widths within `PILL_AREA`; the pills marked in `keep` are not shrunk.
+fn fit_pills(desired: &[f32], keep: &[bool]) -> Vec<f32> {
+    let pills = || desired.iter().copied().zip(keep.iter().copied());
+    let rest: Vec<f32> = pills().filter(|p| !p.1).map(|p| p.0).collect();
+    let kept: f32 = pills().filter(|p| p.1).map(|p| p.0 + GAP).sum();
+    let mut shrunk = alloc_pill_widths(&rest, PILL_AREA - kept, GAP).into_iter();
+    pills().map(|(w, keep)| if keep { w } else { shrunk.next().unwrap_or(0.0) }).collect()
 }
 
 /// White wash that sets a control apart from an input box of any color.
@@ -277,9 +281,13 @@ impl QuickAdd {
                 .date
                 .as_ref()
                 .is_some_and(|tok| self.dismissed_date.as_deref() == Some(date_key(tok).as_str())),
+            time: raw
+                .time
+                .as_ref()
+                .is_some_and(|tok| self.dismissed_time.as_deref() == Some(time_key(tok).as_str())),
             star: raw.starred && self.dismissed_star,
         };
-        let mut tokens = if !dismiss.project && !dismiss.date && !dismiss.star {
+        let mut tokens = if !dismiss.project && !dismiss.date && !dismiss.time && !dismiss.star {
             raw
         } else {
             parse::parse_line(&line, &titles, &data.today, !self.note_mode, dismiss)
@@ -297,6 +305,10 @@ impl QuickAdd {
         if self.dismissed_date.is_some() && self.dismissed_date != cur_date {
             self.dismissed_date = None;
         }
+        let cur_time = raw.time.as_ref().map(time_key);
+        if self.dismissed_time.is_some() && self.dismissed_time != cur_time {
+            self.dismissed_time = None;
+        }
         let cur_project = raw.project.map(|i| Self::project_key(data, i));
         if self.dismissed_project.is_some() && self.dismissed_project != cur_project {
             self.dismissed_project = None;
@@ -309,6 +321,7 @@ impl QuickAdd {
     fn clear_draft(&mut self) {
         self.draft.clear();
         self.dismissed_date = None;
+        self.dismissed_time = None;
         self.dismissed_project = None;
         self.dismissed_star = false;
         self.picked = None;
@@ -476,13 +489,14 @@ impl Feature for QuickAdd {
                 max_w: MAX_TAG_PILL_W,
             });
         }
-        if let Some(tok) = active.date {
+        let timed = active.time.is_some();
+        if let Some(label) = parse::when_label(active.date.as_ref(), active.time.as_ref()) {
             chips.push(Chip {
                 hit: HIT_DATE,
-                label: tok.label,
+                label,
                 fill: TODO_FILL,
                 icon: None,
-                max_w: MAX_DATE_PILL_W,
+                max_w: if timed { MAX_WHEN_PILL_W } else { MAX_DATE_PILL_W },
             });
         }
         if active.starred {
@@ -495,11 +509,14 @@ impl Feature for QuickAdd {
             });
         }
 
-        // Three chips do not fit in full: Fokus keeps only its star, the date only its word.
+        // Three chips do not fit in full: Fokus keeps only its star, the date only its word
+        // (with a time: word and time, or the time alone when it is for today).
         if chips.len() >= 3 {
             for chip in &mut chips {
                 if chip.hit == HIT_STAR {
                     chip.label.clear();
+                } else if chip.hit == HIT_DATE && timed {
+                    chip.label = chip.label.replace("Hari ini · ", "").replace(" ·", "");
                 } else if chip.hit == HIT_DATE {
                     if let Some(i) = chip.label.find(" ·") {
                         chip.label.truncate(i);
@@ -518,7 +535,12 @@ impl Feature for QuickAdd {
                 desired.push((tw + icon_w + PILL_PAD_X * 2.0).min(chip.max_w));
             }
             let py0 = row + INSET;
-            for (chip, pw) in chips.iter().zip(fit_pills(&desired, active.starred)) {
+            // Fokus and a typed time stay readable; the other pills give way.
+            let keep: Vec<bool> = chips
+                .iter()
+                .map(|c| c.hit == HIT_STAR || (timed && c.hit == HIT_DATE))
+                .collect();
+            for (chip, pw) in chips.iter().zip(fit_pills(&desired, &keep)) {
                 if pw <= 0.0 {
                     continue;
                 }
@@ -562,7 +584,7 @@ impl Feature for QuickAdd {
         let first_line = self.draft.split('\n').next().unwrap_or("");
         let empty = first_line.is_empty() && extra_lines == 0;
         let (display_text, alpha) = if empty {
-            let hint = if self.note_mode { "Tambah catatan… #kategori !" } else { "Tambah tugas… #kategori besok !" };
+            let hint = if self.note_mode { "Tambah catatan… #kategori !" } else { "Tambah tugas… besok jam 14 #kategori !" };
             (hint, HINT_ALPHA)
         } else {
             (first_line, 1.0)
@@ -588,8 +610,13 @@ impl Feature for QuickAdd {
                 None
             }
             HIT_DATE => {
-                if let Some(tok) = self.parse_raw(data).date.as_ref() {
+                // one pill for both, so both go back to being plain text
+                let raw = self.parse_raw(data);
+                if let Some(tok) = raw.date.as_ref() {
                     self.dismissed_date = Some(date_key(tok));
+                }
+                if let Some(tok) = raw.time.as_ref() {
+                    self.dismissed_time = Some(time_key(tok));
                 }
                 None
             }
@@ -675,6 +702,7 @@ impl Feature for QuickAdd {
             // `main` reopens the empty box
             self.editing = true;
             Some(Action::Add(NewTask {
+                time: None,
                 project_id,
                 title,
                 notes,
@@ -697,6 +725,7 @@ impl Feature for QuickAdd {
             // `main` reopens the empty box
             self.editing = true;
             Some(Action::Add(NewTask {
+                time: active.time.map(|tok| tok.hhmm),
                 project_id,
                 title,
                 notes: Some(clamp_chars(&parsed.notes, MAX_NOTES_LEN)).filter(|n| !n.is_empty()),
@@ -778,9 +807,41 @@ mod tests {
 
     #[test]
     fn pills_stay_in_area_and_fokus_keeps_its_width() {
-        let w = fit_pills(&[96.0, 90.0, 50.0], true);
+        let w = fit_pills(&[96.0, 90.0, 50.0], &[false, false, true]);
         assert_eq!(w[2], 50.0);
         assert!(w.iter().sum::<f32>() + 2.0 * GAP <= PILL_AREA);
+    }
+
+    #[test]
+    fn a_timed_pill_is_not_shrunk() {
+        let w = fit_pills(&[84.0, 90.0, 24.0], &[false, true, true]);
+        assert_eq!((w[1], w[2]), (90.0, 24.0));
+        assert!(w.iter().sum::<f32>() + 2.0 * GAP <= PILL_AREA);
+    }
+
+    #[test]
+    fn typed_time_is_sent_dated_and_one_click_drops_date_and_time() {
+        let mut cache = see_core::models::AppCache::default();
+        cache.projects = vec![see_core::models::Project { id: "p1".into(), title: "Kerja".into() }];
+        let mut data = Shared::new(600.0);
+        data.set_data(&cache, "2026-12-20");
+        let mut qa = QuickAdd::default();
+
+        let Some(Action::Add(task)) = qa.draft("Rapat jam 14.30", true, &data) else {
+            panic!("expected Add action");
+        };
+        assert_eq!(task.title, "Rapat");
+        assert_eq!(task.due.as_deref(), Some("2026-12-20"));
+        assert_eq!(task.time.as_deref(), Some("14:30"));
+
+        qa.draft("Rapat besok jam 14", false, &data);
+        qa.click(Hit { owner: 0, kind: HIT_DATE, a: 0, b: 0 }, [0.0; 4], &data);
+        let Some(Action::Add(plain)) = qa.draft("Rapat besok jam 14", true, &data) else {
+            panic!("expected Add action");
+        };
+        assert_eq!(plain.title, "Rapat besok jam 14");
+        assert_eq!(plain.due.as_deref(), Some("2026-12-20"));
+        assert!(plain.time.is_none());
     }
 
     #[test]

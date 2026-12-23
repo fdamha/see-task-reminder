@@ -47,6 +47,8 @@ pub enum TrayCmd {
 pub enum TrayClick {
     Left,
     Menu,
+    /// The notification itself was clicked.
+    Notice,
 }
 
 /// Classify the default tray callback lparam (without NIM_SETVERSION).
@@ -54,6 +56,8 @@ pub fn classify(lparam: isize) -> Option<TrayClick> {
     match (lparam as u32) & 0xFFFF {
         WM_LBUTTONUP => Some(TrayClick::Left),
         WM_RBUTTONUP => Some(TrayClick::Menu),
+        // NIN_BALLOONUSERCLICK (WM_USER + 5)
+        0x0405 => Some(TrayClick::Notice),
         _ => None,
     }
 }

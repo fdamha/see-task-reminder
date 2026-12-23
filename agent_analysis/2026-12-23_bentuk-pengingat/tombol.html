@@ -1,0 +1,1367 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>See: Pembanding Ide Tombol Kantilever Tepi</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:"Poppins","Inter","Segoe UI",system-ui,sans-serif;background:#1b1c20;color:#d4d6de;padding:16px}
+  .wrap{max-width:712px;margin:0 auto}
+  .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+  .controls{display:grid;gap:6px;margin-bottom:12px}
+  .row{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+  .lbl{font-size:12px;font-weight:600;color:#b4b8c2;width:68px;flex-shrink:0}
+  .tablist{display:flex;flex-wrap:wrap;gap:6px;flex:1}
+  .tablist button{
+    font:600 12px/1 inherit;
+    font-family:inherit;
+    min-height:36px;
+    padding:8px 12px;
+    border-radius:10px;
+    border:1px solid #353844;
+    background:#202226;
+    color:#d4d6de;
+    cursor:pointer;
+    transition:background-color .15s,color .15s,border-color .15s;
+  }
+  .tablist button:hover{background:#2e3138;color:#fff}
+  .tablist button:active{background:#3a3e48}
+  .tablist button[aria-selected="true"]{background:#f5f1e8;border-color:#f5f1e8;color:#111214}
+  button:focus-visible,[role="button"]:focus-visible,input:focus-visible{outline:2px solid #f5f1e8;outline-offset:2px}
+  .stage-wrap{position:relative;width:100%;max-width:680px;margin:0 auto;border-radius:8px 0 0 8px;overflow:visible}
+  svg.stage{display:block;width:100%;height:auto;background:#2a2c33;border-radius:8px 0 0 8px;user-select:none;-webkit-user-select:none}
+  .act,.row-act{cursor:pointer}
+  .act:focus{outline:none}
+  .act .focus-ring{opacity:0;pointer-events:none;transition:opacity .1s}
+  .act:focus-visible .focus-ring{opacity:1}
+  .row-act:hover>rect.bg{fill:rgba(255,255,255,.06)}
+  .row-act:active>rect.bg{fill:rgba(255,255,255,.11)}
+  .row-act:focus-visible{outline:2px solid #f5f1e8;outline-offset:-2px}
+  .num{font-variant-numeric:tabular-nums}
+  .ln{fill:none;stroke-linecap:round;stroke-linejoin:round}
+  .icon-btn-glyph{transform-box:fill-box;transform-origin:center;transition:transform .08s ease-out}
+  .act:active .icon-btn-glyph{transform:scale(.92)}
+  .act .node-circle{transition:r .14s ease-out,fill .14s ease-out,stroke .14s ease-out}
+  .act:hover .node-circle{r:14}
+  .act:active .node-circle{r:11}
+  .time-dot{transition:r .14s ease-out,fill .14s ease-out}
+  .custom-time{position:absolute;z-index:15;display:flex;align-items:center;gap:6px;font-family:inherit;width:230px}
+  .custom-time[hidden]{display:none}
+  .custom-time input[type="time"]{
+    height:32px;
+    padding:0 8px;
+    border-radius:8px;
+    border:1px solid rgba(255,255,255,.22);
+    background:#16171a;
+    color:#f5f1e8;
+    font:600 12px/1 inherit;
+    font-variant-numeric:tabular-nums;
+    color-scheme:dark;
+    width:106px;
+    flex-shrink:0;
+  }
+  .custom-time button{
+    height:32px;
+    min-width:44px;
+    padding:0 10px;
+    border-radius:8px;
+    border:0;
+    font:600 11px/1 inherit;
+    cursor:pointer;
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+  }
+  .custom-time .ok{background:#b6d4f7;color:#111214}
+  .custom-time .ok:hover{filter:brightness(.93)}
+  .custom-time .cx{background:#313944;color:#ecece8}
+  .custom-time .cx:hover{background:#3f4856}
+  .tradeoff{margin-top:12px;font-size:13px;line-height:1.55;color:#b4b8c2;min-height:44px}
+  .tradeoff b{color:#ecece8;font-weight:600}
+  @media (prefers-reduced-motion: reduce){
+    *{transition:none!important;animation:none!important}
+  }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <h1 class="sr-only">Pembanding Empat Ide Tombol Kantilever Tepi</h1>
+
+  <div class="controls">
+    <div class="row">
+      <span class="lbl" id="lblIdea">Ide</span>
+      <div class="tablist" role="tablist" aria-labelledby="lblIdea" id="ideaTabs">
+        <button type="button" role="tab" data-idea="pintu" aria-selected="true">Ayunan Pintu</button>
+        <button type="button" role="tab" data-idea="rel" aria-selected="false">Rel Tepi</button>
+        <button type="button" role="tab" data-idea="kuncup" aria-selected="false">Kuncup Kontur</button>
+        <button type="button" role="tab" data-idea="as" aria-selected="false">Garis As</button>
+      </div>
+    </div>
+    <div class="row">
+      <span class="lbl" id="lblState">Keadaan</span>
+      <div class="tablist" role="tablist" aria-labelledby="lblState" id="stateTabs">
+        <button type="button" role="tab" data-state="deadline" aria-selected="true">Deadline</button>
+        <button type="button" role="tab" data-state="file" aria-selected="false">Catatan file</button>
+        <button type="button" role="tab" data-state="gabungan" aria-selected="false">Gabungan</button>
+        <button type="button" role="tab" data-state="waktu" aria-selected="false">Set waktu</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="stage-wrap" id="stageWrap">
+    <svg class="stage" id="stage" viewBox="0 0 680 500" width="680" height="500" role="group" aria-label="Panggung pembanding tombol pengingat">
+      <defs>
+        <clipPath id="clip"><path id="cp"/></clipPath>
+        <linearGradient id="gCol" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="0" y2="1"><stop offset="0"/><stop offset="1"/></linearGradient>
+        <linearGradient id="gBody" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="0" y2="1"><stop offset="0"/><stop offset="1"/></linearGradient>
+        <linearGradient id="gEdge" gradientUnits="userSpaceOnUse" x1="652" x2="680" y1="0" y2="0"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity=".3"/></linearGradient>
+        <mask id="mEdge" maskUnits="userSpaceOnUse" x="0" y="0" width="680" height="500"><rect width="680" height="500" fill="url(#gEdge)"/></mask>
+        <!-- Ikon v3 seragam 16x16 -->
+        <g id="iClock" class="ln" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><path d="M8 4.4V8l2.5 1.5"/></g>
+        <g id="iClip" class="ln" stroke-width="1.45"><path d="M12.6 7.1l-5.3 5.3a3 3 0 01-4.3-4.3l5.5-5.5a2 2 0 012.8 2.8l-5.4 5.4a1 1 0 01-1.4-1.4l4.8-4.8"/></g>
+        <path id="iCheck" class="ln" stroke-width="1.9" d="M2.8 8.3l3.3 3.3 7.1-7.4"/>
+        <g id="iSnooze" class="ln" stroke-width="1.5"><path d="M13.2 8.4a5.2 5.2 0 11-1.7-3.8"/><path d="M11.6 2.2v2.5H9.1"/><path d="M8 5.6V8.4l2.1 1.3"/></g>
+        <g id="iEye" class="ln" stroke-width="1.5"><path d="M1.6 8s2.5-4.4 6.4-4.4S14.4 8 14.4 8s-2.5 4.4-6.4 4.4S1.6 8 1.6 8z"/><circle cx="8" cy="8" r="2"/></g>
+        <g id="iCalClock" class="ln" stroke-width="1.4"><path d="M12.6 7.6V4.4a1.4 1.4 0 00-1.4-1.4H3.4A1.4 1.4 0 002 4.4v7.4a1.4 1.4 0 001.4 1.4H7"/><path d="M2 6.2h10.6M5 1.6v2.2M9.6 1.6v2.2"/><circle cx="11.5" cy="11.5" r="3.1"/><path d="M11.5 10v1.5l1 .7"/></g>
+        <path id="iChevRight" class="ln" stroke-width="1.6" d="M6 3.5L10.5 8 6 12.5"/>
+        <path id="iChevDown" class="ln" stroke-width="1.6" d="M3.5 6L8 10.5 12.5 6"/>
+        <path id="iChevUp" class="ln" stroke-width="1.6" d="M3.5 10L8 5.5 12.5 10"/>
+        <path id="iBack" class="ln" stroke-width="1.6" d="M12 8H4.2M7.6 4.5L4.1 8l3.5 3.5"/>
+      </defs>
+
+      <!-- Bidang kerja tiruan sesuai cantilever-v3.html -->
+      <g pointer-events="none">
+        <rect x="18" y="18" width="600" height="464" rx="8" fill="#22242a" stroke="#323540"/>
+        <path d="M18 46V26a8 8 0 018-8h584a8 8 0 018 8v20z" fill="#1d1f24"/>
+        <g fill="#3a3d49"><circle cx="34" cy="32" r="3.5"/><circle cx="46" cy="32" r="3.5"/><circle cx="58" cy="32" r="3.5"/></g>
+        <text x="76" y="36" font-size="11" fill="#8f93a2">Denah_Lantai2_Rev3.dwg</text>
+        <g stroke="#343743" fill="none">
+          <path d="M42 76h236v196H42zM42 174h236M160 76v196M42 296h168v96H42zM224 296h54v96h-54zM42 420h236"/>
+          <path d="M306 76v376" stroke-dasharray="4 4"/>
+        </g>
+      </g>
+
+      <!-- Cahaya hanya pada kontur bentuk pengingat -->
+      <g mask="url(#mEdge)"><g id="glow" pointer-events="none" fill="none" stroke="url(#gCol)" stroke-linecap="round" stroke-linejoin="round"></g></g>
+
+      <g id="shape">
+        <path id="body" fill="url(#gBody)"/>
+        <g clip-path="url(#clip)">
+          <g id="inner" pointer-events="none" fill="none" stroke="url(#gCol)" stroke-linejoin="round"></g>
+          <path id="line" pointer-events="none" fill="none" stroke="url(#gCol)" stroke-width="3"/>
+
+          <!-- Garis pemisah tipis antara atas dan bawah -->
+          <line id="sep" x1="336" x2="662" y1="124" y2="124" stroke="#fff" stroke-opacity=".14" stroke-width="1"/>
+
+          <!-- Antrean tugas (state Deadline) -->
+          <g id="vQueue" font-size="12" fill="#ecece8">
+            <rect id="qDot1" x="336" y="139" width="6" height="6" rx="2" fill="#f0c873"/><text id="qTxt1" x="352" y="146">Cek RAB struktur</text><text x="662" y="146" font-size="11" fill="#b4b8c2" text-anchor="end">Waduk Sari</text>
+            <rect id="qDot2" x="336" y="162" width="6" height="6" rx="2" fill="#b6d4f7"/><text id="qTxt2" x="352" y="169">Revisi denah toilet</text><text x="662" y="169" font-size="11" fill="#b4b8c2" text-anchor="end">RS TUV</text>
+            <rect id="qDot3" x="336" y="185" width="6" height="6" rx="2" fill="#f0c873"/><text id="qTxt3" x="352" y="192">Rapat koordinasi</text><text x="662" y="192" font-size="11" fill="#b4b8c2" text-anchor="end">Waduk Sari</text>
+            <g id="qAll" class="row-act" role="button" tabindex="0" aria-label="Lihat semua tugas">
+              <rect class="bg" x="328" y="200" width="342" height="32" rx="8" fill="transparent"/>
+              <text id="qAllTxt" x="352" y="220" font-size="12" font-weight="600" fill="#b4b8c2">Lihat semua</text>
+              <use href="#iChevRight" x="646" y="208" stroke="#b4b8c2"/>
+            </g>
+          </g>
+
+          <!-- Baris catatan file terlipat (Gabungan: deadline aktif) -->
+          <g id="vFileRow" class="row-act" role="button" tabindex="0" aria-label="Buka catatan file (1 catatan)">
+            <rect class="bg" x="320" y="128" width="352" height="40" rx="8" fill="transparent"/>
+            <use id="frClip" href="#iClip" x="336" y="140" stroke="#b6d4f7"/>
+            <text id="frNum" class="num" x="358" y="152" font-size="12" font-weight="700" fill="#b6d4f7">1</text>
+            <text id="frName" x="374" y="152" font-size="12" fill="#d9dce3">Denah_Lantai2_Rev3.dwg</text>
+            <use href="#iChevDown" x="646" y="140" stroke="#b6d4f7"/>
+          </g>
+
+          <!-- Baris deadline terlipat (Gabungan: catatan file aktif) -->
+          <g id="vDeadRow" class="row-act" role="button" tabindex="0" aria-label="Kembali ke pengingat deadline">
+            <rect class="bg" x="320" y="5" width="352" height="38" rx="8" fill="transparent"/>
+            <use id="drClock" href="#iClock" x="336" y="16" stroke="#f87171"/>
+            <text id="drTime" class="num" x="358" y="28" font-size="12" font-weight="700" fill="#f87171">14.00</text>
+            <text id="drTitle" x="404" y="28" font-size="12" fill="#d9dce3">Kirim gambar kerja lantai 2</text>
+            <use href="#iChevUp" x="646" y="16" stroke="#f87171"/>
+          </g>
+
+          <!-- Konten aktif (teks + tombol khusus per ide) -->
+          <g id="vActive"></g>
+
+          <!-- Kilatan klik (dipakai Kuncup Kontur / Garis As) -->
+          <g id="vFx" pointer-events="none"></g>
+        </g>
+      </g>
+    </svg>
+
+    <form id="customTimeForm" class="custom-time" hidden aria-label="Atur jam pengingat">
+      <input type="time" id="customTimeInput" value="15:30" aria-label="Pilih jam pengingat">
+      <button type="submit" class="ok">Set</button>
+      <button type="button" class="cx" id="customTimeCancel" aria-label="Batal">Batal</button>
+    </form>
+  </div>
+
+  <p class="tradeoff" id="tradeoff" aria-live="polite"></p>
+</main>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const NS = 'http://www.w3.org/2000/svg';
+  const XR = 680, YC = 250;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+
+  const RED = [239, 68, 68];
+  const BLUE = [182, 212, 247];
+  const GREEN = [158, 201, 127];
+  const CANVAS = [22, 23, 26];
+  const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+  const rgb = c => `rgb(${c.map(v => Math.max(0, Math.min(255, Math.round(v)))).join(',')})`;
+  const esc = s => String(s).replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
+
+  const PRI_DEAD = '#f5f1e8';
+  const PRI_FILE = '#b6d4f7';
+  const INK_PRI = '#111214';
+  const ICON_IDLE = '#ecece8';
+
+  const TRADEOFF = {
+    pintu: '<b>Ayunan Pintu.</b> Untung: punya arti di dunia arsitek, bulat, menempel tepi, dan ruang teks utuh; Set waktu adalah gerak yang sama diperbesar. Rugi: lebar judul berkurang 56px, perlu hitungan sudut, dan sisi kanan harus dijaga tetap sepi.',
+    rel: '<b>Rel Tepi.</b> Untung: paling tenang, paling hemat tinggi, paling mudah dibuat, dan target paling cepat dicapai. Rugi: paling dekat ke bilah alat biasa, keuntungan tepi hilang bila ada monitor kedua di kanan, dan mode waktu cukup tinggi.',
+    kuncup: '<b>Kuncup Kontur.</b> Untung: paling menyatu dengan satu kontur dan paling dekat dengan arah datang kursor. Rugi: mengusik tepi lurus yang sudah diputuskan pemilik; kontur, cahaya, dan area klik dihitung ulang tiap bingkai; mode waktu sangat tinggi.',
+    as: '<b>Garis As.</b> Untung: bentuk paling pendek di gabungan, Set waktu paling bermakna, dan tidak menambah tinggi. Rugi: susunan masih mendatar, jarak waktu tidak berskala, dan simpul 24px kecil di layar beresolusi tinggi sehingga skala DPI wajib benar.'
+  };
+
+  const TIME_OPTS = [
+    {id: '30m', short: '30m', full: '30 menit', isIcon: false},
+    {id: '1j', short: '1j', full: '1 jam lagi', isIcon: false},
+    {id: '16.00', short: '16.00', full: 'Sore 16.00', isIcon: false},
+    {id: 'bsk 9', short: 'bsk 9', full: 'Besok 09.00', isIcon: false},
+    {id: 'other', short: '', full: 'Jam lain', isIcon: true}
+  ];
+
+  // Cahaya tumpuk stroke path terbuka (persis cantilever-v3.html)
+  const makeLayers = (host, R, n, peak, pow) => {
+    let acc = 0;
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const h = R * (1 - i / n), want = peak * Math.pow((i + .5) / n, pow);
+      const a = 1 - (1 - want) / (1 - acc);
+      acc = want;
+      const p = document.createElementNS(NS, 'path');
+      p.setAttribute('stroke-width', (h * 2).toFixed(2));
+      p.setAttribute('stroke-opacity', a.toFixed(4));
+      host.appendChild(p);
+      out.push(p);
+    }
+    return out;
+  };
+  const glowP = makeLayers($('glow'), 30, 24, .62, 2.1);
+  const innerP = makeLayers($('inner'), 18, 14, .55, 1.8);
+
+  const el = (tag, attrs = {}, parent = null) => {
+    const n = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v !== undefined && v !== null) n.setAttribute(k, v);
+    }
+    if (parent) parent.appendChild(n);
+    return n;
+  };
+
+  // Status aplikasi
+  let idea = 'pintu';          // pintu | rel | kuncup | as
+  let mode = 'deadline';       // deadline | file | gabungan | waktu
+  let combActive = 'deadline'; // deadline | file (saat mode === 'gabungan')
+  let timeOpenInComb = false;  // Set waktu dibuka dari gabungan-catatan
+  let customTimeOpen = false;
+  let hoverInfo = null;        // {label, color}
+  let feedbackMsg = '';
+  let feedbackColor = '#ecece8';
+  let feedbackTimer = 0;
+  let doneGreen = false;
+  let doneTimer = 0;
+
+  // Geometri per ide/keadaan sesuai ide-tombol.md
+  const getConfig = () => {
+    const isDead = mode === 'deadline' || (mode === 'gabungan' && combActive === 'deadline');
+    const isTime = mode === 'waktu' || (mode === 'gabungan' && combActive === 'file' && timeOpenInComb);
+    const isComb = mode === 'gabungan';
+    let hSec = 124;
+    if (idea === 'pintu') hSec = isTime ? 184 : (isDead ? 104 : 124);
+    else if (idea === 'rel') hSec = isTime ? 200 : (isDead ? 104 : 116);
+    else if (idea === 'kuncup') hSec = isTime ? 236 : (isDead ? 104 : 144);
+    else if (idea === 'as') hSec = isDead ? 100 : 128;
+
+    let hTotal = hSec;
+    if (mode === 'deadline') hTotal = hSec + 112;
+    else if (isComb) hTotal = isDead ? hSec + 48 : 46 + hSec;
+
+    let split = 0;
+    if (isComb) split = isDead ? (idea === 'as' ? 88 : hSec) : 46;
+    else if (idea === 'as' && isDead) split = 88;
+
+    const baseDead = {
+      w: 368, h: hTotal, r: 18,
+      ft: mix(CANVAS, RED, .05), fb: isComb ? mix(CANVAS, BLUE, .16) : mix(CANVAS, RED, .05),
+      ct: doneGreen ? GREEN : RED, cb: doneGreen ? GREEN : (isComb ? BLUE : RED),
+      line: .68, inner: .18, glow: .4, split
+    };
+    const baseFile = {
+      w: 368, h: hTotal, r: 18,
+      ft: isComb ? mix(CANVAS, RED, .05) : mix(CANVAS, BLUE, .16),
+      fb: mix(CANVAS, BLUE, .16),
+      ct: isComb ? RED : BLUE,
+      cb: BLUE,
+      line: .72, inner: .3, glow: .4, split
+    };
+    return {
+      isDead, isTime, isComb, hSec, hTotal,
+      sOff: (isComb && !isDead) ? 46 : 0,
+      look: isDead ? baseDead : baseFile
+    };
+  };
+
+  // Spring teredam kritis (omega 15) + spring khusus Kuncup Kontur & Rel Tepi
+  const KEYS = ['w','h','r','line','inner','glow','split','ft','fb','ct','cb'];
+  const flat = o => KEYS.flatMap(k => o[k]);
+  const unflat = a => {
+    const o = {}; let i = 0;
+    for (const k of KEYS) o[k] = Array.isArray(a[i]) || k === 'ft' || k === 'fb' || k === 'ct' || k === 'cb' ? a.slice(i, i += 3) : a[i++];
+    return o;
+  };
+
+  let X = null, V = null, goal = null, raf = 0, last = 0;
+  // State animasi khusus
+  let bulgeY = 38, bulgeYv = 0, bulgeGoalY = 38;
+  let bulgeH = 0, bulgeHv = 0, bulgeGoalH = 0;
+  let relMarkerY = 22, relMarkerYv = 0, relMarkerGoalY = 22;
+  let relMarkerH = 20, relMarkerHv = 0, relMarkerGoalH = 20;
+  let relMarkerW = 3, relMarkerWv = 0, relMarkerGoalW = 3;
+  let pintuSweep = 1, pintuSweepGoal = 1; // 0..1
+
+  const contourPath = (g, cfg) => {
+    const y1 = YC - g.h / 2, y2 = YC + g.h / 2, x = XR - g.w;
+    const f = Math.min(14, g.w / 2), c = Math.min(g.r, g.w / 2), n = v => v.toFixed(2);
+    let leftSeg = `L${n(x)} ${n(y2 - g.r)}`;
+    if (idea === 'kuncup' && bulgeH > 0.05) {
+      const cy = y1 + cfg.sOff + bulgeY;
+      const top = Math.max(y1 + g.r, cy - 20);
+      const bot = Math.min(y2 - g.r, cy + 20);
+      const mid = (top + bot) / 2;
+      const b = Math.min(12, bulgeH);
+      const h1 = (mid - top) * 0.55;
+      const h2 = (bot - mid) * 0.55;
+      leftSeg =
+        `L${n(x)} ${n(top)}` +
+        `C${n(x)} ${n(top + h1)} ${n(x - b)} ${n(mid - h1)} ${n(x - b)} ${n(mid)}` +
+        `C${n(x - b)} ${n(mid + h2)} ${n(x)} ${n(bot - h2)} ${n(x)} ${n(bot)}` +
+        `L${n(x)} ${n(y2 - g.r)}`;
+    }
+    const d = `M${XR} ${n(y1 - 14)}A${n(f)} 14 0 0 1 ${n(XR - f)} ${n(y1)}L${n(x + c)} ${n(y1)}A${n(c)} ${n(g.r)} 0 0 0 ${n(x)} ${n(y1 + g.r)}${leftSeg}A${n(c)} ${n(g.r)} 0 0 0 ${n(x + c)} ${n(y2)}L${n(XR - f)} ${n(y2)}A${n(f)} 14 0 0 1 ${XR} ${n(y2 + 14)}`;
+    return {y1, y2, d};
+  };
+
+  // Update teks kanan baris meta (hover/fokus atau umpan balik aksi)
+  const updateMetaRight = () => {
+    const rm = $('metaRight');
+    const dm = $('metaDefault');
+    if (!rm || !dm) return;
+    if (hoverInfo) {
+      dm.setAttribute('opacity', '0');
+      rm.textContent = hoverInfo.label;
+      rm.setAttribute('fill', hoverInfo.color);
+      rm.setAttribute('opacity', '1');
+    } else if (feedbackMsg) {
+      dm.setAttribute('opacity', '0');
+      rm.textContent = feedbackMsg;
+      rm.setAttribute('fill', feedbackColor);
+      rm.setAttribute('opacity', '1');
+    } else {
+      dm.setAttribute('opacity', '1');
+      rm.textContent = '';
+      rm.setAttribute('opacity', '0');
+    }
+  };
+
+  const setHover = (label, color) => {
+    hoverInfo = label ? {label, color} : null;
+    updateMetaRight();
+  };
+
+  const flashFeedback = (msg, color) => {
+    clearTimeout(feedbackTimer);
+    feedbackMsg = msg;
+    feedbackColor = color;
+    updateMetaRight();
+    feedbackTimer = setTimeout(() => {
+      feedbackMsg = '';
+      updateMetaRight();
+    }, 1800);
+  };
+
+  const bindBtn = (node, {label, color, onClick, onEnter, onLeave, onDown, onUp}) => {
+    node.addEventListener('pointerenter', () => {
+      setHover(label, color);
+      if (onEnter) onEnter();
+    });
+    node.addEventListener('pointerleave', () => {
+      setHover(null);
+      if (onLeave) onLeave();
+    });
+    node.addEventListener('pointerdown', () => { if (onDown) onDown(); });
+    node.addEventListener('pointerup', () => { if (onUp) onUp(); });
+    node.addEventListener('pointercancel', () => { if (onUp) onUp(); });
+    node.addEventListener('focus', () => {
+      setHover(label, color);
+      if (onEnter) onEnter();
+    });
+    node.addEventListener('blur', () => {
+      setHover(null);
+      if (onLeave) onLeave();
+      if (onUp) onUp();
+    });
+    node.addEventListener('click', e => {
+      e.stopPropagation();
+      if (onClick) onClick();
+    });
+    node.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (onClick) onClick();
+      }
+    });
+  };
+
+  const triggerTimeOpen = () => {
+    customTimeOpen = false;
+    if (mode === 'gabungan') {
+      combActive = 'file';
+      timeOpenInComb = true;
+    } else {
+      mode = 'waktu';
+    }
+    if (idea === 'pintu' && !reduce.matches) {
+      pintuSweep = 0.25;
+      pintuSweepGoal = 1;
+    }
+    refresh(true);
+  };
+
+  const triggerTimeClose = () => {
+    customTimeOpen = false;
+    if (mode === 'gabungan') {
+      timeOpenInComb = false;
+    } else {
+      mode = 'file';
+    }
+    refresh(true);
+  };
+
+  const triggerOtherTime = () => {
+    customTimeOpen = true;
+    refresh(true);
+    setTimeout(() => $('customTimeInput').focus(), 20);
+  };
+
+  const triggerAction = (msg, color, isDone = false) => {
+    if (isDone && idea === 'pintu') {
+      doneGreen = true;
+      clearTimeout(doneTimer);
+      doneTimer = setTimeout(() => { doneGreen = false; refresh(false); }, 650);
+    }
+    if (idea === 'kuncup' && !reduce.matches) {
+      spawnPulse('kuncup', bulgeY, color);
+    } else if (idea === 'as' && !reduce.matches) {
+      const cfg = getConfig();
+      spawnPulse('as', cfg.isDead ? 88 : 104, color);
+    } else if (idea === 'pintu' && !reduce.matches) {
+      pintuSweep = 0.65;
+      pintuSweepGoal = 1;
+      kickLoop();
+    }
+    flashFeedback(msg, color);
+    if (isDone) refresh(false);
+  };
+
+  const spawnPulse = (kind, yRel, color) => {
+    const fx = $('vFx');
+    const cfg = getConfig();
+    const y1 = YC - (X ? X[1] : cfg.hTotal) / 2;
+    const y = y1 + cfg.sOff + yRel;
+    if (kind === 'kuncup') {
+      const line = el('line', {x1: 312, x2: 340, y1: y, y2: y, stroke: color, 'stroke-width': 3, 'stroke-linecap': 'round', opacity: 0.9}, fx);
+      const t0 = performance.now();
+      const step = now => {
+        const p = Math.min(1, (now - t0) / 220);
+        line.setAttribute('x1', (312 + p * 350).toFixed(1));
+        line.setAttribute('x2', (348 + p * 332).toFixed(1));
+        line.setAttribute('opacity', (1 - p).toFixed(3));
+        if (p < 1) requestAnimationFrame(step); else line.remove();
+      };
+      requestAnimationFrame(step);
+    } else if (kind === 'as') {
+      const line = el('line', {x1: 572, x2: 610, y1: y, y2: y, stroke: color, 'stroke-width': 2.5, 'stroke-linecap': 'round', opacity: 0.95}, fx);
+      const t0 = performance.now();
+      const step = now => {
+        const p = Math.min(1, (now - t0) / 180);
+        line.setAttribute('x1', (572 + p * 108).toFixed(1));
+        line.setAttribute('x2', (600 + p * 80).toFixed(1));
+        line.setAttribute('opacity', (1 - p).toFixed(3));
+        if (p < 1) requestAnimationFrame(step); else line.remove();
+      };
+      requestAnimationFrame(step);
+    }
+  };
+
+  // Helper membuat arc SVG (sudut derajat dari arah kiri -x, searah jarum jam positif ke atas)
+  const arcPt = (cx, cy, r, deg) => {
+    const rad = deg * Math.PI / 180;
+    return [cx - r * Math.cos(rad), cy + r * Math.sin(rad)];
+  };
+  const arcPathD = (cx, cy, r, a1, a2) => {
+    const [x1, y1] = arcPt(cx, cy, r, a1);
+    const [x2, y2] = arcPt(cx, cy, r, a2);
+    return `M${x1.toFixed(2)} ${y1.toFixed(2)} A${r} ${r} 0 0 0 ${x2.toFixed(2)} ${y2.toFixed(2)}`;
+  };
+
+  // Bangun konten vActive sesuai (idea, cfg)
+  const buildActive = cfg => {
+    const host = $('vActive');
+    host.innerHTML = '';
+    hoverInfo = null;
+    const priCol = cfg.isDead ? PRI_DEAD : PRI_FILE;
+    const secCol = cfg.isDead ? '#f87171' : '#b6d4f7';
+
+    // 1. Teks isi
+    if (idea === 'pintu') {
+      if (cfg.isDead) {
+        // Deadline: meta y 42 (ikon jam y 29), judul y 70 (atau 2 baris bila panjang)
+        el('use', {href: '#iClock', x: 336, y: 29, stroke: '#f87171'}, host);
+        el('text', {class: 'num', x: 358, y: 42, 'font-size': 13, 'font-weight': 700, fill: '#f87171'}, host).textContent = '14.00';
+        el('text', {x: 404, y: 42, 'font-size': 12, fill: '#b4b8c2'}, host).textContent = 'RS TUV';
+        const dm = el('text', {id: 'metaDefault', class: 'num', x: 606, y: 42, 'font-size': 12, 'font-weight': 600, fill: '#f87171', 'text-anchor': 'end'}, host);
+        dm.textContent = '';
+        el('text', {id: 'metaRight', x: 606, y: 42, 'font-size': 11, 'font-weight': 600, 'text-anchor': 'end', opacity: 0}, host);
+        const title = el('text', {x: 336, y: 70, 'font-size': 15.5, 'font-weight': 700, fill: '#fff'}, host);
+        title.textContent = 'Kirim gambar kerja lantai 2';
+        // Cek lebar teks; bila melebihi x=606 (270px), turun 2 baris sesuai spesifikasi ide-tombol.md
+        requestAnimationFrame(() => {
+          if (title.isConnected && title.getComputedTextLength() > 268) {
+            title.textContent = '';
+            const t1 = el('tspan', {x: 336, y: 62}, title); t1.textContent = 'Kirim gambar kerja';
+            const t2 = el('tspan', {x: 336, y: 83}, title); t2.textContent = 'lantai 2';
+            const clk = host.querySelector('use[href="#iClock"]');
+            if (clk) clk.setAttribute('y', 21);
+            host.querySelectorAll('text').forEach(t => { if (t.getAttribute('y') === '42') t.setAttribute('y', 34); });
+          }
+        });
+      } else {
+        // Catatan file: meta 38 (klip 26), body 66 & 86, berhenti di x 606 (atau 602 saat waktu agar aman dari busur R=86)
+        const rightX = cfg.isTime ? 598 : 606;
+        el('use', {href: '#iClip', x: 336, y: 26, stroke: '#b6d4f7'}, host);
+        el('text', {x: 358, y: 38, 'font-size': 12.2, 'font-weight': 700, fill: '#fff'}, host).textContent = 'Denah_Lantai2_Rev3.dwg';
+        const dm = el('text', {id: 'metaDefault', x: rightX, y: 38, 'font-size': 11.5, fill: '#b6d4f7', 'text-anchor': 'end'}, host);
+        dm.textContent = 'RS TUV';
+        el('text', {id: 'metaRight', x: rightX, y: 38, 'font-size': 11, 'font-weight': 600, 'text-anchor': 'end', opacity: 0}, host);
+        if (!customTimeOpen) {
+          el('text', {x: 336, y: 66, 'font-size': 12, fill: '#ecece8'}, host).textContent = 'Cek elevasi ramp timur sebelum kirim.';
+          el('text', {x: 336, y: 86, 'font-size': 12, fill: '#ecece8'}, host).textContent = 'Revisi kolom B4 sesuai catatan rapat.';
+        } else {
+          el('text', {x: 336, y: 66, 'font-size': 12, fill: '#ecece8'}, host).textContent = 'Cek elevasi ramp timur sebelum kirim.';
+          el('text', {x: 336, y: 86, 'font-size': 12, fill: '#ecece8'}, host).textContent = 'Revisi kolom B4 sesuai catatan rapat.';
+        }
+      }
+      buildPintuButtons(host, cfg, priCol, secCol);
+    } else if (idea === 'rel') {
+      if (cfg.isDead) {
+        el('use', {href: '#iClock', x: 336, y: 29, stroke: '#f87171'}, host);
+        el('text', {class: 'num', x: 358, y: 42, 'font-size': 13, 'font-weight': 700, fill: '#f87171'}, host).textContent = '14.00';
+        el('text', {x: 404, y: 42, 'font-size': 12, fill: '#b4b8c2'}, host).textContent = 'RS TUV';
+        const dm = el('text', {id: 'metaDefault', class: 'num', x: 628, y: 42, 'font-size': 12, 'font-weight': 600, fill: '#f87171', 'text-anchor': 'end'}, host);
+        dm.textContent = '';
+        el('text', {id: 'metaRight', x: 628, y: 42, 'font-size': 11, 'font-weight': 600, 'text-anchor': 'end', opacity: 0}, host);
+        el('text', {x: 336, y: 70, 'font-size': 16, 'font-weight': 700, fill: '#fff'}, host).textContent = 'Kirim gambar kerja lantai 2';
+      } else {
+        el('use', {href: '#iClip', x: 336, y: 24, stroke: '#b6d4f7'}, host);
+        el('text', {x: 358, y: 36, 'font-size': 12.5, 'font-weight': 700, fill: '#fff'}, host).textContent = 'Denah_Lantai2_Rev3.dwg';
+        const dm = el('text', {id: 'metaDefault', x: 628, y: 36, 'font-size': 12, fill: '#b6d4f7', 'text-anchor': 'end'}, host);
+        dm.textContent = 'RS TUV';
+        el('text', {id: 'metaRight', x: 628, y: 36, 'font-size': 11, 'font-weight': 600, 'text-anchor': 'end', opacity: 0}, host);
+        el('text', {x: 336, y: 64, 'font-size': 12.5, fill: '#ecece8'}, host).textContent = 'Cek elevasi ramp timur sebelum kirim.';
+        el('text', {x: 336, y: 84, 'font-size': 12.5, fill: '#ecece8'}, host).textContent = 'Revisi kolom B4 sesuai catatan rapat.';
+      }
+      buildRelButtons(host, cfg, priCol);
+    } else if (idea === 'kuncup') {
+      if (cfg.isDead) {
+        el('use', {href: '#iClock', x: 360, y: 29, stroke: '#f87171'}, host);
+        el('text', {class: 'num', x: 382, y: 42, 'font-size': 13, 'font-weight': 700, fill: '#f87171'}, host).textContent = '14.00';
+        el('text', {x: 428, y: 42, 'font-size': 12, fill: '#b4b8c2'}, host).textContent = 'RS TUV';
+        const dm = el('text', {id: 'metaDefault', class: 'num', x: 662, y: 42, 'font-size': 12, 'font-weight': 600, fill: '#f87171', 'text-anchor': 'end'}, host);
+        dm.textContent = '';
+        el('text', {id: 'metaRight', x: 662, y: 42, 'font-size': 11, 'font-weight': 600, 'text-anchor': 'end', opacity: 0}, host);
+        el('text', {x: 360, y: 70, 'font-size': 16, 'font-weight': 700, fill: '#fff'}, host).textContent = 'Kirim gambar kerja lantai 2';
+      } else {
+        el('use', {href: '#iClip', x: 360, y: 38, stroke: '#b6d4f7'}, host);
+        el('text', {x: 382, y: 50, 'font-size': 12.5, 'font-weight': 700, fill: '#fff'}, host).textContent = 'Denah_Lantai2_Rev3.dwg';
+        const dm = el('text', {id: 'metaDefault', x: 662, y: 50, 'font-size': 12, fill: '#b6d4f7', 'text-anchor': 'end'}, host);
+        dm.textContent = 'RS TUV';
+        el('text', {id: 'metaRight', x: 662, y: 50, 'font-size': 11, 'font-weight': 600, 'text-anchor': 'end', opacity: 0}, host);
+        el('text', {x: 360, y: 78, 'font-size': 12.5, fill: '#ecece8'}, host).textContent = 'Cek elevasi ramp timur sebelum kirim.';
+        el('text', {x: 360, y: 98, 'font-size': 12.5, fill: '#ecece8'}, host).textContent = 'Revisi kolom B4 sesuai catatan rapat.';
+      }
+      buildKuncupButtons(host, cfg, priCol);
+    } else if (idea === 'as') {
+      if (cfg.isDead) {
+        el('use', {href: '#iClock', x: 336, y: 16, stroke: '#f87171'}, host);
+        el('text', {class: 'num', x: 358, y: 29, 'font-size': 13, 'font-weight': 700, fill: '#f87171'}, host).textContent = '14.00';
+        el('text', {x: 404, y: 29, 'font-size': 12, fill: '#b4b8c2'}, host).textContent = 'RS TUV';
+        const dm = el('text', {id: 'metaDefault', class: 'num', x: 662, y: 29, 'font-size': 12, 'font-weight': 600, fill: '#f87171', 'text-anchor': 'end'}, host);
+        dm.textContent = '';
+        el('text', {id: 'metaRight', x: 662, y: 29, 'font-size': 11, 'font-weight': 600, 'text-anchor': 'end', opacity: 0}, host);
+        el('text', {x: 336, y: 57, 'font-size': 16.5, 'font-weight': 700, fill: '#fff'}, host).textContent = 'Kirim gambar kerja lantai 2';
+      } else {
+        el('use', {href: '#iClip', x: 336, y: 16, stroke: '#b6d4f7'}, host);
+        el('text', {x: 358, y: 28, 'font-size': 13, 'font-weight': 700, fill: '#fff'}, host).textContent = 'Denah_Lantai2_Rev3.dwg';
+        const dm = el('text', {id: 'metaDefault', x: 662, y: 28, 'font-size': 12, fill: '#b6d4f7', 'text-anchor': 'end'}, host);
+        dm.textContent = 'RS TUV';
+        el('text', {id: 'metaRight', x: 662, y: 28, 'font-size': 11, 'font-weight': 600, 'text-anchor': 'end', opacity: 0}, host);
+        el('text', {x: 336, y: 55, 'font-size': 13, fill: '#ecece8'}, host).textContent = 'Cek elevasi ramp timur sebelum kirim.';
+        el('text', {x: 336, y: 75, 'font-size': 13, fill: '#ecece8'}, host).textContent = 'Revisi kolom B4 sesuai catatan rapat.';
+      }
+      buildAsButtons(host, cfg, priCol);
+    }
+
+    updateMetaRight();
+  };
+
+  // --- IDE 1: AYUNAN PINTU ---
+  const buildPintuButtons = (host, cfg, priCol) => {
+    const g = el('g', {id: 'pintuArcGroup'}, host);
+    const isTime = cfg.isTime;
+    const cy = isTime ? 92 : (cfg.isDead ? 52 : 62);
+    const R = isTime ? 86 : (cfg.isDead ? 49 : 58);
+    const arcColor = doneGreen ? '#9ec97f' : 'rgba(255,255,255,0.16)';
+
+    // Busur pintu
+    el('path', {
+      d: arcPathD(680, cy, R, -90, 90) + ' Z',
+      fill: 'rgba(255,255,255,0.05)',
+      stroke: 'none'
+    }, g);
+    el('path', {
+      id: 'pintuArcStroke',
+      d: arcPathD(680, cy, R, -90, 90),
+      fill: 'none',
+      stroke: arcColor,
+      'stroke-width': doneGreen ? 2 : 1
+    }, g);
+    const seg = el('path', {
+      id: 'pintuArcSeg',
+      d: '',
+      fill: 'none',
+      stroke: priCol,
+      'stroke-width': 2.5,
+      'stroke-linecap': 'round',
+      opacity: 0
+    }, g);
+
+    const setSeg = (angle, half) => {
+      if (angle === null) { seg.setAttribute('opacity', '0'); return; }
+      seg.setAttribute('d', arcPathD(680, cy, R, angle - half, angle + half));
+      seg.setAttribute('opacity', '1');
+    };
+
+    if (!isTime) {
+      const btnR = cfg.isDead ? 34 : 40;
+      const hoverR = cfg.isDead ? 36 : 42;
+      const segHalf = cfg.isDead ? 29 : 27;
+      const focusR = cfg.isDead ? 16 : 17;
+      const hitR = cfg.isDead ? 16 : 18;
+      const items = cfg.isDead
+        ? [
+            {a: -58, icon: '#iSnooze', label: 'Nanti', pri: false, color: ICON_IDLE, act: () => triggerAction('Ditunda 30m', ICON_IDLE)},
+            {a: 0, icon: '#iCheck', label: 'Selesai', pri: true, color: priCol, act: () => triggerAction('Selesai', '#9ec97f', true)},
+            {a: 58, icon: '#iEye', label: 'Sudah tahu', pri: false, color: ICON_IDLE, act: () => triggerAction('Sudah tahu', ICON_IDLE)}
+          ]
+        : [
+            {a: -54, icon: '#iSnooze', label: 'Nanti', pri: false, color: ICON_IDLE, act: () => triggerAction('Ditunda 30m', ICON_IDLE)},
+            {a: 0, icon: '#iEye', label: 'Sudah tahu', pri: true, color: priCol, act: () => triggerAction('Sudah tahu', priCol)},
+            {a: 54, icon: '#iCalClock', label: 'Set waktu', pri: false, color: ICON_IDLE, act: triggerTimeOpen}
+          ];
+
+      items.forEach(it => {
+        const [bx, by] = arcPt(680, cy, btnR, it.a);
+        const [ox, oy] = arcPt(680, cy, hoverR, it.a);
+        const btn = el('g', {class: 'act', role: 'button', tabindex: 0, 'aria-label': it.label}, g);
+        el('circle', {class: 'focus-ring', cx: bx.toFixed(1), cy: by.toFixed(1), r: focusR, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, btn);
+        const inner = el('g', {class: 'icon-btn-glyph'}, btn);
+        if (it.pri) {
+          el('circle', {cx: bx.toFixed(1), cy: by.toFixed(1), r: 14, fill: priCol}, inner);
+        }
+        el('use', {href: it.icon, x: (bx - 8).toFixed(1), y: (by - 8).toFixed(1), stroke: it.pri ? INK_PRI : ICON_IDLE}, inner);
+        el('circle', {cx: bx.toFixed(1), cy: by.toFixed(1), r: hitR, fill: 'transparent'}, btn);
+        bindBtn(btn, {
+          label: it.label,
+          color: it.color,
+          onClick: it.act,
+          onEnter: () => {
+            setSeg(it.a, segHalf);
+            inner.setAttribute('transform', `translate(${(ox - bx).toFixed(1)},${(oy - by).toFixed(1)})`);
+          },
+          onLeave: () => {
+            setSeg(null);
+            inner.setAttribute('transform', 'translate(0,0)');
+          }
+        });
+      });
+    } else {
+      const angles = [-72, -36, 0, 36, 72];
+      TIME_OPTS.forEach((opt, i) => {
+        const a = angles[i];
+        const [bx, by] = arcPt(680, cy, 64, a);
+        const [ox, oy] = arcPt(680, cy, 66, a);
+        const btn = el('g', {class: 'act', role: 'button', tabindex: 0, 'aria-label': opt.full}, g);
+        el('circle', {class: 'focus-ring', cx: bx.toFixed(1), cy: by.toFixed(1), r: 17, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, btn);
+        const inner = el('g', {class: 'icon-btn-glyph'}, btn);
+        if (opt.isIcon) {
+          el('use', {href: '#iCalClock', x: (bx - 8).toFixed(1), y: (by - 8).toFixed(1), stroke: ICON_IDLE}, inner);
+        } else {
+          const tx = el('text', {
+            class: 'num',
+            x: bx.toFixed(1), y: (by + 4).toFixed(1),
+            'font-size': 11, 'font-weight': 600, fill: '#ecece8', 'text-anchor': 'middle'
+          }, inner);
+          tx.textContent = opt.short;
+        }
+        el('circle', {cx: bx.toFixed(1), cy: by.toFixed(1), r: 18, fill: 'transparent'}, btn);
+        bindBtn(btn, {
+          label: opt.full,
+          color: PRI_FILE,
+          onClick: () => opt.isIcon ? triggerOtherTime() : triggerAction(opt.full, PRI_FILE),
+          onEnter: () => {
+            setSeg(a, 18);
+            inner.setAttribute('transform', `translate(${(ox - bx).toFixed(1)},${(oy - by).toFixed(1)})`);
+          },
+          onLeave: () => {
+            setSeg(null);
+            inner.setAttribute('transform', 'translate(0,0)');
+          }
+        });
+      });
+
+      // Panah kembali di engsel (664, 92), area 32x32 (x 648..680)
+      const back = el('g', {class: 'act', role: 'button', tabindex: 0, 'aria-label': 'Kembali'}, g);
+      el('circle', {class: 'focus-ring', cx: 664, cy: cy, r: 16, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, back);
+      const bi = el('g', {class: 'icon-btn-glyph'}, back);
+      el('use', {href: '#iBack', x: 656, y: cy - 8, stroke: '#b4b8c2'}, bi);
+      el('rect', {x: 648, y: cy - 16, width: 32, height: 32, fill: 'transparent'}, back);
+      bindBtn(back, {
+        label: 'Kembali',
+        color: ICON_IDLE,
+        onClick: triggerTimeClose
+      });
+    }
+  };
+
+  // --- IDE 2: REL TEPI ---
+  const buildRelButtons = (host, cfg, priCol) => {
+    const isTime = cfg.isTime;
+    const baseY = (isTime || cfg.isDead) ? 20 : 22;
+    relMarkerGoalY = baseY;
+    relMarkerGoalH = 20;
+    relMarkerGoalW = 3;
+    if (reduce.matches) { relMarkerY = relMarkerGoalY; relMarkerH = 20; relMarkerW = 3; }
+
+    // Penanda cahaya 3x20 di x 677..680
+    el('rect', {
+      id: 'relMarker',
+      x: (680 - relMarkerW).toFixed(1),
+      y: (relMarkerY - relMarkerH / 2).toFixed(1),
+      width: relMarkerW.toFixed(1),
+      height: relMarkerH.toFixed(1),
+      rx: 1.5,
+      fill: priCol
+    }, host);
+
+    if (!isTime) {
+      const hitH = cfg.isDead ? 32 : 36;
+      const focusR = cfg.isDead ? 16 : 17;
+      const items = cfg.isDead
+        ? [
+            {y: 20, icon: '#iCheck', label: 'Selesai', pri: true, color: priCol, act: () => triggerAction('Selesai', '#9ec97f', true)},
+            {y: 52, icon: '#iSnooze', label: 'Nanti', pri: false, color: ICON_IDLE, act: () => triggerAction('Ditunda 30m', ICON_IDLE)},
+            {y: 84, icon: '#iEye', label: 'Sudah tahu', pri: false, color: ICON_IDLE, act: () => triggerAction('Sudah tahu', ICON_IDLE)}
+          ]
+        : [
+            {y: 22, icon: '#iEye', label: 'Sudah tahu', pri: true, color: priCol, act: () => triggerAction('Sudah tahu', priCol)},
+            {y: 58, icon: '#iSnooze', label: 'Nanti', pri: false, color: ICON_IDLE, act: () => triggerAction('Ditunda 30m', ICON_IDLE)},
+            {y: 94, icon: '#iCalClock', label: 'Set waktu', pri: false, color: ICON_IDLE, act: triggerTimeOpen}
+          ];
+
+      items.forEach(it => {
+        const btn = el('g', {class: 'act', role: 'button', tabindex: 0, 'aria-label': it.label}, host);
+        el('circle', {class: 'focus-ring', cx: 660, cy: it.y, r: focusR, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, btn);
+        const inner = el('g', {class: 'icon-btn-glyph'}, btn);
+        el('use', {
+          href: it.icon, x: 652, y: it.y - 8,
+          stroke: it.pri ? priCol : ICON_IDLE,
+          'stroke-opacity': it.pri ? 1 : 0.8
+        }, inner);
+        el('rect', {x: 640, y: it.y - hitH / 2, width: 40, height: hitH, fill: 'transparent'}, btn);
+        bindBtn(btn, {
+          label: it.label,
+          color: it.color,
+          onClick: it.act,
+          onEnter: () => { relMarkerGoalY = it.y; relMarkerGoalH = 28; kickLoop(); },
+          onLeave: () => { relMarkerGoalY = baseY; relMarkerGoalH = 20; relMarkerGoalW = 3; kickLoop(); },
+          onDown: () => { relMarkerGoalW = 6; kickLoop(); },
+          onUp: () => { relMarkerGoalW = 3; kickLoop(); }
+        });
+      });
+    } else {
+      const ys = [20, 52, 84, 116, 148, 180];
+      TIME_OPTS.forEach((opt, i) => {
+        const y = ys[i];
+        const btn = el('g', {class: 'act', role: 'button', tabindex: 0, 'aria-label': opt.full}, host);
+        el('circle', {class: 'focus-ring', cx: 659, cy: y, r: 16, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, btn);
+        const inner = el('g', {class: 'icon-btn-glyph'}, btn);
+        if (opt.isIcon) {
+          el('use', {href: '#iCalClock', x: 651, y: y - 8, stroke: ICON_IDLE}, inner);
+        } else {
+          el('text', {
+            class: 'num', x: 658, y: y + 4,
+            'font-size': 11, 'font-weight': 600, fill: '#ecece8', 'text-anchor': 'middle'
+          }, inner).textContent = opt.short;
+        }
+        el('rect', {x: 640, y: y - 16, width: 40, height: 32, fill: 'transparent'}, btn);
+        bindBtn(btn, {
+          label: opt.full,
+          color: PRI_FILE,
+          onClick: () => opt.isIcon ? triggerOtherTime() : triggerAction(opt.full, PRI_FILE),
+          onEnter: () => { relMarkerGoalY = y; relMarkerGoalH = 28; kickLoop(); },
+          onLeave: () => { relMarkerGoalY = 20; relMarkerGoalH = 20; relMarkerGoalW = 3; kickLoop(); },
+          onDown: () => { relMarkerGoalW = 6; kickLoop(); },
+          onUp: () => { relMarkerGoalW = 3; kickLoop(); }
+        });
+      });
+
+      const back = el('g', {class: 'act', role: 'button', tabindex: 0, 'aria-label': 'Kembali'}, host);
+      el('circle', {class: 'focus-ring', cx: 659, cy: 180, r: 16, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, back);
+      const bi = el('g', {class: 'icon-btn-glyph'}, back);
+      el('use', {href: '#iBack', x: 651, y: 172, stroke: '#b4b8c2'}, bi);
+      el('rect', {x: 640, y: 164, width: 40, height: 32, fill: 'transparent'}, back);
+      bindBtn(back, {
+        label: 'Kembali',
+        color: ICON_IDLE,
+        onClick: triggerTimeClose,
+        onEnter: () => { relMarkerGoalY = 180; relMarkerGoalH = 28; kickLoop(); },
+        onLeave: () => { relMarkerGoalY = 20; relMarkerGoalH = 20; relMarkerGoalW = 3; kickLoop(); },
+        onDown: () => { relMarkerGoalW = 6; kickLoop(); },
+        onUp: () => { relMarkerGoalW = 3; kickLoop(); }
+      });
+    }
+  };
+
+  // --- IDE 3: KUNCUP KONTUR ---
+  const buildKuncupButtons = (host, cfg, priCol) => {
+    bulgeGoalH = 0;
+    if (!cfg.isTime) {
+      const hitH = cfg.isDead ? 32 : 34;
+      const focusR = cfg.isDead ? 16 : 17;
+      const items = cfg.isDead
+        ? [
+            {y: 20, icon: '#iCheck', label: 'Selesai', pri: true, color: priCol, act: () => triggerAction('Selesai', '#9ec97f', true)},
+            {y: 52, icon: '#iSnooze', label: 'Nanti', pri: false, color: ICON_IDLE, act: () => triggerAction('Ditunda 30m', ICON_IDLE)},
+            {y: 84, icon: '#iEye', label: 'Sudah tahu', pri: false, color: ICON_IDLE, act: () => triggerAction('Sudah tahu', ICON_IDLE)}
+          ]
+        : [
+            {y: 38, icon: '#iEye', label: 'Sudah tahu', pri: true, color: priCol, act: () => triggerAction('Sudah tahu', priCol)},
+            {y: 72, icon: '#iSnooze', label: 'Nanti', pri: false, color: ICON_IDLE, act: () => triggerAction('Ditunda 30m', ICON_IDLE)},
+            {y: 106, icon: '#iCalClock', label: 'Set waktu', pri: false, color: ICON_IDLE, act: triggerTimeOpen}
+          ];
+
+      items.forEach(it => {
+        const btn = el('g', {class: 'act', role: 'button', tabindex: 0, 'aria-label': it.label}, host);
+        el('circle', {class: 'focus-ring', cx: 332, cy: it.y, r: focusR, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, btn);
+        const inner = el('g', {class: 'icon-btn-glyph'}, btn);
+        el('use', {href: it.icon, x: 324, y: it.y - 8, stroke: it.pri ? priCol : ICON_IDLE}, inner);
+        el('rect', {x: 302, y: it.y - hitH / 2, width: 44, height: hitH, fill: 'transparent'}, btn);
+        bindBtn(btn, {
+          label: it.label,
+          color: it.color,
+          onClick: it.act,
+          onEnter: () => { bulgeGoalY = it.y; bulgeGoalH = 10; kickLoop(); },
+          onLeave: () => { bulgeGoalH = 0; kickLoop(); },
+          onDown: () => { bulgeGoalH = 5; kickLoop(); },
+          onUp: () => { bulgeGoalH = 10; kickLoop(); }
+        });
+      });
+    } else {
+      const ys = [38, 70, 102, 134, 166, 198];
+      const rail = el('g', {id: 'kuncupRail'}, host);
+      let dragging = false;
+      const pickNearest = clientY => {
+        const r = $('stage').getBoundingClientRect();
+        const y1 = YC - (X ? X[1] : cfg.hTotal) / 2;
+        const svgY = (clientY - r.top) * (500 / r.height) - y1 - cfg.sOff;
+        let idx = 0, best = 999;
+        ys.forEach((vy, i) => {
+          const d = Math.abs(svgY - vy);
+          if (d < best) { best = d; idx = i; }
+        });
+        return idx;
+      };
+
+      TIME_OPTS.forEach((opt, i) => {
+        const y = ys[i];
+        const btn = el('g', {class: 'act', role: 'button', tabindex: 0, 'aria-label': opt.full}, rail);
+        el('circle', {class: 'focus-ring', cx: 334, cy: y, r: 16, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, btn);
+        const inner = el('g', {class: 'icon-btn-glyph'}, btn);
+        if (opt.isIcon) {
+          el('use', {href: '#iCalClock', x: 326, y: y - 8, stroke: ICON_IDLE}, inner);
+        } else {
+          el('text', {
+            class: 'num', x: 334, y: y + 4,
+            'font-size': 11, 'font-weight': 600, fill: '#ecece8', 'text-anchor': 'middle'
+          }, inner).textContent = opt.short;
+        }
+        el('rect', {x: 302, y: y - 16, width: 52, height: 32, fill: 'transparent'}, btn);
+        bindBtn(btn, {
+          label: opt.full,
+          color: PRI_FILE,
+          onClick: () => opt.isIcon ? triggerOtherTime() : triggerAction(opt.full, PRI_FILE),
+          onEnter: () => { bulgeGoalY = y; bulgeGoalH = 10; kickLoop(); },
+          onLeave: () => { if (!dragging) { bulgeGoalH = 0; kickLoop(); } },
+          onDown: () => { bulgeGoalH = 5; kickLoop(); },
+          onUp: () => { bulgeGoalH = 10; kickLoop(); }
+        });
+      });
+
+      const back = el('g', {class: 'act', role: 'button', tabindex: 0, 'aria-label': 'Kembali'}, rail);
+      el('circle', {class: 'focus-ring', cx: 334, cy: 198, r: 16, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, back);
+      const bi = el('g', {class: 'icon-btn-glyph'}, back);
+      el('use', {href: '#iBack', x: 326, y: 190, stroke: '#b4b8c2'}, bi);
+      el('rect', {x: 302, y: 182, width: 52, height: 32, fill: 'transparent'}, back);
+      bindBtn(back, {
+        label: 'Kembali',
+        color: ICON_IDLE,
+        onClick: triggerTimeClose,
+        onEnter: () => { bulgeGoalY = 198; bulgeGoalH = 10; kickLoop(); },
+        onLeave: () => { if (!dragging) { bulgeGoalH = 0; kickLoop(); } },
+        onDown: () => { bulgeGoalH = 5; kickLoop(); },
+        onUp: () => { bulgeGoalH = 10; kickLoop(); }
+      });
+
+      // Seret menyusuri tepi kiri (klik biasa tetap berjalan)
+      let startY = 0, moved = false;
+      rail.addEventListener('pointerdown', e => {
+        dragging = true;
+        moved = false;
+        startY = e.clientY;
+      });
+      rail.addEventListener('pointermove', e => {
+        if (!dragging) return;
+        if (!moved && Math.abs(e.clientY - startY) < 5) return;
+        if (!moved) {
+          moved = true;
+          rail.setPointerCapture(e.pointerId);
+        }
+        const idx = pickNearest(e.clientY);
+        bulgeGoalY = ys[idx];
+        bulgeGoalH = 10;
+        setHover(idx === 5 ? 'Kembali' : TIME_OPTS[idx].full, idx === 5 ? ICON_IDLE : PRI_FILE);
+        kickLoop();
+      });
+      rail.addEventListener('pointerup', e => {
+        if (!dragging) return;
+        const wasDrag = moved;
+        dragging = false;
+        moved = false;
+        if (!wasDrag) return;
+        const idx = pickNearest(e.clientY);
+        bulgeGoalH = 0;
+        kickLoop();
+        if (idx === 5) triggerTimeClose();
+        else if (TIME_OPTS[idx].isIcon) triggerOtherTime();
+        else triggerAction(TIME_OPTS[idx].full, PRI_FILE);
+      });
+    }
+  };
+
+  // --- IDE 4: GARIS AS ---
+  const buildAsButtons = (host, cfg, priCol) => {
+    const ay = cfg.isDead ? 88 : 104;
+    const nodeFill = cfg.isDead ? '#201819' : '#26303d';
+
+    // Sumbu dasar x 336..680
+    el('line', {x1: 336, x2: 680, y1: ay, y2: ay, stroke: '#fff', 'stroke-opacity': 0.18, 'stroke-width': 1}, host);
+    const hl = el('line', {id: 'asHl', x1: 336, x2: 336, y1: ay, y2: ay, stroke: priCol, 'stroke-width': 2, opacity: 0}, host);
+
+    if (!cfg.isTime) {
+      const items = cfg.isDead
+        ? [
+            {x: 572, icon: '#iEye', label: 'Sudah tahu', pri: false, color: ICON_IDLE, act: () => triggerAction('Sudah tahu', ICON_IDLE)},
+            {x: 612, icon: '#iSnooze', label: 'Nanti', pri: false, color: ICON_IDLE, act: () => triggerAction('Ditunda 30m', ICON_IDLE)},
+            {x: 652, icon: '#iCheck', label: 'Selesai', pri: true, color: priCol, act: () => triggerAction('Selesai', '#9ec97f', true)}
+          ]
+        : [
+            {x: 572, icon: '#iCalClock', label: 'Set waktu', pri: false, color: ICON_IDLE, act: triggerTimeOpen},
+            {x: 612, icon: '#iSnooze', label: 'Nanti', pri: false, color: ICON_IDLE, act: () => triggerAction('Ditunda 30m', ICON_IDLE)},
+            {x: 652, icon: '#iEye', label: 'Sudah tahu', pri: true, color: priCol, act: () => triggerAction('Sudah tahu', priCol)}
+          ];
+
+      items.forEach(it => {
+        const btn = el('g', {class: 'act', role: 'button', tabindex: 0, 'aria-label': it.label}, host);
+        el('circle', {class: 'focus-ring', cx: it.x, cy: ay, r: 17, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, btn);
+        el('circle', {
+          class: 'node-circle',
+          cx: it.x, cy: ay, r: 12,
+          fill: it.pri ? priCol : nodeFill,
+          stroke: it.pri ? priCol : 'rgba(255,255,255,0.30)',
+          'stroke-width': 1
+        }, btn);
+        const ig = el('g', {transform: `translate(${(it.x - 6.4).toFixed(1)},${(ay - 6.4).toFixed(1)}) scale(0.8)`}, btn);
+        el('use', {href: it.icon, stroke: it.pri ? INK_PRI : ICON_IDLE}, ig);
+        el('rect', {x: it.x - 18, y: ay - 18, width: 36, height: 36, fill: 'transparent'}, btn);
+        bindBtn(btn, {
+          label: it.label,
+          color: it.color,
+          onClick: it.act,
+          onEnter: () => { hl.setAttribute('x1', 336); hl.setAttribute('x2', it.x - 14); hl.setAttribute('opacity', '0.85'); },
+          onLeave: () => { hl.setAttribute('opacity', '0'); }
+        });
+      });
+    } else {
+      // Simpul "sekarang" di x 348 (klik = kembali)
+      const nowBtn = el('g', {class: 'act', role: 'button', tabindex: 0, 'aria-label': 'Kembali'}, host);
+      el('circle', {class: 'focus-ring', cx: 348, cy: ay, r: 17, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, nowBtn);
+      el('circle', {class: 'node-circle', cx: 348, cy: ay, r: 12, fill: nodeFill, stroke: PRI_FILE, 'stroke-width': 1.2}, nowBtn);
+      const ng = el('g', {transform: `translate(${(348 - 6.4).toFixed(1)},${(ay - 6.4).toFixed(1)}) scale(0.8)`}, nowBtn);
+      el('use', {href: '#iCalClock', stroke: PRI_FILE}, ng);
+      el('rect', {x: 330, y: ay - 18, width: 36, height: 36, fill: 'transparent'}, nowBtn);
+      bindBtn(nowBtn, {
+        label: 'Kembali',
+        color: ICON_IDLE,
+        onClick: triggerTimeClose
+      });
+
+      if (!customTimeOpen) {
+        const xs = [408, 466, 524, 582, 640];
+        TIME_OPTS.forEach((opt, i) => {
+          const x = xs[i];
+          const btn = el('g', {class: 'act', role: 'button', tabindex: 0, 'aria-label': opt.full}, host);
+          el('circle', {class: 'focus-ring', cx: x, cy: ay, r: 17, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, btn);
+          const dot = el('circle', {class: 'time-dot', cx: x, cy: ay, r: 4, fill: '#ecece8'}, btn);
+          if (opt.isIcon) {
+            const ig = el('g', {transform: `translate(${x - 6},${ay - 22}) scale(0.75)`}, btn);
+            el('use', {href: '#iCalClock', stroke: '#ecece8'}, ig);
+          } else {
+            el('text', {
+              class: 'num', x: x, y: 94,
+              'font-size': 11, 'font-weight': 600, fill: '#ecece8', 'text-anchor': 'middle'
+            }, btn).textContent = opt.short;
+          }
+          el('rect', {x: x - 28, y: 80, width: 56, height: 36, fill: 'transparent'}, btn);
+          bindBtn(btn, {
+            label: opt.full,
+            color: PRI_FILE,
+            onClick: () => opt.isIcon ? triggerOtherTime() : triggerAction(opt.full, PRI_FILE),
+            onEnter: () => {
+              dot.setAttribute('r', 6);
+              dot.setAttribute('fill', PRI_FILE);
+              hl.setAttribute('x1', 360);
+              hl.setAttribute('x2', x);
+              hl.setAttribute('stroke', PRI_FILE);
+              hl.setAttribute('opacity', '0.95');
+            },
+            onLeave: () => {
+              dot.setAttribute('r', 4);
+              dot.setAttribute('fill', '#ecece8');
+              hl.setAttribute('opacity', '0');
+            }
+          });
+        });
+      }
+    }
+  };
+
+  // Posisikan form "Jam lain" tepat sesuai spesifikasi ide-tombol.md
+  const positionCustomTime = (y1, cfg) => {
+    const f = $('customTimeForm');
+    if (!customTimeOpen || !cfg.isTime) {
+      f.hidden = true;
+      return;
+    }
+    const sw = $('stage').getBoundingClientRect().width || 680;
+    const sc = sw / 680;
+    const pos = {
+      pintu: [336, 120],
+      rel: [336, 112],
+      kuncup: [360, 116],
+      as: [376, 88]
+    }[idea];
+    f.style.left = `${pos[0] * sc}px`;
+    f.style.top = `${(y1 + cfg.sOff + pos[1]) * sc}px`;
+    f.style.width = `${230 * sc}px`;
+    f.hidden = false;
+  };
+
+  const paint = () => {
+    const cfg = getConfig();
+    const g = unflat(X);
+    const k = contourPath(g, cfg);
+
+    $('body').setAttribute('d', k.d + 'Z');
+    $('cp').setAttribute('d', k.d + 'Z');
+    $('line').setAttribute('d', k.d);
+    for (const p of glowP) p.setAttribute('d', k.d);
+    for (const p of innerP) p.setAttribute('d', k.d);
+
+    const sy = g.split > 1 ? k.y1 + g.split : k.y1 + g.h / 2;
+    const half = g.split > 1 ? 18 : 30;
+    for (const [id, a, b] of [['gCol', g.ct, g.cb], ['gBody', g.ft, g.fb]]) {
+      const e = $(id);
+      e.setAttribute('y1', sy - half);
+      e.setAttribute('y2', sy + half);
+      e.children[0].setAttribute('stop-color', rgb(a));
+      e.children[1].setAttribute('stop-color', rgb(b));
+    }
+    $('glow').setAttribute('opacity', Math.max(0, g.glow).toFixed(3));
+    $('inner').setAttribute('opacity', Math.max(0, g.inner).toFixed(3));
+    $('line').setAttribute('opacity', Math.max(0, g.line).toFixed(3));
+
+    // Posisi dan visibilitas sub-view
+    const qShift = cfg.hSec - 124;
+    const vQueue = $('vQueue');
+    const showQueue = mode === 'deadline';
+    vQueue.style.visibility = showQueue ? 'visible' : 'hidden';
+    vQueue.style.pointerEvents = showQueue ? 'auto' : 'none';
+    vQueue.setAttribute('transform', `translate(0,${(k.y1 + qShift).toFixed(2)})`);
+    const qx = idea === 'kuncup' ? 360 : 352;
+    const qdx = idea === 'kuncup' ? 332 : 336;
+    ['qDot1','qDot2','qDot3'].forEach(id => $(id).setAttribute('x', qdx));
+    ['qTxt1','qTxt2','qTxt3','qAllTxt'].forEach(id => $(id).setAttribute('x', qx));
+    $('qAll').setAttribute('tabindex', showQueue ? '0' : '-1');
+
+    const vFileRow = $('vFileRow');
+    const showFileRow = mode === 'gabungan' && combActive === 'deadline';
+    vFileRow.style.visibility = showFileRow ? 'visible' : 'hidden';
+    vFileRow.style.pointerEvents = showFileRow ? 'auto' : 'none';
+    vFileRow.setAttribute('transform', `translate(0,${(k.y1 + qShift).toFixed(2)})`);
+    $('frClip').setAttribute('x', idea === 'kuncup' ? 324 : 336);
+    $('frNum').setAttribute('x', idea === 'kuncup' ? 360 : 358);
+    $('frName').setAttribute('x', idea === 'kuncup' ? 376 : 374);
+    vFileRow.setAttribute('tabindex', showFileRow ? '0' : '-1');
+
+    const vDeadRow = $('vDeadRow');
+    const showDeadRow = mode === 'gabungan' && combActive === 'file';
+    vDeadRow.style.visibility = showDeadRow ? 'visible' : 'hidden';
+    vDeadRow.style.pointerEvents = showDeadRow ? 'auto' : 'none';
+    vDeadRow.setAttribute('transform', `translate(0,${k.y1.toFixed(2)})`);
+    $('drClock').setAttribute('x', idea === 'kuncup' ? 324 : 336);
+    $('drTime').setAttribute('x', idea === 'kuncup' ? 360 : 358);
+    $('drTitle').setAttribute('x', idea === 'kuncup' ? 406 : 404);
+    vDeadRow.setAttribute('tabindex', showDeadRow ? '0' : '-1');
+
+    const vActive = $('vActive');
+    vActive.setAttribute('transform', `translate(0,${(k.y1 + cfg.sOff).toFixed(2)})`);
+
+    // Garis pemisah (hilang di Ide 4 mode deadline karena digantikan sumbu)
+    const showSep = (mode === 'deadline' && idea !== 'as') ||
+                    (mode === 'gabungan' && !(combActive === 'deadline' && idea === 'as'));
+    const sepY = (mode === 'gabungan' && combActive === 'file') ? k.y1 + 46 : k.y1 + cfg.hSec;
+    $('sep').setAttribute('y1', sepY.toFixed(2));
+    $('sep').setAttribute('y2', sepY.toFixed(2));
+    $('sep').setAttribute('opacity', showSep ? '0.14' : '0');
+
+    // Update marker Rel Tepi
+    const mk = $('relMarker');
+    if (mk) {
+      mk.setAttribute('x', (680 - relMarkerW).toFixed(2));
+      mk.setAttribute('y', (relMarkerY - relMarkerH / 2).toFixed(2));
+      mk.setAttribute('width', relMarkerW.toFixed(2));
+      mk.setAttribute('height', relMarkerH.toFixed(2));
+    }
+
+    // Update sapuan Ayunan Pintu
+    const pg = $('pintuArcGroup');
+    if (pg) {
+      const cy = cfg.isTime ? 92 : (cfg.isDead ? 52 : 62);
+      pg.setAttribute('transform', `translate(${(680 * (1 - pintuSweep)).toFixed(2)},${(cy * (1 - pintuSweep)).toFixed(2)}) scale(${pintuSweep.toFixed(3)})`);
+    }
+
+    positionCustomTime(k.y1, cfg);
+  };
+
+  const springStep = (x, v, g, om, dt) => {
+    const ex = Math.exp(-om * dt), y = x - g, c = v + om * y;
+    const nx = g + (y + c * dt) * ex;
+    const nv = (v - om * c * dt) * ex;
+    if (Math.abs(nx - g) < 0.005 && Math.abs(nv) < 0.01) return [g, 0, false];
+    return [nx, nv, true];
+  };
+
+  const tick = now => {
+    const dt = Math.min(0.032, (now - last) / 1000 || 0.016);
+    last = now;
+    const G = flat(goal);
+    let moving = false;
+    for (let i = 0; i < X.length; i++) {
+      const [nx, nv, m] = springStep(X[i], V[i], G[i], 15, dt);
+      X[i] = nx; V[i] = nv;
+      if (m) moving = true;
+    }
+    const [nby, nbvy, mb1] = springStep(bulgeY, bulgeYv, bulgeGoalY, 18, dt);
+    bulgeY = nby; bulgeYv = nbvy;
+    const [nbh, nbvh, mb2] = springStep(bulgeH, bulgeHv, bulgeGoalH, 20, dt);
+    bulgeH = nbh; bulgeHv = nbvh;
+    const [nry, nrvy, mr1] = springStep(relMarkerY, relMarkerYv, relMarkerGoalY, 22, dt);
+    relMarkerY = nry; relMarkerYv = nrvy;
+    const [nrh, nrvh, mr2] = springStep(relMarkerH, relMarkerHv, relMarkerGoalH, 22, dt);
+    relMarkerH = nrh; relMarkerHv = nrvh;
+    const [nrw, nrvw, mr3] = springStep(relMarkerW, relMarkerWv, relMarkerGoalW, 24, dt);
+    relMarkerW = nrw; relMarkerWv = nrvw;
+    if (Math.abs(pintuSweep - pintuSweepGoal) > 0.002) {
+      pintuSweep += (pintuSweepGoal - pintuSweep) * (1 - Math.exp(-16 * dt));
+      moving = true;
+    } else {
+      pintuSweep = pintuSweepGoal;
+    }
+    if (mb1 || mb2 || mr1 || mr2 || mr3) moving = true;
+    paint();
+    raf = moving ? requestAnimationFrame(tick) : 0;
+  };
+
+  const kickLoop = () => {
+    if (reduce.matches) {
+      bulgeY = bulgeGoalY; bulgeH = bulgeGoalH;
+      relMarkerY = relMarkerGoalY; relMarkerH = relMarkerGoalH; relMarkerW = relMarkerGoalW;
+      pintuSweep = pintuSweepGoal;
+      paint();
+      return;
+    }
+    if (!raf) {
+      last = performance.now();
+      raf = requestAnimationFrame(tick);
+    }
+  };
+
+  const syncTabs = () => {
+    document.querySelectorAll('#ideaTabs [role="tab"]').forEach(b => {
+      b.setAttribute('aria-selected', b.dataset.idea === idea);
+    });
+    document.querySelectorAll('#stateTabs [role="tab"]').forEach(b => {
+      b.setAttribute('aria-selected', b.dataset.state === mode);
+    });
+    $('tradeoff').innerHTML = TRADEOFF[idea];
+  };
+
+  const refresh = (rebuild = true) => {
+    const cfg = getConfig();
+    goal = cfg.look;
+    if (rebuild) buildActive(cfg);
+    syncTabs();
+    if (!X || reduce.matches) {
+      X = flat(goal);
+      V = X.map(() => 0);
+      bulgeY = bulgeGoalY; bulgeH = bulgeGoalH;
+      relMarkerY = relMarkerGoalY; relMarkerH = relMarkerGoalH; relMarkerW = relMarkerGoalW;
+      pintuSweep = pintuSweepGoal;
+      paint();
+      return;
+    }
+    kickLoop();
+  };
+
+  // Tab ide & keadaan (dukung klik dan panah kiri/kanan)
+  const wireTabGroup = (selector, onSelect) => {
+    const tabs = [...document.querySelectorAll(selector)];
+    tabs.forEach((btn, idx) => {
+      btn.addEventListener('click', () => onSelect(btn));
+      btn.addEventListener('keydown', e => {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          const next = tabs[(idx + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
+          next.focus();
+          onSelect(next);
+        }
+      });
+    });
+  };
+
+  wireTabGroup('#ideaTabs [role="tab"]', btn => {
+    idea = btn.dataset.idea;
+    customTimeOpen = false;
+    doneGreen = false;
+    feedbackMsg = '';
+    bulgeH = 0; bulgeGoalH = 0;
+    if (idea === 'pintu' && !reduce.matches) { pintuSweep = 0.25; pintuSweepGoal = 1; }
+    else { pintuSweep = 1; pintuSweepGoal = 1; }
+    refresh(true);
+  });
+
+  wireTabGroup('#stateTabs [role="tab"]', btn => {
+    mode = btn.dataset.state;
+    customTimeOpen = false;
+    doneGreen = false;
+    feedbackMsg = '';
+    timeOpenInComb = false;
+    if (mode === 'gabungan') combActive = 'deadline';
+    if (idea === 'pintu' && !reduce.matches) { pintuSweep = 0.25; pintuSweepGoal = 1; }
+    else { pintuSweep = 1; pintuSweepGoal = 1; }
+    refresh(true);
+  });
+
+  // Tukar isi pada Gabungan
+  const swapToFile = () => {
+    if (mode !== 'gabungan') return;
+    combActive = 'file';
+    timeOpenInComb = false;
+    customTimeOpen = false;
+    refresh(true);
+  };
+  const swapToDead = () => {
+    if (mode !== 'gabungan') return;
+    combActive = 'deadline';
+    timeOpenInComb = false;
+    customTimeOpen = false;
+    refresh(true);
+  };
+  $('vFileRow').addEventListener('click', swapToFile);
+  $('vFileRow').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); swapToFile(); } });
+  $('vDeadRow').addEventListener('click', swapToDead);
+  $('vDeadRow').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); swapToDead(); } });
+  $('qAll').addEventListener('click', () => flashFeedback('Daftar semua tugas', '#b4b8c2'));
+  $('qAll').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flashFeedback('Daftar semua tugas', '#b4b8c2'); } });
+
+  // Form "Jam lain"
+  $('customTimeForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const val = ($('customTimeInput').value || '15:30').replace(':', '.');
+    customTimeOpen = false;
+    refresh(true);
+    flashFeedback(`Jam ${val}`, PRI_FILE);
+  });
+  $('customTimeCancel').addEventListener('click', () => {
+    customTimeOpen = false;
+    refresh(true);
+  });
+
+  // Esc untuk kembali
+  addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      if (customTimeOpen) {
+        customTimeOpen = false;
+        refresh(true);
+      } else if (mode === 'waktu' || (mode === 'gabungan' && timeOpenInComb)) {
+        triggerTimeClose();
+      }
+    }
+  });
+  addEventListener('resize', () => { if (X) paint(); });
+
+  // Mulai: Ayunan Pintu + Deadline, langsung terbuka
+  refresh(true);
+})();
+</script>
+</body>
+</html>

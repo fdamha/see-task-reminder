@@ -1,0 +1,94 @@
+<!--
+NAMA: KONTUR
+IDE: Tidak ada kartu. Tepi layar itu sendiri terangkat seperti bukit pada peta kontur.
+     Setiap tugas adalah satu garis kontur yang mengikuti lereng; tugas aktif garis terluar.
+     Makin genting, garis makin rapat (lereng curam). Tugas selesai: garisnya lepas, tepi rata lagi.
+KEKUATAN: selalu menyatu dengan tepi; satu rumus lengkung untuk semua tahap, jadi transisinya mulus.
+KELEMAHAN: ekor lengkung memanjang di tepi; arti garis perlu dipelajari (arahkan kursor untuk nama tugas).
+GRID: sumbu y=190. Kolom isi x=412..656. Lebar(y) = W * 2^-(|y-190|/H)^p.
+-->
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Kontur</title>
+<style>
+:root{color-scheme:light dark}
+body{margin:0;font-family:"Segoe UI",system-ui,sans-serif}
+main{max-width:680px}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+nav button{font:13px "Segoe UI",system-ui,sans-serif;padding:6px 11px;border-radius:8px;border:1px solid #8886;background:transparent;color:CanvasText;cursor:pointer}
+nav button[aria-pressed=true]{background:#111214;color:#fff;border-color:#8889}
+svg.st{display:block;width:100%;border-radius:12px;background:#2a2c33}
+#cap{font-size:14px;line-height:1.5;margin:10px 2px;min-height:42px;color:CanvasText}
+text{fill:#fff;font-family:"Segoe UI",system-ui,sans-serif}
+.m{fill:#a7a9b2;font-size:13px}.b{font-weight:600}
+.c{opacity:0;visibility:hidden;transition:opacity .12s,visibility 0s .12s}
+.c.on{opacity:1;visibility:visible;transition:opacity .26s .2s,visibility 0s .2s}
+.a{cursor:pointer;outline:none}.a rect{transition:fill .15s}.a text{font-size:13px;font-weight:600;text-anchor:middle;pointer-events:none}
+.a.q rect{fill:#111214}.a.q:hover rect,.a.q:focus-visible rect{fill:#2b2d34}.a.q text{fill:#d4d5da}
+.a.p text{fill:#111214}.a.p:hover rect,.a.p:focus-visible rect{fill:#fff}
+@media (prefers-reduced-motion:reduce){.c,.c.on{transition:none}}
+</style></head><body><main>
+<nav id="nav"></nav>
+<svg class="st" viewBox="0 0 680 380" role="img" aria-label="Peragaan pengingat di tepi kanan layar">
+ <rect x="28" y="28" width="592" height="324" rx="8" fill="#343740"/>
+ <g fill="#3e414b"><rect x="28" y="28" width="592" height="26" rx="8"/><rect x="48" y="74" width="92" height="258" rx="4"/></g>
+ <g fill="none" stroke="#4c505c" stroke-width="2"><path d="M172 92H588V316H172ZM172 204H330V316M330 92V160M452 92V204H588M452 250V316"/><path d="M330 160A44 44 0 0 1 374 204" stroke-width="1"/></g>
+ <clipPath id="cp"><path id="cpp"/></clipPath>
+ <path id="body" fill="#111214"/>
+ <g clip-path="url(#cp)">
+  <g id="lines" fill="none"></g>
+  <g class="c" data-s="2">
+   <text x="412" y="139" class="b" style="font-size:15px;fill:#facc15">14.00</text><text x="461" y="139" class="m" data-meta="RS TUV">RS TUV</text>
+   <text x="411" y="169" class="b" style="font-size:25px">Kirim gambar</text><text x="411" y="199" class="b" style="font-size:25px">kerja lantai 2</text>
+   <g data-acts="#facc15" data-y="216"></g>
+  </g>
+  <g class="c a" data-s="3" data-go="2" tabindex="0" role="button" aria-label="Buka lagi pengingat">
+   <rect x="620" y="110" width="60" height="160" fill="transparent"/><text x="674" y="194.5" style="font-size:12px;fill:#facc15;text-anchor:end">14.00</text></g>
+  <g class="c" data-s="4">
+   <text id="num" x="408" y="177" class="b" style="font-size:70px;fill:#fb7185;letter-spacing:-2px">42</text>
+   <text x="496" y="155" class="m" data-meta="14.00 · RS TUV">14.00 · RS TUV</text><text x="496" y="177" class="b" style="font-size:17px;fill:#fb7185">menit lagi</text>
+   <text x="412" y="205" class="b" style="font-size:17px">Kirim gambar kerja lantai 2</text>
+   <g data-acts="#fb7185" data-y="219"></g>
+  </g>
+  <g class="c" data-s="5"><text x="566" y="191" class="b" style="font-size:22px;fill:#4ade80">Tuntas</text><text x="567" y="210" class="m">3 tugas lagi</text></g>
+ </g>
+</svg>
+<p id="cap" aria-live="polite"></p></main>
+<script>
+const $=(s,e=document)=>[...e.querySelectorAll(s)],id=s=>document.getElementById(s),NS='http://www.w3.org/2000/svg',still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+// W lebar, H setengah tinggi, p ketajaman puncak, g jarak garis, i jarak garis pertama, off/o0 garis tugas aktif
+const S={1:{W:28,H:54,p:6,g:5,i:5,off:0,o0:1,sw:2},2:{W:330,H:112,p:4,g:8,i:2,off:0,o0:1,sw:2.5},3:{W:54,H:60,p:4,g:3.5,i:1.5,off:0,o0:1,sw:1.6},
+ 4:{W:330,H:128,p:3,g:4.5,i:2,off:0,o0:1,sw:2.5},5:{W:150,H:78,p:4,g:7,i:2,off:-70,o0:0,sw:2.5},6:{W:28,H:54,p:6,g:5,i:5,off:0,o0:0,sw:2}};
+const CAP={1:'Tenang: tepi hampir rata. Empat garis di dalam notch adalah empat tugas hari ini.',
+2:'Waktunya: tepi layar terangkat dan memberi ruang untuk judul utuh. Garis kuning adalah tugas ini, tiga garis di dalamnya tugas lain; arahkan kursor untuk melihat namanya.',
+3:'Diabaikan: bukit mereda jadi gundukan kecil. Jamnya tetap terbaca mendatar; klik untuk membuka lagi.',
+4:'Mendesak: lereng lebih curam, garis merapat, dan hitung mundur mengambil alih. Di peragaan ini satu menit dipercepat jadi 3 detik.',
+5:'Selesai: garis tugas ini lepas ke luar sebagai riak hijau, lalu tepi kembali rata dengan satu garis lebih sedikit.',
+6:'Tenang lagi: tersisa tiga garis untuk tiga tugas.'};
+const T=[['#c4b5fd',''],['#b6d4f7','Revisi denah toilet · RS TUV'],['#d9e3ac','Rapat koordinasi · Waduk Sari'],['#f0c873','Cek RAB struktur · Waduk Sari']];
+const RIM={1:'#c4b5fd',2:'#facc15',3:'#facc15',4:'#fb7185',5:'#4ade80',6:'#4ade80'};
+const lines=T.map((t,k)=>{const e=document.createElementNS(NS,'path');e.setAttribute('stroke',t[0]);e.setAttribute('fill','none');e.style.transition='stroke .3s';id('lines').append(e);
+ if(k){e.style.pointerEvents='stroke';e.onmouseenter=()=>$('[data-meta]').forEach(m=>m.textContent=t[1]);e.onmouseleave=()=>$('[data-meta]').forEach(m=>m.textContent=m.dataset.meta)}return e});
+// garis tugas aktif digambar di luar klip supaya bisa lepas sebagai riak
+id('body').after(lines[0]);lines[0].style.pointerEvents='none';
+$('[data-acts]').forEach(g=>{const y=+g.dataset.y;[['Selesai',412,92,5,'p'],['Nanti',510,56,3,'q'],['Sudah tahu',572,84,1,'q']].forEach(([t,x,w,go,k])=>
+ g.insertAdjacentHTML('beforeend',`<g class="a ${k}" data-go="${go}" tabindex="0" role="button"><rect x="${x}" y="${y}" width="${w}" height="32" rx="16" fill="${g.dataset.acts}"/><text x="${x+w/2}" y="${y+20.5}">${t}</text></g>`))});
+let st=0,cur={...S[1]},vel={},timers=[],num=42,play=false,t0=performance.now(),last=t0;
+function prof(W,H,p,close){let d='';for(let y=-4;y<=384;y+=4){const w=W*Math.pow(2,-Math.pow(Math.abs(y-190)/H,p));if(!close&&w<1.5)continue;d+=(d?'L':'M')+(680-w).toFixed(2)+' '+y}return d+(close?'L684 384L684 -4Z':'')}
+function draw(){const b=st==4&&!still?3*Math.sin((performance.now()-t0)/420):0,c=cur,W=Math.max(2,c.W+b),d=prof(W,c.H,c.p,1);
+ id('body').setAttribute('d',d);id('cpp').setAttribute('d',d);
+ lines.forEach((e,k)=>{e.setAttribute('d',prof(Math.max(0,W-c.i-k*c.g-(k?0:c.off)),c.H,c.p));e.setAttribute('stroke-width',c.sw);if(!k)e.setAttribute('opacity',Math.max(0,Math.min(1,c.o0)))})}
+function tick(n){const dt=Math.max(0,Math.min(.04,(n-last)/1000)),t=S[st];last=n;
+ for(let q=0;q<4;q++)for(const k in t){const slow=st==5&&(k=='off'||k=='o0'),K=slow?22:150,C=slow?9.4:20;vel[k]=(vel[k]||0)+((t[k]-cur[k])*K-(vel[k]||0)*C)*dt/4;cur[k]+=vel[k]*dt/4}
+ draw();requestAnimationFrame(tick)}
+const later=(f,ms)=>timers.push(setTimeout(f,ms));
+function go(s,keep){timers.forEach(clearTimeout);timers=[];if(!keep)play=false;st=s;
+ $('.c').forEach(e=>e.classList.toggle('on',e.dataset.s==s));lines[0].setAttribute('stroke',RIM[s]);
+ $('#nav button').forEach((b,i)=>b.setAttribute('aria-pressed',play?i==5:i+1==(s==6?1:s)));id('cap').textContent=CAP[s];
+ if(s==4){num=42;id('num').textContent=num;const f=()=>{num=num>10?num-1:42;id('num').textContent=num;later(f,3000)};later(f,3000)}
+ if(s==5)later(()=>go(6,true),2100);
+ if(still){cur={...S[s]};draw()}}
+['1 Tenang','2 Waktunya','3 Diabaikan','4 Mendesak','5 Selesai','Putar semua'].forEach((t,i)=>{const b=document.createElement('button');b.textContent=t;id('nav').append(b);b.onclick=()=>i<5?go(i+1):run()});
+function run(){const step=i=>{play=true;go(i,true);if(i<5)later(()=>step(i+1),i>1?3600:1600)};step(1)}
+$('[data-go]').forEach(e=>{e.onclick=()=>go(+e.dataset.go);e.onkeydown=v=>{if(v.key=='Enter'||v.key==' '){v.preventDefault();e.onclick()}}});
+go(+location.hash[1]||2);cur={...S[st]};draw();if(!still)requestAnimationFrame(tick);
+</script></body></html>

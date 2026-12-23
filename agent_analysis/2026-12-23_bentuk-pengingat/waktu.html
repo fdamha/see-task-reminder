@@ -1,0 +1,1528 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>See: Pembanding Ide Set Waktu (Kuncup Kontur)</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:"Poppins","Inter","Segoe UI",system-ui,sans-serif;background:#1b1c20;color:#d4d6de;padding:16px}
+  .wrap{max-width:712px;margin:0 auto}
+  .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+  .controls{display:grid;gap:6px;margin-bottom:12px}
+  .row{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+  .lbl{font-size:12px;font-weight:600;color:#b4b8c2;width:68px;flex-shrink:0}
+  .tablist{display:flex;flex-wrap:wrap;gap:6px;flex:1}
+  .tablist button,.reset-btn{
+    font:600 12px/1 inherit;
+    font-family:inherit;
+    min-height:36px;
+    padding:8px 12px;
+    border-radius:10px;
+    border:1px solid #353844;
+    background:#202226;
+    color:#d4d6de;
+    cursor:pointer;
+    transition:background-color .15s,color .15s,border-color .15s;
+  }
+  .tablist button:hover,.reset-btn:hover{background:#2e3138;color:#fff}
+  .tablist button:active,.reset-btn:active{background:#3a3e48}
+  .tablist button[aria-selected="true"]{background:#f5f1e8;border-color:#f5f1e8;color:#111214}
+  .reset-btn{margin-left:auto;border-color:#444857;color:#ecece8}
+  button:focus-visible,[role="button"]:focus-visible{outline:2px solid #f5f1e8;outline-offset:2px}
+  .stage-wrap{position:relative;width:100%;max-width:680px;margin:0 auto;border-radius:8px 0 0 8px;overflow:visible}
+  svg.stage{display:block;width:100%;height:auto;background:#2a2c33;border-radius:8px 0 0 8px;user-select:none;-webkit-user-select:none}
+  .act,.row-act{cursor:pointer}
+  .act:focus{outline:none}
+  .act .focus-ring{opacity:0;pointer-events:none;transition:opacity .1s}
+  .act:focus-visible .focus-ring{opacity:1}
+  .row-act:hover>rect.bg{fill:rgba(255,255,255,.06)}
+  .row-act:active>rect.bg{fill:rgba(255,255,255,.11)}
+  .row-act:focus-visible{outline:2px solid #f5f1e8;outline-offset:-2px}
+  .num{font-variant-numeric:tabular-nums}
+  .ln{fill:none;stroke-linecap:round;stroke-linejoin:round}
+  .icon-btn-glyph{transform-box:fill-box;transform-origin:center;transition:transform .08s ease-out}
+  .act:active .icon-btn-glyph{transform:scale(.92)}
+  .tradeoff{margin-top:12px;font-size:13px;line-height:1.55;color:#b4b8c2;min-height:44px}
+  .tradeoff b{color:#ecece8;font-weight:600}
+  .hint{margin-top:6px;font-size:11.5px;color:#8f93a2}
+  @media (prefers-reduced-motion: reduce){
+    *{transition:none!important;animation:none!important}
+  }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <h1 class="sr-only">Pembanding Lima Ide Set Waktu untuk Kuncup Kontur</h1>
+
+  <div class="controls">
+    <div class="row">
+      <span class="lbl" id="lblIdea">Konsep</span>
+      <div class="tablist" role="tablist" aria-labelledby="lblIdea" id="ideaTabs">
+        <button type="button" role="tab" data-idea="mekar" aria-selected="true">Kuncup Mekar</button>
+        <button type="button" role="tab" data-idea="langit" aria-selected="false">Langit Berjalan</button>
+        <button type="button" role="tab" data-idea="belah" aria-selected="false">Jam Dibelah</button>
+        <button type="button" role="tab" data-idea="ritme" aria-selected="false">Ritme Hari</button>
+        <button type="button" role="tab" data-idea="as" aria-selected="false">As Tegak</button>
+      </div>
+    </div>
+    <div class="row">
+      <span class="lbl" id="lblState">Keadaan</span>
+      <div class="tablist" role="tablist" aria-labelledby="lblState" id="stateTabs">
+        <button type="button" role="tab" data-state="file" aria-selected="true">Catatan file</button>
+        <button type="button" role="tab" data-state="gabungan" aria-selected="false">Gabungan</button>
+      </div>
+      <button type="button" class="reset-btn" id="btnReset" aria-label="Ulang ke keadaan Set waktu terbuka">Ulang</button>
+    </div>
+  </div>
+
+  <div class="stage-wrap" id="stageWrap">
+    <svg class="stage" id="stage" viewBox="0 0 680 500" width="680" height="500" role="group" aria-label="Panggung pembanding Set waktu">
+      <defs>
+        <clipPath id="clip"><path id="cp"/></clipPath>
+        <clipPath id="clipTitleNorm"><rect x="380" y="30" width="160" height="28"/></clipPath>
+        <clipPath id="clipTitleAdj"><rect x="380" y="30" width="104" height="28"/></clipPath>
+        <clipPath id="clipSky"><rect x="312" y="122" width="368" height="100"/></clipPath>
+        <clipPath id="clipHorizon"><rect x="312" y="122" width="368" height="54"/></clipPath>
+        <linearGradient id="gCol" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="0" y2="1"><stop offset="0"/><stop offset="1"/></linearGradient>
+        <linearGradient id="gBody" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="0" y2="1"><stop offset="0"/><stop offset="1"/></linearGradient>
+        <linearGradient id="gEdge" gradientUnits="userSpaceOnUse" x1="652" x2="680" y1="0" y2="0"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity=".3"/></linearGradient>
+        <mask id="mEdge" maskUnits="userSpaceOnUse" x="0" y="0" width="680" height="500"><rect width="680" height="500" fill="url(#gEdge)"/></mask>
+        <!-- Gradasi Langit Berjalan -->
+        <linearGradient id="gSky" gradientUnits="userSpaceOnUse" x1="312" x2="680" y1="0" y2="0">
+          <stop offset="0" stop-color="#2c3a4b"/>
+          <stop offset="0.511" stop-color="#26303d"/>
+          <stop offset="0.731" stop-color="#171b22"/>
+          <stop offset="1" stop-color="#2f4052"/>
+        </linearGradient>
+        <linearGradient id="gSkyFade" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="122" y2="138">
+          <stop offset="0" stop-color="#212934" stop-opacity="1"/>
+          <stop offset="1" stop-color="#212934" stop-opacity="0"/>
+        </linearGradient>
+        <!-- Cahaya radial kelopak & matahari -->
+        <radialGradient id="gPetalGlow" cx="50%" cy="50%" r="50%">
+          <stop offset="0.588" stop-color="#b6d4f7" stop-opacity="0.30"/>
+          <stop offset="1" stop-color="#b6d4f7" stop-opacity="0"/>
+        </radialGradient>
+        <radialGradient id="gSkyOrbGlow" cx="50%" cy="50%" r="50%">
+          <stop offset="0" stop-color="#f5f1e8" stop-opacity="0.34"/>
+          <stop offset="1" stop-color="#f5f1e8" stop-opacity="0"/>
+        </radialGradient>
+        <!-- Ikon v3 16x16 -->
+        <g id="iClock" class="ln" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><path d="M8 4.4V8l2.5 1.5"/></g>
+        <g id="iJamBebas" class="ln" stroke-width="1.5"><circle cx="7" cy="8.5" r="5.5"/><path d="M7 5.2v3.3l2.2 1.3"/><path d="M13 1V5M11 3H15"/></g>
+        <g id="iClip" class="ln" stroke-width="1.45"><path d="M12.6 7.1l-5.3 5.3a3 3 0 01-4.3-4.3l5.5-5.5a2 2 0 012.8 2.8l-5.4 5.4a1 1 0 01-1.4-1.4l4.8-4.8"/></g>
+        <path id="iCheck" class="ln" stroke-width="1.9" d="M2.8 8.3l3.3 3.3 7.1-7.4"/>
+        <g id="iSnooze" class="ln" stroke-width="1.5"><path d="M13.2 8.4a5.2 5.2 0 11-1.7-3.8"/><path d="M11.6 2.2v2.5H9.1"/><path d="M8 5.6V8.4l2.1 1.3"/></g>
+        <g id="iEye" class="ln" stroke-width="1.5"><path d="M1.6 8s2.5-4.4 6.4-4.4S14.4 8 14.4 8s-2.5 4.4-6.4 4.4S1.6 8 1.6 8z"/><circle cx="8" cy="8" r="2"/></g>
+        <g id="iCalClock" class="ln" stroke-width="1.4"><path d="M12.6 7.6V4.4a1.4 1.4 0 00-1.4-1.4H3.4A1.4 1.4 0 002 4.4v7.4a1.4 1.4 0 001.4 1.4H7"/><path d="M2 6.2h10.6M5 1.6v2.2M9.6 1.6v2.2"/><circle cx="11.5" cy="11.5" r="3.1"/><path d="M11.5 10v1.5l1 .7"/></g>
+        <path id="iChevUp" class="ln" stroke-width="1.6" d="M3.5 10L8 5.5 12.5 10"/>
+        <path id="iChevLeft" class="ln" stroke-width="1.7" d="M10 3.5L5.5 8 10 12.5"/>
+        <path id="iChevRight" class="ln" stroke-width="1.7" d="M6 3.5L10.5 8 6 12.5"/>
+      </defs>
+
+      <!-- Bidang kerja tiruan -->
+      <g pointer-events="none">
+        <rect x="18" y="18" width="600" height="464" rx="8" fill="#22242a" stroke="#323540"/>
+        <path d="M18 46V26a8 8 0 018-8h584a8 8 0 018 8v20z" fill="#1d1f24"/>
+        <g fill="#3a3d49"><circle cx="34" cy="32" r="3.5"/><circle cx="46" cy="32" r="3.5"/><circle cx="58" cy="32" r="3.5"/></g>
+        <text x="76" y="36" font-size="11" fill="#8f93a2">Denah_Lantai2_Rev3.dwg</text>
+        <g stroke="#343743" fill="none">
+          <path d="M42 76h236v196H42zM42 174h236M160 76v196M42 296h168v96H42zM224 296h54v96h-54zM42 420h236"/>
+          <path d="M306 76v376" stroke-dasharray="4 4"/>
+        </g>
+      </g>
+
+      <!-- Pesan saat pengingat ditutup lewat Esc -->
+      <g id="closedNotice" visibility="hidden">
+        <rect x="406" y="218" width="236" height="64" rx="12" fill="#1e2026" stroke="#3a3d49"/>
+        <text x="524" y="246" text-anchor="middle" font-size="12.5" font-weight="600" fill="#ecece8">Pengingat ditutup</text>
+        <text x="524" y="266" text-anchor="middle" font-size="11" fill="#9ea3b0">Klik Ulang atau tekan Enter</text>
+      </g>
+
+      <!-- Cahaya hanya pada kontur bentuk pengingat -->
+      <g mask="url(#mEdge)"><g id="glow" pointer-events="none" fill="none" stroke="url(#gCol)" stroke-linecap="round" stroke-linejoin="round"></g></g>
+
+      <g id="shape">
+        <path id="body" fill="url(#gBody)"/>
+        <g clip-path="url(#clip)">
+          <g id="inner" pointer-events="none" fill="none" stroke="url(#gCol)" stroke-linejoin="round"></g>
+          <path id="line" pointer-events="none" fill="none" stroke="url(#gCol)" stroke-width="3"/>
+
+          <!-- Garis pemisah tipis antara baris deadline dan catatan file (Gabungan) -->
+          <line id="sep" x1="336" x2="662" y1="201" y2="201" stroke="#fff" stroke-opacity=".14" stroke-width="1"/>
+
+          <!-- Baris deadline terlipat (Gabungan: merah di atas) -->
+          <g id="vDeadRow" class="row-act" role="button" tabindex="0" aria-label="Pengingat deadline 14.00 Kirim gambar kerja lantai 2">
+            <rect class="bg" x="320" y="5" width="352" height="38" rx="8" fill="transparent"/>
+            <use id="drClock" href="#iClock" x="324" y="16" stroke="#f87171"/>
+            <text id="drTime" class="num" x="360" y="28" font-size="12" font-weight="700" fill="#f87171">14.00</text>
+            <text id="drTitle" x="406" y="28" font-size="12" fill="#d9dce3">Kirim gambar kerja lantai 2</text>
+            <use href="#iChevUp" x="646" y="16" stroke="#f87171"/>
+          </g>
+
+          <!-- Isi catatan file + kontrol + area waktu dalam kontur -->
+          <g id="vActive"></g>
+
+          <!-- Kilatan klik -->
+          <g id="vFx" pointer-events="none"></g>
+        </g>
+
+        <!-- Kelopak Kuncup Mekar di luar kontur kiri -->
+        <g id="vPetals"></g>
+      </g>
+    </svg>
+  </div>
+
+  <p class="tradeoff" id="tradeoff" aria-live="polite"></p>
+  <p class="hint">Contoh sekarang: 14.10. Klik ikon kalender untuk tutup/buka Set waktu, panah untuk pindah pilihan, ketik angka untuk jam bebas, Esc mundur satu langkah.</p>
+</main>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const NS = 'http://www.w3.org/2000/svg';
+  const XR = 680;
+  const NOW_MIN = 14 * 60 + 10; // 14.10
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+
+  const RED = [239, 68, 68];
+  const BLUE = [182, 212, 247];
+  const GREEN = [158, 201, 127];
+  const CANVAS = [22, 23, 26];
+  const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+  const rgb = c => `rgb(${c.map(v => Math.max(0, Math.min(255, Math.round(v)))).join(',')})`;
+
+  const PRI_FILE = '#b6d4f7';
+  const INK_PRI = '#111214';
+  const ICON_IDLE = '#ecece8';
+  const BODY_BG = '#26303d';
+
+  // Satu kalimat untung-rugi per konsep (sesuai ide-waktu.md)
+  const TRADEOFF = {
+    mekar: '<b>Kuncup Mekar.</b> Untung: lanjutan langsung dari Kuncup Kontur, sekali klik langsung penuh gambar, catatan tidak tersentuh, dan jarak kursor pendek. Rugi: menutup sekitar 90px layar kerja selama memilih, kelopak teratas di gabungan sejajar baris merah, dan jendela asli perlu melebar 105px.',
+    langit: '<b>Langit Berjalan.</b> Untung: paling berkesan, paling sedikit terbaca sebagai tombol, dan batas besok langsung terlihat karena ada malam di antaranya. Rugi: perlu pengaturan warna yang hati-hati agar tetap tenang, menambah tinggi 60px, dan kontras langit harus dicek.',
+    belah: '<b>Jam Dibelah.</b> Untung: lama waktu terlihat langsung pada satu bidang besar yang kuat dan sederhana. Rugi: menambah tinggi 86px, dan belahan kiri baru jelas artinya sesudah hover dengan bantuan angka 1.',
+    ritme: '<b>Ritme Hari.</b> Untung: paling manusiawi, hanya menambah tinggi 20px, dan memakai ulang bahasa kuncup sebagai tanda akan ditekan. Rugi: arti gambarnya perlu dipelajari sekali, dan bila jam pulang diganti maka angkanya ikut berubah.',
+    as: '<b>As Tegak.</b> Untung: jam terbaca seperti tabel, area klik paling besar, dan tampil tenang. Rugi: paling tinggi (+116px), kanan bawah kosong, dan paling banyak memuat angka.'
+  };
+
+  const fmtMin = m => {
+    const mm = ((m % 1440) + 1440) % 1440;
+    const h = Math.floor(mm / 60), mi = mm % 60;
+    return `${String(h).padStart(2, '0')}.${String(mi).padStart(2, '0')}`;
+  };
+
+  // Hitung empat pilihan waktu dari NOW_MIN (14.10) sesuai aturan ide-waktu.md
+  const makeTimeOpts = () => {
+    const m30 = NOW_MIN + 30;
+    const m60 = NOW_MIN + 60;
+    const m16 = 16 * 60;
+    const m9 = 9 * 60;
+    const useFallback13 = (m16 <= NOW_MIN) || (m16 - m30 < 10) || (m16 - m60 < 10);
+
+    const base = [
+      {
+        id: '30m', num: '30', exact: fmtMin(m30), full: `30 menit lagi (${fmtMin(m30)})`,
+        glyph: 'gSetengah', ritmeGlyph: 'gKopi', minutes: m30, tomorrow: m30 >= 1440
+      },
+      {
+        id: '1j', num: '1', exact: fmtMin(m60), full: `1 jam lagi (${fmtMin(m60)})`,
+        glyph: 'gSejam', ritmeGlyph: 'gPasir', minutes: m60, tomorrow: m60 >= 1440
+      }
+    ];
+    if (!useFallback13) {
+      base.push(
+        {
+          id: '16', num: '16', exact: '16.00', full: 'Sore 16.00',
+          glyph: 'gSore', ritmeGlyph: 'gPulang', minutes: m16, tomorrow: false
+        },
+        {
+          id: '9', num: '9', exact: 'bsk 09.00', tableExact: '09.00', full: 'Besok 09.00',
+          glyph: 'gBesok', ritmeGlyph: 'gBesok', minutes: m9, tomorrow: true
+        }
+      );
+    } else {
+      base.push(
+        {
+          id: '9', num: '9', exact: 'bsk 09.00', tableExact: '09.00', full: 'Besok 09.00',
+          glyph: 'gBesok', ritmeGlyph: 'gBesok', minutes: m9, tomorrow: true
+        },
+        {
+          id: '13', num: '13', exact: 'bsk 13.00', tableExact: '13.00', full: 'Besok 13.00',
+          glyph: 'gBesok13', ritmeGlyph: 'gBesok13', minutes: 13 * 60, tomorrow: true
+        }
+      );
+    }
+    return base;
+  };
+
+  const TIME_OPTS = makeTimeOpts();
+
+  const el = (tag, attrs = {}, parent = null) => {
+    const n = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v !== undefined && v !== null) n.setAttribute(k, v);
+    }
+    if (parent) parent.appendChild(n);
+    return n;
+  };
+
+  // Gambar ikon waktu 24x24 persis spesifikasi ide-waktu.md
+  const appendGlyph = (kind, parent, {x = 0, y = 0, size = 24, color = ICON_IDLE, cut = BODY_BG, strokeScale = 1} = {}) => {
+    const sc = size / 24;
+    const sw = (1.5 / strokeScale).toFixed(2);
+    const swHand = (1.8 / strokeScale).toFixed(2);
+    const g = el('g', {
+      transform: `translate(${(x - size / 2).toFixed(2)},${(y - size / 2).toFixed(2)}) scale(${sc.toFixed(4)})`,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round'
+    }, parent);
+    g.dataset.glyph = kind;
+    if (kind === 'gSetengah') {
+      el('circle', {cx: 12, cy: 12, r: 9, fill: 'none', stroke: color, 'stroke-width': sw}, g);
+      el('path', {d: 'M12 3A9 9 0 0 1 12 21Z', fill: color, stroke: 'none'}, g);
+    } else if (kind === 'gSejam') {
+      el('circle', {cx: 12, cy: 12, r: 9, fill: color, stroke: 'none'}, g);
+      el('path', {class: 'glyph-cut', d: 'M12 12V5.5', fill: 'none', stroke: cut, 'stroke-width': swHand}, g);
+    } else if (kind === 'gSore') {
+      el('path', {d: 'M2 17H22', fill: 'none', stroke: color, 'stroke-width': sw}, g);
+      el('path', {d: 'M7 17A5 5 0 0 1 17 17Z', fill: color, stroke: 'none'}, g);
+      el('path', {d: 'M12 3V8.2M9.8 6L12 8.2L14.2 6', fill: 'none', stroke: color, 'stroke-width': sw}, g);
+    } else if (kind === 'gBesok' || kind === 'gBesok13') {
+      if (kind === 'gBesok') {
+        el('path', {d: 'M8 4A4.5 4.5 0 1 0 9.8 10.6A5.5 5.5 0 0 1 8 4Z', fill: color, stroke: 'none'}, g);
+      }
+      el('circle', {cx: 16.5, cy: 12, r: 3.5, fill: color, stroke: 'none'}, g);
+      el('path', {d: 'M16.5 5.6V7M21.4 7.1L20.4 8.1M23 12H21.6', fill: 'none', stroke: color, 'stroke-width': sw}, g);
+      el('path', {d: 'M2 19H22', fill: 'none', stroke: color, 'stroke-width': sw}, g);
+    } else if (kind === 'gKopi') {
+      el('path', {class: 'steam', d: 'M8 3V6.5M12 3V6.5', fill: 'none', stroke: color, 'stroke-width': sw}, g);
+      el('path', {d: 'M4 10H16V15A4 4 0 0 1 12 19H8A4 4 0 0 1 4 15ZM16 11.5H18A2.5 2.5 0 0 1 18 16.5H16', fill: 'none', stroke: color, 'stroke-width': sw}, g);
+    } else if (kind === 'gPasir') {
+      el('path', {d: 'M6 3H18M6 21H18M7.5 3V6.5L12 12L16.5 6.5V3M7.5 21V17.5L12 12L16.5 17.5V21', fill: 'none', stroke: color, 'stroke-width': sw}, g);
+      el('circle', {class: 'sand-dot', cx: 12, cy: 15, r: 1.2, fill: color, stroke: 'none', opacity: 0.7}, g);
+    } else if (kind === 'gPulang') {
+      el('path', {d: 'M11 11L17 5.5L23 11M12.5 10V20H21.5V10', fill: 'none', stroke: color, 'stroke-width': sw}, g);
+      el('path', {class: 'home-arrow', d: 'M2 14H9M6.5 11.5L9 14L6.5 16.5', fill: 'none', stroke: color, 'stroke-width': sw}, g);
+    }
+    return g;
+  };
+
+  const recolorGlyph = (g, color, cut = BODY_BG) => {
+    g.querySelectorAll('circle,path').forEach(n => {
+      if (n.classList.contains('glyph-cut')) {
+        n.setAttribute('stroke', cut);
+        return;
+      }
+      if (n.getAttribute('stroke') && n.getAttribute('stroke') !== 'none') n.setAttribute('stroke', color);
+      if (n.getAttribute('fill') && n.getAttribute('fill') !== 'none') n.setAttribute('fill', color);
+    });
+  };
+
+  // Cahaya tumpuk kontur (persis tombol.html)
+  const makeLayers = (host, R, n, peak, pow) => {
+    let acc = 0;
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const h = R * (1 - i / n), want = peak * Math.pow((i + .5) / n, pow);
+      const a = 1 - (1 - want) / (1 - acc);
+      acc = want;
+      const p = document.createElementNS(NS, 'path');
+      p.setAttribute('stroke-width', (h * 2).toFixed(2));
+      p.setAttribute('stroke-opacity', a.toFixed(4));
+      host.appendChild(p);
+      out.push(p);
+    }
+    return out;
+  };
+  const glowP = makeLayers($('glow'), 30, 24, .62, 2.1);
+  const innerP = makeLayers($('inner'), 18, 14, .55, 1.8);
+
+  // Status aplikasi
+  let idea = 'mekar';        // mekar | langit | belah | ritme | as
+  let mode = 'file';         // file | gabungan
+  let timeOpen = true;       // langsung terbuka saat halaman dimuat
+  let customOpen = false;
+  let closed = false;
+  let adjMinutes = Math.round((NOW_MIN + 60) / 15) * 15; // 15.15
+  let adjInvalid = false;
+  let adjBuffer = '';
+  let adjBufTimer = 0;
+  let hoverIdx = -1;
+  let hoverLabel = '';
+  let hoverColor = PRI_FILE;
+  let feedbackMsg = '';
+  let feedbackColor = PRI_FILE;
+  let feedbackTimer = 0;
+  let confirmTimer = 0;
+  let activeTimeButtons = [];
+
+  // Animasi spring & gerak khusus
+  const KEYS = ['w','h','r','line','inner','glow','split','ft','fb','ct','cb'];
+  const flat = o => KEYS.flatMap(k => o[k]);
+  const unflat = a => {
+    const o = {}; let i = 0;
+    for (const k of KEYS) o[k] = (k === 'ft' || k === 'fb' || k === 'ct' || k === 'cb') ? a.slice(i, i += 3) : a[i++];
+    return o;
+  };
+  let X = null, V = null, goal = null, raf = 0, last = 0;
+
+  // Kuncup tepi kiri (ditutup / hover ikon) & tepi bawah (Ritme Hari)
+  let bulgeY = 106, bulgeYv = 0, bulgeGoalY = 106;
+  let bulgeH = 0, bulgeHv = 0, bulgeGoalH = 0;
+  let botBulgeX = 377, botBulgeXv = 0, botBulgeGoalX = 377;
+  let botBulgeH = 0, botBulgeHv = 0, botBulgeGoalH = 0;
+
+  // Waktu buka per konsep (untuk animasi masuk 220-260ms)
+  let openStart = 0;
+  let closingOpt = -1;
+  let closeStart = 0;
+  let petalNodes = [];
+  let skyShiftX = 0, skyShiftGoalX = 0;
+  let belahRot = 0, belahRotGoal = 0;
+
+  // Geometri & warna
+  const getConfig = () => {
+    const isComb = mode === 'gabungan';
+    let hSec = 144;
+    if (timeOpen) {
+      if (idea === 'mekar') hSec = 144;
+      else if (idea === 'langit') hSec = 204;
+      else if (idea === 'belah') hSec = 230;
+      else if (idea === 'ritme') hSec = 164;
+      else if (idea === 'as') hSec = 260;
+    }
+    const sOff = isComb ? 46 : 0;
+    const hTotal = sOff + hSec;
+    const y1 = isComb ? 155 : 178; // dikunci sehingga kalender (332, 106+s) tidak bergeser
+    return {
+      isComb, hSec, hTotal, sOff, y1,
+      look: {
+        w: 368, h: hTotal, r: 18,
+        ft: isComb ? mix(CANVAS, RED, .05) : mix(CANVAS, BLUE, .16),
+        fb: mix(CANVAS, BLUE, .16),
+        ct: isComb ? RED : BLUE,
+        cb: BLUE,
+        line: .72, inner: .3, glow: .4,
+        split: isComb ? 46 : 0
+      }
+    };
+  };
+
+  const contourPath = (g, cfg) => {
+    const y1 = cfg.y1, y2 = y1 + g.h, x = XR - g.w;
+    const f = Math.min(14, g.w / 2), c = Math.min(g.r, g.w / 2), n = v => v.toFixed(2);
+    let leftSeg = `L${n(x)} ${n(y2 - g.r)}`;
+    if (bulgeH > 0.05 && !(idea === 'as' && timeOpen && bulgeY > 118)) {
+      const cy = y1 + cfg.sOff + bulgeY;
+      const top = Math.max(y1 + g.r, cy - 20);
+      const bot = Math.min(y2 - g.r, cy + 20);
+      const mid = (top + bot) / 2;
+      const b = Math.min(14, bulgeH);
+      const h1 = (mid - top) * 0.55;
+      const h2 = (bot - mid) * 0.55;
+      leftSeg =
+        `L${n(x)} ${n(top)}` +
+        `C${n(x)} ${n(top + h1)} ${n(x - b)} ${n(mid - h1)} ${n(x - b)} ${n(mid)}` +
+        `C${n(x - b)} ${n(mid + h2)} ${n(x)} ${n(bot - h2)} ${n(x)} ${n(bot)}` +
+        `L${n(x)} ${n(y2 - g.r)}`;
+    }
+    let botSeg = `L${n(XR - f)} ${n(y2)}`;
+    if (idea === 'ritme' && timeOpen && botBulgeH > 0.05) {
+      const cx = botBulgeX;
+      const lx = Math.max(x + c + 4, cx - 26);
+      const rx = Math.min(XR - f - 4, cx + 26);
+      const mid = (lx + rx) / 2;
+      const b = Math.min(8, botBulgeH);
+      const h1 = (mid - lx) * 0.55;
+      const h2 = (rx - mid) * 0.55;
+      botSeg =
+        `L${n(lx)} ${n(y2)}` +
+        `C${n(lx + h1)} ${n(y2)} ${n(mid - h1)} ${n(y2 + b)} ${n(mid)} ${n(y2 + b)}` +
+        `C${n(mid + h2)} ${n(y2 + b)} ${n(rx - h2)} ${n(y2)} ${n(rx)} ${n(y2)}` +
+        `L${n(XR - f)} ${n(y2)}`;
+    }
+    const d =
+      `M${XR} ${n(y1 - 14)}A${n(f)} 14 0 0 1 ${n(XR - f)} ${n(y1)}` +
+      `L${n(x + c)} ${n(y1)}A${n(c)} ${n(g.r)} 0 0 0 ${n(x)} ${n(y1 + g.r)}` +
+      leftSeg +
+      `A${n(c)} ${n(g.r)} 0 0 0 ${n(x + c)} ${n(y2)}` +
+      botSeg +
+      `A${n(f)} 14 0 0 1 ${XR} ${n(y2 + 14)}`;
+    return {y1, y2, d};
+  };
+
+  // Truncate nama file dengan elipsis di batas x
+  const fitFileName = (textEl, maxX, fullText) => {
+    const startX = 382;
+    const maxW = maxX - startX;
+    textEl.textContent = fullText;
+    try {
+      if (textEl.getComputedTextLength() <= maxW) return;
+      let lo = 1, hi = fullText.length;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        textEl.textContent = fullText.slice(0, mid) + '...';
+        if (textEl.getComputedTextLength() <= maxW) lo = mid;
+        else hi = mid - 1;
+      }
+      textEl.textContent = fullText.slice(0, Math.max(1, lo)) + '...';
+    } catch (_) {
+      textEl.textContent = fullText.slice(0, Math.floor(maxW / 7)) + '...';
+    }
+  };
+
+  // Teks kanan baris pertama (jam pasti saat hover/fokus, atau konfirmasi singkat)
+  const updateMetaRight = () => {
+    const mt = $('metaTime');
+    if (!mt) return;
+    if (!timeOpen) {
+      if (feedbackMsg) {
+        mt.textContent = feedbackMsg;
+        mt.setAttribute('fill', feedbackColor);
+        mt.setAttribute('font-size', 11.5);
+        mt.setAttribute('font-weight', 600);
+      } else if (hoverLabel) {
+        mt.textContent = hoverLabel;
+        mt.setAttribute('fill', hoverColor);
+        mt.setAttribute('font-size', 11.5);
+        mt.setAttribute('font-weight', 600);
+      } else {
+        mt.textContent = 'RS TUV';
+        mt.setAttribute('fill', PRI_FILE);
+        mt.setAttribute('font-size', 12);
+        mt.setAttribute('font-weight', 400);
+      }
+      return;
+    }
+    if (hoverLabel) {
+      mt.textContent = hoverLabel;
+      mt.setAttribute('fill', hoverColor);
+    } else if (feedbackMsg) {
+      mt.textContent = feedbackMsg;
+      mt.setAttribute('fill', feedbackColor);
+    } else {
+      mt.textContent = '';
+    }
+  };
+
+  const setHover = (label, color = PRI_FILE) => {
+    hoverLabel = label || '';
+    hoverColor = color;
+    updateMetaRight();
+  };
+
+  const flashFeedback = (msg, color = PRI_FILE, ms = 1800) => {
+    clearTimeout(feedbackTimer);
+    feedbackMsg = msg;
+    feedbackColor = color;
+    updateMetaRight();
+    feedbackTimer = setTimeout(() => {
+      feedbackMsg = '';
+      updateMetaRight();
+    }, ms);
+  };
+
+  const bindBtn = (node, {label, color = PRI_FILE, onClick, onEnter, onLeave, onDown, onUp}) => {
+    node.addEventListener('pointerenter', () => {
+      setHover(label, color);
+      if (onEnter) onEnter();
+    });
+    node.addEventListener('pointerleave', () => {
+      setHover('');
+      if (onLeave) onLeave();
+    });
+    node.addEventListener('pointerdown', e => { if (onDown) onDown(e); });
+    node.addEventListener('pointerup', e => { if (onUp) onUp(e); });
+    node.addEventListener('pointercancel', e => { if (onUp) onUp(e); });
+    node.addEventListener('focus', () => {
+      setHover(label, color);
+      if (onEnter) onEnter();
+    });
+    node.addEventListener('blur', () => {
+      setHover('');
+      if (onLeave) onLeave();
+      if (onUp) onUp();
+    });
+    node.addEventListener('click', e => {
+      e.stopPropagation();
+      if (onClick) onClick();
+    });
+    node.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (onClick) onClick();
+      }
+    });
+  };
+
+  // Konfirmasi pemilihan waktu
+  const confirmTime = (labelText, optIdx = -1) => {
+    clearTimeout(confirmTimer);
+    const delay = reduce.matches ? 0 : 190;
+    if (!reduce.matches) {
+      if (idea === 'mekar' && optIdx >= 0) {
+        closingOpt = optIdx;
+        closeStart = performance.now();
+        kickLoop();
+      } else if (idea === 'langit' && optIdx >= 0) {
+        const xs = [377, 458, 540, 621];
+        skyShiftGoalX = 496 - xs[optIdx];
+        kickLoop();
+      } else if (idea === 'belah') {
+        belahRotGoal = 30;
+        kickLoop();
+      } else if (idea === 'ritme') {
+        spawnPulse('ritme', 164, PRI_FILE);
+      } else {
+        spawnPulse('as', 106, PRI_FILE);
+      }
+    }
+    const msg = `Diingat ${labelText}`;
+    if (delay === 0) {
+      customOpen = false;
+      timeOpen = false;
+      closingOpt = -1;
+      skyShiftX = 0; skyShiftGoalX = 0;
+      belahRot = 0; belahRotGoal = 0;
+      refresh(true);
+      flashFeedback(msg, rgb(GREEN), 2400);
+      return;
+    }
+    setHover(msg, rgb(GREEN));
+    confirmTimer = setTimeout(() => {
+      customOpen = false;
+      timeOpen = false;
+      closingOpt = -1;
+      skyShiftX = 0; skyShiftGoalX = 0;
+      belahRot = 0; belahRotGoal = 0;
+      refresh(true);
+      flashFeedback(msg, rgb(GREEN), 2400);
+    }, delay);
+  };
+
+  const spawnPulse = (kind, yRel, color) => {
+    const fx = $('vFx');
+    const cfg = getConfig();
+    const y = cfg.y1 + cfg.sOff + yRel;
+    const xStart = kind === 'ritme' ? Math.max(330, botBulgeX - 20) : 312;
+    const line = el('line', {
+      x1: xStart, x2: xStart + 28, y1: y, y2: y,
+      stroke: color, 'stroke-width': 3, 'stroke-linecap': 'round', opacity: 0.9
+    }, fx);
+    const t0 = performance.now();
+    const step = now => {
+      const p = Math.min(1, (now - t0) / 220);
+      line.setAttribute('x1', (xStart + p * (680 - xStart)).toFixed(1));
+      line.setAttribute('x2', (xStart + 36 + p * (680 - xStart - 36)).toFixed(1));
+      line.setAttribute('opacity', (1 - p).toFixed(3));
+      if (p < 1) requestAnimationFrame(step); else line.remove();
+    };
+    requestAnimationFrame(step);
+  };
+
+  // Toggle Set waktu dari ikon kalender
+  const toggleTime = () => {
+    clearTimeout(confirmTimer);
+    if (timeOpen) {
+      customOpen = false;
+      timeOpen = false;
+      closingOpt = -1;
+      bulgeGoalH = 0;
+      botBulgeGoalH = 0;
+      refresh(true);
+    } else {
+      timeOpen = true;
+      customOpen = false;
+      closingOpt = -1;
+      adjInvalid = false;
+      adjBuffer = '';
+      openStart = performance.now();
+      skyShiftX = 0; skyShiftGoalX = 0;
+      belahRot = 0; belahRotGoal = 0;
+      if (idea === 'mekar' && !reduce.matches) {
+        bulgeY = 106; bulgeGoalY = 106;
+        bulgeH = 14; bulgeGoalH = 0;
+      }
+      refresh(true);
+    }
+  };
+
+  const openCustomTime = () => {
+    if (!timeOpen) return;
+    customOpen = true;
+    adjInvalid = false;
+    adjBuffer = '';
+    refresh(true);
+    const box = $('adjTimeHit');
+    if (box) box.focus();
+  };
+
+  const closeCustomTime = () => {
+    customOpen = false;
+    adjInvalid = false;
+    adjBuffer = '';
+    refresh(true);
+  };
+
+  const stepAdj = delta => {
+    adjInvalid = false;
+    adjBuffer = '';
+    adjMinutes = (adjMinutes + delta + 1440) % 1440;
+    updateAdjDisplay();
+  };
+
+  const parseAdjBuffer = buf => {
+    if (buf.length < 3 || buf.length > 4) return null;
+    const h = parseInt(buf.slice(0, buf.length - 2), 10);
+    const m = parseInt(buf.slice(buf.length - 2), 10);
+    if (isNaN(h) || isNaN(m) || h < 0 || h > 23 || m < 0 || m > 59) return null;
+    return h * 60 + m;
+  };
+
+  const pushAdjDigit = d => {
+    if (!timeOpen) return;
+    if (!customOpen) {
+      customOpen = true;
+      adjBuffer = d;
+      adjInvalid = true;
+      refresh(true);
+      updateAdjDisplay();
+      return;
+    }
+    clearTimeout(adjBufTimer);
+    if (adjBuffer.length >= 4) adjBuffer = '';
+    adjBuffer += d;
+    const parsed = parseAdjBuffer(adjBuffer);
+    if (parsed !== null) {
+      adjMinutes = parsed;
+      adjInvalid = false;
+    } else {
+      adjInvalid = true;
+    }
+    updateAdjDisplay();
+    adjBufTimer = setTimeout(() => {
+      if (adjBuffer.length >= 3 && parseAdjBuffer(adjBuffer) === null) {
+        adjInvalid = true;
+        updateAdjDisplay();
+      }
+    }, 600);
+  };
+
+  const updateAdjDisplay = () => {
+    const t = $('adjTimeTxt');
+    const b = $('adjBsk');
+    const ck = $('adjCheck');
+    const ckUse = $('adjCheckUse');
+    if (!t) return;
+    const display = adjBuffer && adjInvalid ? (adjBuffer.length > 2 ? adjBuffer.slice(0, -2) + '.' + adjBuffer.slice(-2) : adjBuffer) : fmtMin(adjMinutes);
+    t.textContent = display;
+    t.setAttribute('fill', adjInvalid ? '#f87171' : '#f5f1e8');
+    const isTomorrow = !adjInvalid && adjMinutes <= NOW_MIN;
+    if (b) b.setAttribute('opacity', isTomorrow ? '1' : '0');
+    if (ck) {
+      ck.setAttribute('opacity', adjInvalid ? '0.32' : '1');
+      ck.setAttribute('aria-disabled', adjInvalid ? 'true' : 'false');
+    }
+    if (ckUse) ckUse.setAttribute('stroke', adjInvalid ? '#8f93a2' : PRI_FILE);
+    // Ikut gerakkan jarum pada Jam Dibelah bila sedang terlihat
+    updateBelahHand();
+  };
+
+  const updateBelahHand = () => {
+    const hand = $('belahAdjHand');
+    if (!hand) return;
+    if (!customOpen || idea !== 'belah') {
+      hand.setAttribute('opacity', '0');
+      return;
+    }
+    const min = adjMinutes % 60;
+    const hr = (adjMinutes / 60) % 12;
+    const angMin = (min / 60) * 360 - 90;
+    const angHr = (hr / 12) * 360 - 90;
+    const mx = 398 + 30 * Math.cos(angMin * Math.PI / 180);
+    const my = 172 + 30 * Math.sin(angMin * Math.PI / 180);
+    const hx = 398 + 20 * Math.cos(angHr * Math.PI / 180);
+    const hy = 172 + 20 * Math.sin(angHr * Math.PI / 180);
+    hand.innerHTML = '';
+    el('line', {x1: 398, y1: 172, x2: hx.toFixed(1), y2: hy.toFixed(1), stroke: '#f5f1e8', 'stroke-width': 2.2, 'stroke-linecap': 'round'}, hand);
+    el('line', {x1: 398, y1: 172, x2: mx.toFixed(1), y2: my.toFixed(1), stroke: PRI_FILE, 'stroke-width': 1.5, 'stroke-linecap': 'round'}, hand);
+    el('circle', {cx: 398, cy: 172, r: 2.8, fill: '#f5f1e8'}, hand);
+    hand.setAttribute('opacity', '1');
+  };
+
+  // Helper tahan panah berulang
+  const bindRepeat = (node, delta) => {
+    let delayT = 0, intT = 0;
+    const stop = () => { clearTimeout(delayT); clearInterval(intT); };
+    node.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      stepAdj(delta);
+      delayT = setTimeout(() => { intT = setInterval(() => stepAdj(delta), 110); }, 360);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => node.addEventListener(ev, stop));
+  };
+
+  // Render bagian aktif + baris kiri + baris pertama
+  const buildActive = cfg => {
+    const host = $('vActive');
+    const petals = $('vPetals');
+    host.innerHTML = '';
+    petals.innerHTML = '';
+    activeTimeButtons = [];
+    hoverLabel = '';
+    petalNodes = [];
+
+    // 1. Kolom ikon kiri (tetap di tempat: 38, 72, 106)
+    const eyeCol = timeOpen ? ICON_IDLE : PRI_FILE;
+    const leftItems = [
+      {y: 38, icon: '#iEye', label: 'Sudah tahu', color: eyeCol, stroke: eyeCol, act: () => flashFeedback('Sudah tahu', PRI_FILE)},
+      {y: 72, icon: '#iSnooze', label: 'Nanti', color: ICON_IDLE, stroke: ICON_IDLE, act: () => flashFeedback('Ditunda 30m', ICON_IDLE)}
+    ];
+    leftItems.forEach(it => {
+      const btn = el('g', {class: 'act', role: 'button', tabindex: 0, 'aria-label': it.label}, host);
+      el('circle', {class: 'focus-ring', cx: 332, cy: it.y, r: 16, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, btn);
+      const ig = el('g', {class: 'icon-btn-glyph'}, btn);
+      el('use', {href: it.icon, x: 324, y: it.y - 8, stroke: it.stroke}, ig);
+      el('rect', {x: 314, y: it.y - 17, width: 36, height: 34, fill: 'transparent'}, btn);
+      bindBtn(btn, {
+        label: it.label,
+        color: it.color,
+        onClick: it.act,
+        onEnter: () => { if (!(idea === 'as' && timeOpen)) { bulgeGoalY = it.y; bulgeGoalH = 10; kickLoop(); } },
+        onLeave: () => { bulgeGoalH = 0; kickLoop(); }
+      });
+    });
+
+    // Kalender (332, 106): saat Set waktu terbuka menjadi simpul kembali
+    const calBtn = el('g', {
+      class: 'act', role: 'button', tabindex: 0,
+      'aria-label': timeOpen ? 'Tutup pilihan waktu' : 'Set waktu pengingat'
+    }, host);
+    el('circle', {class: 'focus-ring', cx: 332, cy: 106, r: 16, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, calBtn);
+    const calGlyph = el('g', {class: 'icon-btn-glyph'}, calBtn);
+    if (timeOpen) {
+      el('circle', {cx: 332, cy: 106, r: 12, fill: BODY_BG, stroke: PRI_FILE, 'stroke-width': 1.2}, calGlyph);
+      const sc = el('g', {transform: 'translate(325.6,99.6) scale(0.8)'}, calGlyph);
+      el('use', {href: '#iCalClock', stroke: PRI_FILE}, sc);
+    } else {
+      el('use', {href: '#iCalClock', x: 324, y: 98, stroke: ICON_IDLE}, calGlyph);
+    }
+    el('rect', {x: 314, y: 89, width: 36, height: 34, fill: 'transparent'}, calBtn);
+    bindBtn(calBtn, {
+      label: timeOpen ? 'Tutup' : 'Set waktu',
+      color: PRI_FILE,
+      onClick: toggleTime,
+      onEnter: () => { if (!(idea === 'as' && timeOpen)) { bulgeGoalY = 106; bulgeGoalH = 10; kickLoop(); } },
+      onLeave: () => { bulgeGoalH = 0; kickLoop(); }
+    });
+
+    // 2. Baris pertama (nama file + hasil hover / jam bebas)
+    el('use', {href: '#iClip', x: 360, y: 38, stroke: PRI_FILE}, host);
+    const titleEl = el('text', {
+      x: 382, y: 50, 'font-size': 12.5, 'font-weight': 700, fill: '#fff',
+      'clip-path': timeOpen ? (customOpen ? 'url(#clipTitleAdj)' : 'url(#clipTitleNorm)') : null
+    }, host);
+    const fullName = 'Denah_Lantai2_Rev3.dwg';
+    if (!timeOpen) {
+      titleEl.textContent = fullName;
+    } else if (customOpen) {
+      fitFileName(titleEl, 484, fullName);
+    } else {
+      fitFileName(titleEl, 540, fullName);
+    }
+
+    if (!timeOpen) {
+      el('text', {id: 'metaTime', class: 'num', x: 662, y: 50, 'font-size': 12, fill: PRI_FILE, 'text-anchor': 'end'}, host).textContent = 'RS TUV';
+    } else if (!customOpen) {
+      el('text', {id: 'metaTime', class: 'num', x: 626, y: 50, 'font-size': 15, 'font-weight': 700, fill: PRI_FILE, 'text-anchor': 'end'}, host);
+      const jb = el('g', {class: 'act', role: 'button', tabindex: 0, 'aria-label': 'Atur jam bebas'}, host);
+      el('circle', {class: 'focus-ring', cx: 650, cy: 45, r: 16, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, jb);
+      const jbg = el('g', {class: 'icon-btn-glyph'}, jb);
+      el('use', {href: '#iJamBebas', x: 642, y: 37, stroke: ICON_IDLE}, jbg);
+      el('rect', {x: 634, y: 29, width: 32, height: 32, fill: 'transparent'}, jb);
+      bindBtn(jb, {
+        label: 'Jam bebas',
+        color: PRI_FILE,
+        onClick: openCustomTime
+      });
+    } else {
+      // Penyetel jam bebas bersama (sama di semua ide)
+      const prev = el('g', {class: 'act', role: 'button', tabindex: 0, 'aria-label': 'Kurangi 15 menit'}, host);
+      el('circle', {class: 'focus-ring', cx: 508, cy: 45, r: 15, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, prev);
+      el('use', {href: '#iChevLeft', x: 500, y: 37, stroke: ICON_IDLE}, prev);
+      el('rect', {x: 492, y: 29, width: 32, height: 32, fill: 'transparent'}, prev);
+      prev.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); stepAdj(-15); } });
+      bindRepeat(prev, -15);
+
+      const timeHit = el('g', {id: 'adjTimeHit', class: 'act', role: 'spinbutton', tabindex: 0, 'aria-label': 'Jam bebas, geser vertikal atau roda mouse untuk ubah 15 menit'}, host);
+      el('rect', {x: 526, y: 31, width: 72, height: 28, rx: 6, fill: 'rgba(255,255,255,0.05)'}, timeHit);
+      el('text', {id: 'adjBsk', x: 562, y: 29, 'font-size': 10, 'font-weight': 600, fill: PRI_FILE, 'text-anchor': 'middle', opacity: 0}, timeHit).textContent = 'bsk';
+      el('text', {id: 'adjTimeTxt', class: 'num', x: 562, y: 50, 'font-size': 16, 'font-weight': 700, fill: '#f5f1e8', 'text-anchor': 'middle'}, timeHit).textContent = fmtMin(adjMinutes);
+      // Roda mouse & seret tegak 8px = 15 menit
+      timeHit.addEventListener('wheel', e => {
+        e.preventDefault();
+        stepAdj(e.deltaY < 0 ? 15 : -15);
+      }, {passive: false});
+      let dragStartY = null, dragAccum = 0;
+      timeHit.addEventListener('pointerdown', e => {
+        dragStartY = e.clientY; dragAccum = 0;
+        timeHit.setPointerCapture(e.pointerId);
+      });
+      timeHit.addEventListener('pointermove', e => {
+        if (dragStartY === null) return;
+        const dy = dragStartY - e.clientY;
+        const steps = Math.trunc((dy - dragAccum) / 8);
+        if (steps !== 0) { dragAccum += steps * 8; stepAdj(steps * 15); }
+      });
+      ['pointerup', 'pointercancel'].forEach(ev => timeHit.addEventListener(ev, () => { dragStartY = null; }));
+      timeHit.addEventListener('keydown', e => {
+        if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { e.preventDefault(); stepAdj(15); }
+        else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { e.preventDefault(); stepAdj(-15); }
+        else if (e.key === 'Backspace') {
+          e.preventDefault();
+          adjBuffer = adjBuffer.slice(0, -1);
+          const p = parseAdjBuffer(adjBuffer);
+          adjInvalid = adjBuffer.length > 0 && p === null;
+          if (p !== null) adjMinutes = p;
+          updateAdjDisplay();
+        } else if (e.key === 'Enter' && !adjInvalid) {
+          e.preventDefault();
+          const bsk = adjMinutes <= NOW_MIN ? 'bsk ' : '';
+          confirmTime(`${bsk}${fmtMin(adjMinutes)}`, -1);
+        }
+      });
+
+      const next = el('g', {class: 'act', role: 'button', tabindex: 0, 'aria-label': 'Tambah 15 menit'}, host);
+      el('circle', {class: 'focus-ring', cx: 616, cy: 45, r: 15, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, next);
+      el('use', {href: '#iChevRight', x: 608, y: 37, stroke: ICON_IDLE}, next);
+      el('rect', {x: 600, y: 29, width: 32, height: 32, fill: 'transparent'}, next);
+      next.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); stepAdj(15); } });
+      bindRepeat(next, 15);
+
+      const ok = el('g', {id: 'adjCheck', class: 'act', role: 'button', tabindex: 0, 'aria-label': 'Pasang jam bebas'}, host);
+      el('circle', {class: 'focus-ring', cx: 650, cy: 45, r: 15, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, ok);
+      el('use', {id: 'adjCheckUse', href: '#iCheck', x: 642, y: 37, stroke: PRI_FILE}, ok);
+      el('rect', {x: 634, y: 29, width: 32, height: 32, fill: 'transparent'}, ok);
+      const doOk = () => {
+        if (adjInvalid) return;
+        const bsk = adjMinutes <= NOW_MIN ? 'bsk ' : '';
+        confirmTime(`${bsk}${fmtMin(adjMinutes)}`, -1);
+      };
+      ok.addEventListener('click', doOk);
+      ok.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); doOk(); } });
+    }
+
+    // 3. Isi catatan file (tetap di y 78, 98, x 360-662)
+    el('text', {x: 360, y: 78, 'font-size': 12.5, fill: '#ecece8'}, host).textContent = 'Cek elevasi ramp timur sebelum kirim.';
+    el('text', {x: 360, y: 98, 'font-size': 12.5, fill: '#ecece8'}, host).textContent = 'Revisi kolom B4 sesuai catatan rapat.';
+
+    // 4. Pilihan waktu sesuai konsep aktif
+    if (timeOpen) {
+      const dimWrap = customOpen ? 0.4 : 1;
+      if (idea === 'mekar') buildMekar(petals, dimWrap);
+      else if (idea === 'langit') buildLangit(host, dimWrap);
+      else if (idea === 'belah') buildBelah(host, dimWrap);
+      else if (idea === 'ritme') buildRitme(host, dimWrap);
+      else if (idea === 'as') buildAs(host, dimWrap);
+    }
+
+    updateMetaRight();
+    if (customOpen) updateAdjDisplay();
+  };
+
+  // --- IDE 1: KUNCUP MEKAR ---
+  const buildMekar = (petals, dim) => {
+    const cx = 312, cy = 72, R = 72;
+    const angles = [-52.5, -17.5, 17.5, 52.5];
+    petals.setAttribute('opacity', String(dim));
+    const necks = el('g', {id: 'petalNecks', 'pointer-events': 'none'}, petals);
+    angles.forEach((deg, i) => {
+      const opt = TIME_OPTS[i];
+      const rad = deg * Math.PI / 180;
+      const px = cx - R * Math.cos(rad);
+      const py = cy + R * Math.sin(rad);
+
+      const neck = el('path', {fill: BODY_BG, stroke: PRI_FILE, 'stroke-opacity': '0.45', 'stroke-width': 1, opacity: 0}, necks);
+      const pg = el('g', {class: 'act', role: 'button', tabindex: 0, 'aria-label': opt.full}, petals);
+      const glow = el('circle', {cx: px.toFixed(1), cy: py.toFixed(1), r: 34, fill: 'url(#gPetalGlow)', 'pointer-events': 'none'}, pg);
+      const body = el('circle', {cx: px.toFixed(1), cy: py.toFixed(1), r: 20, fill: BODY_BG, stroke: PRI_FILE, 'stroke-opacity': '0.72', 'stroke-width': 1.5}, pg);
+      el('circle', {class: 'focus-ring', cx: px.toFixed(1), cy: py.toFixed(1), r: 25, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, pg);
+      const gg = appendGlyph(opt.glyph, pg, {x: px, y: py - 5, size: 20, color: ICON_IDLE, cut: BODY_BG});
+      const num = el('text', {class: 'num', x: px.toFixed(1), y: (py + 14).toFixed(1), 'font-size': 10, 'font-weight': 600, fill: '#ecece8', 'text-anchor': 'middle'}, pg);
+      num.textContent = opt.num;
+      el('circle', {cx: px.toFixed(1), cy: py.toFixed(1), r: 21, fill: 'transparent'}, pg);
+
+      const setHov = on => {
+        body.setAttribute('r', on ? 23 : 20);
+        body.setAttribute('fill', on ? PRI_FILE : BODY_BG);
+        body.setAttribute('stroke-opacity', on ? '1' : '0.72');
+        recolorGlyph(gg, on ? INK_PRI : ICON_IDLE, on ? PRI_FILE : BODY_BG);
+        num.setAttribute('fill', on ? INK_PRI : '#ecece8');
+      };
+      bindBtn(pg, {
+        label: opt.exact,
+        color: PRI_FILE,
+        onEnter: () => { hoverIdx = i; setHov(true); },
+        onLeave: () => { hoverIdx = -1; setHov(false); },
+        onClick: () => confirmTime(opt.exact, i)
+      });
+      activeTimeButtons.push(pg);
+      petalNodes.push({pg, neck, body, glow, tx: px, ty: py});
+    });
+  };
+
+  // --- IDE 2: LANGIT BERJALAN ---
+  const buildLangit = (host, dim) => {
+    const wrap = el('g', {'clip-path': 'url(#clipSky)', opacity: String(dim)}, host);
+    const sky = el('g', {id: 'skyScene'}, wrap);
+    el('rect', {x: 240, y: 122, width: 520, height: 82, fill: 'url(#gSky)'}, sky);
+    el('rect', {x: 240, y: 122, width: 520, height: 16, fill: 'url(#gSkyFade)'}, sky);
+    // Tanah & cakrawala
+    el('rect', {x: 240, y: 176, width: 520, height: 28, fill: '#1b2129'}, sky);
+    el('line', {x1: 240, x2: 760, y1: 176, y2: 176, stroke: '#fff', 'stroke-opacity': '0.24', 'stroke-width': 1}, sky);
+
+    // Sabit malam penanda ganti hari (bukan tombol)
+    el('path', {
+      d: 'M581 131A5 5 0 1 0 584.5 139.6A6 6 0 0 1 581 131Z',
+      fill: '#d9dce3', opacity: '0.6', 'pointer-events': 'none'
+    }, sky);
+
+    const xs = [377, 458, 540, 621];
+    TIME_OPTS.forEach((opt, i) => {
+      const x = xs[i];
+      const bg = el('g', {class: 'act', role: 'button', tabindex: 0, 'aria-label': opt.full}, sky);
+      const glowCy = i === 0 || i === 1 ? 144 : (i === 2 ? 168 : 157);
+      const orbGlow = el('circle', {cx: x, cy: glowCy, r: 30, fill: 'url(#gSkyOrbGlow)', opacity: 0, 'pointer-events': 'none'}, bg);
+      const orb = el('g', {class: 'sky-orb', 'data-idx': i, transform: `translate(${x},${i === 2 ? 176 : (i === 3 ? 157 : 144)})`}, bg);
+      let paintEls = [];
+      let cutEl = null;
+
+      if (i === 0) {
+        const c = el('circle', {cx: 0, cy: 0, r: 14, fill: 'none', stroke: ICON_IDLE, 'stroke-width': 1.5}, orb);
+        const h = el('path', {d: 'M0 -14A14 14 0 0 1 0 14Z', fill: ICON_IDLE}, orb);
+        paintEls = [c, h];
+      } else if (i === 1) {
+        const c = el('circle', {cx: 0, cy: 0, r: 14, fill: ICON_IDLE}, orb);
+        cutEl = el('path', {d: 'M0 0V-9', fill: 'none', stroke: BODY_BG, 'stroke-width': 1.8, 'stroke-linecap': 'round'}, orb);
+        paintEls = [c];
+      } else if (i === 2) {
+        const hc = el('g', {'clip-path': 'url(#clipHorizon)', transform: `translate(${-x},-176)`}, orb);
+        const sun = el('circle', {cx: x, cy: 176, r: 17, fill: ICON_IDLE}, hc);
+        const ref = el('line', {x1: -10, x2: 10, y1: 4, y2: 4, stroke: ICON_IDLE, 'stroke-width': 1.5, 'stroke-linecap': 'round', opacity: '0.4'}, orb);
+        paintEls = [sun, ref];
+      } else {
+        const sun = el('circle', {cx: 0, cy: 0, r: 13, fill: ICON_IDLE}, orb);
+        const rays = el('g', {stroke: ICON_IDLE, 'stroke-width': 1.5, 'stroke-linecap': 'round'}, orb);
+        [180, 225, 270, 315, 360].forEach(deg => {
+          const r = deg * Math.PI / 180;
+          el('line', {
+            x1: (17 * Math.cos(r)).toFixed(1), y1: (17 * Math.sin(r)).toFixed(1),
+            x2: (21 * Math.cos(r)).toFixed(1), y2: (21 * Math.sin(r)).toFixed(1)
+          }, rays);
+        });
+        paintEls = [sun, rays];
+      }
+
+      const num = el('text', {class: 'num', x, y: 194, 'font-size': 11, 'font-weight': 600, fill: '#ecece8', 'text-anchor': 'middle'}, bg);
+      num.textContent = opt.num;
+      el('rect', {class: 'focus-ring', x: x - 38, y: 124, width: 76, height: 74, rx: 10, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, bg);
+      el('rect', {x: x - 40, y: 122, width: 80, height: 78, fill: 'transparent'}, bg);
+
+      const baseY = i === 2 ? 176 : (i === 3 ? 157 : 144);
+      const setHov = on => {
+        orbGlow.setAttribute('opacity', on ? '1' : '0');
+        orb.setAttribute('transform', `translate(${x},${baseY}) scale(${on ? 1.12 : 1})`);
+        const col = on ? '#f5f1e8' : ICON_IDLE;
+        paintEls.forEach(n => {
+          if (n.getAttribute('stroke') && n.getAttribute('stroke') !== 'none') n.setAttribute('stroke', col);
+          if (n.getAttribute('fill') && n.getAttribute('fill') !== 'none') n.setAttribute('fill', col);
+        });
+        if (cutEl) cutEl.setAttribute('stroke', '#171b22');
+        num.setAttribute('fill', on ? PRI_FILE : '#ecece8');
+      };
+      bindBtn(bg, {
+        label: opt.exact,
+        color: PRI_FILE,
+        onEnter: () => { hoverIdx = i; setHov(true); },
+        onLeave: () => { hoverIdx = -1; setHov(false); },
+        onClick: () => confirmTime(opt.exact, i)
+      });
+      activeTimeButtons.push(bg);
+    });
+  };
+
+  // --- IDE 3: JAM DIBELAH ---
+  const buildBelah = (host, dim) => {
+    const wrap = el('g', {opacity: String(dim)}, host);
+    const clk = el('g', {id: 'belahClock'}, wrap);
+    const cx = 398, cy = 172, R = 44;
+
+    // Belahan kanan (30 menit)
+    const rBtn = el('g', {class: 'act', role: 'button', tabindex: 0, 'aria-label': TIME_OPTS[0].full}, clk);
+    const rFill = el('path', {d: `M${cx + 1.5} ${cy - R} A${R} ${R} 0 0 1 ${cx + 1.5} ${cy + R} Z`, fill: PRI_FILE, 'fill-opacity': '0.32'}, rBtn);
+    el('path', {d: `M${cx + 1.5} ${cy - R} A${R} ${R} 0 0 1 ${cx + 1.5} ${cy + R}`, fill: 'none', stroke: ICON_IDLE, 'stroke-width': 1.5}, rBtn);
+    const rNum = el('text', {class: 'num', x: 420, y: 177, 'font-size': 14, 'font-weight': 700, fill: '#ecece8', 'text-anchor': 'middle'}, rBtn);
+    rNum.textContent = TIME_OPTS[0].num;
+    el('rect', {class: 'focus-ring', x: cx + 2, y: cy - R - 2, width: R, height: R * 2 + 4, rx: 8, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, rBtn);
+    el('rect', {x: cx, y: cy - R, width: R, height: R * 2, fill: 'transparent'}, rBtn);
+
+    // Belahan kiri (menggenapkan jadi 1 jam)
+    const lBtn = el('g', {class: 'act', role: 'button', tabindex: 0, 'aria-label': TIME_OPTS[1].full}, clk);
+    const lFill = el('path', {d: `M${cx - 1.5} ${cy + R} A${R} ${R} 0 0 1 ${cx - 1.5} ${cy - R} Z`, fill: PRI_FILE, 'fill-opacity': '0.12'}, lBtn);
+    el('path', {d: `M${cx - 1.5} ${cy + R} A${R} ${R} 0 0 1 ${cx - 1.5} ${cy - R}`, fill: 'none', stroke: ICON_IDLE, 'stroke-width': 1.5}, lBtn);
+    const lNum = el('text', {class: 'num', x: 376, y: 177, 'font-size': 14, 'font-weight': 700, fill: '#ecece8', 'text-anchor': 'middle'}, lBtn);
+    lNum.textContent = TIME_OPTS[1].num;
+    el('rect', {class: 'focus-ring', x: cx - R - 2, y: cy - R - 2, width: R, height: R * 2 + 4, rx: 8, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, lBtn);
+    el('rect', {x: cx - R, y: cy - R, width: R, height: R * 2, fill: 'transparent'}, lBtn);
+
+    // Garis pendek 4px di 12, 3, 6, 9
+    el('path', {
+      d: `M${cx} ${cy - R}v4M${cx + R} ${cy}h-4M${cx} ${cy + R}v-4M${cx - R} ${cy}h4`,
+      stroke: ICON_IDLE, 'stroke-width': 1.4, 'pointer-events': 'none'
+    }, clk);
+
+    // Jarum jam bebas
+    el('g', {id: 'belahAdjHand', opacity: 0, 'pointer-events': 'none'}, clk);
+
+    bindBtn(rBtn, {
+      label: TIME_OPTS[0].exact,
+      color: PRI_FILE,
+      onEnter: () => { rFill.setAttribute('fill-opacity', '1'); rNum.setAttribute('fill', INK_PRI); },
+      onLeave: () => { rFill.setAttribute('fill-opacity', '0.32'); rNum.setAttribute('fill', '#ecece8'); },
+      onClick: () => confirmTime(TIME_OPTS[0].exact, 0)
+    });
+    bindBtn(lBtn, {
+      label: TIME_OPTS[1].exact,
+      color: PRI_FILE,
+      onEnter: () => {
+        rFill.setAttribute('fill-opacity', '0.92'); rNum.setAttribute('fill', INK_PRI);
+        lFill.setAttribute('fill-opacity', '1'); lNum.setAttribute('fill', INK_PRI);
+      },
+      onLeave: () => {
+        rFill.setAttribute('fill-opacity', '0.32'); rNum.setAttribute('fill', '#ecece8');
+        lFill.setAttribute('fill-opacity', '0.12'); lNum.setAttribute('fill', '#ecece8');
+      },
+      onClick: () => confirmTime(TIME_OPTS[1].exact, 1)
+    });
+    activeTimeButtons.push(rBtn, lBtn);
+
+    // gSore dan gBesok diperbesar 48px (garis tetap 1.5px visual)
+    [{i: 2, x: 524}, {i: 3, x: 616}].forEach(({i, x}) => {
+      const opt = TIME_OPTS[i];
+      const bg = el('g', {class: 'act', role: 'button', tabindex: 0, 'aria-label': opt.full}, wrap);
+      el('rect', {class: 'focus-ring', x: x - 40, y: 126, width: 80, height: 92, rx: 10, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, bg);
+      const gg = appendGlyph(opt.glyph, bg, {x, y: 166, size: 48, color: ICON_IDLE, strokeScale: 2});
+      const num = el('text', {class: 'num', x, y: 212, 'font-size': 12, 'font-weight': 600, fill: '#ecece8', 'text-anchor': 'middle'}, bg);
+      num.textContent = opt.num;
+      el('rect', {x: x - 42, y: 124, width: 84, height: 96, fill: 'transparent'}, bg);
+      bindBtn(bg, {
+        label: opt.exact,
+        color: PRI_FILE,
+        onEnter: () => { recolorGlyph(gg, PRI_FILE); num.setAttribute('fill', PRI_FILE); },
+        onLeave: () => { recolorGlyph(gg, ICON_IDLE); num.setAttribute('fill', '#ecece8'); },
+        onClick: () => confirmTime(opt.exact, i)
+      });
+      activeTimeButtons.push(bg);
+    });
+    updateBelahHand();
+  };
+
+  // --- IDE 4: RITME HARI ---
+  const buildRitme = (host, dim) => {
+    const wrap = el('g', {id: 'ritmeRow', opacity: String(dim)}, host);
+    const xs = [377, 458, 540, 621];
+    TIME_OPTS.forEach((opt, i) => {
+      const x = xs[i];
+      const bg = el('g', {class: 'act ritme-item', role: 'button', tabindex: 0, 'aria-label': opt.full}, wrap);
+      el('rect', {class: 'focus-ring', x: x - 38, y: 115, width: 76, height: 38, rx: 9, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, bg);
+      const gg = appendGlyph(opt.ritmeGlyph, bg, {x: x - 10, y: 134, size: 24, color: ICON_IDLE});
+      const num = el('text', {class: 'num', x: x + 10, y: 138, 'font-size': 11, 'font-weight': 600, fill: '#ecece8', 'text-anchor': 'start'}, bg);
+      num.textContent = opt.num;
+      el('rect', {x: x - 40, y: 114, width: 80, height: 40, fill: 'transparent'}, bg);
+
+      bindBtn(bg, {
+        label: opt.exact,
+        color: PRI_FILE,
+        onEnter: () => {
+          recolorGlyph(gg, PRI_FILE);
+          num.setAttribute('fill', PRI_FILE);
+          botBulgeGoalX = x; botBulgeGoalH = 8;
+          kickLoop();
+          if (!reduce.matches) {
+            const steam = gg.querySelector('.steam');
+            const sand = gg.querySelector('.sand-dot');
+            const arr = gg.querySelector('.home-arrow');
+            if (steam) steam.setAttribute('transform', 'translate(0,-2)');
+            if (sand) sand.setAttribute('transform', 'translate(0,2.5)');
+            if (arr) arr.setAttribute('transform', 'translate(2,0)');
+          }
+        },
+        onLeave: () => {
+          recolorGlyph(gg, ICON_IDLE);
+          num.setAttribute('fill', '#ecece8');
+          botBulgeGoalH = 0;
+          kickLoop();
+          const steam = gg.querySelector('.steam');
+          const sand = gg.querySelector('.sand-dot');
+          const arr = gg.querySelector('.home-arrow');
+          if (steam) steam.setAttribute('transform', '');
+          if (sand) sand.setAttribute('transform', '');
+          if (arr) arr.setAttribute('transform', '');
+        },
+        onClick: () => confirmTime(opt.exact, i)
+      });
+      activeTimeButtons.push(bg);
+    });
+  };
+
+  // --- IDE 5: AS TEGAK ---
+  const buildAs = (host, dim) => {
+    const wrap = el('g', {opacity: String(dim)}, host);
+    const ys = [140, 172, 204, 236];
+    // Sumbu dasar (terputus pada simbol potongan sebelum titik besok)
+    el('line', {id: 'asAxisLine', x1: 332, x2: 332, y1: 118, y2: 214, stroke: '#fff', 'stroke-opacity': '0.18', 'stroke-width': 1}, wrap);
+    el('line', {id: 'asAxisLine2', x1: 332, x2: 332, y1: 227, y2: 236, stroke: '#fff', 'stroke-opacity': '0.18', 'stroke-width': 1}, wrap);
+    const hl = el('line', {id: 'asFillLine', x1: 332, x2: 332, y1: 118, y2: 118, stroke: PRI_FILE, 'stroke-width': 2, opacity: 0}, wrap);
+    // Simbol potongan gambar kerja sebelum titik besok
+    el('path', {d: 'M332 214L332 217L328 219L336 222L332 224L332 227', fill: 'none', stroke: '#ecece8', 'stroke-opacity': '0.65', 'stroke-width': 1.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round'}, wrap);
+
+    TIME_OPTS.forEach((opt, i) => {
+      const y = ys[i];
+      const bg = el('g', {class: 'act as-row', role: 'button', tabindex: 0, 'aria-label': opt.full}, wrap);
+      el('rect', {class: 'bg', x: 314, y: y - 16, width: 354, height: 32, rx: 8, fill: 'transparent'}, bg);
+      el('rect', {class: 'focus-ring', x: 316, y: y - 15, width: 350, height: 30, rx: 8, fill: 'none', stroke: '#f5f1e8', 'stroke-width': 2}, bg);
+      const dot = el('circle', {cx: 332, cy: y, r: 4, fill: '#ecece8'}, bg);
+      const gg = appendGlyph(opt.glyph, bg, {x: 370, y, size: 20, color: ICON_IDLE});
+      const txt = el('text', {class: 'num', x: 392, y: y + 5, 'font-size': 14, 'font-weight': 600, fill: '#ecece8'}, bg);
+      txt.textContent = opt.tableExact || opt.exact;
+
+      bindBtn(bg, {
+        label: opt.exact,
+        color: PRI_FILE,
+        onEnter: () => {
+          dot.setAttribute('r', 6); dot.setAttribute('fill', PRI_FILE);
+          hl.setAttribute('y2', y); hl.setAttribute('opacity', '1');
+          recolorGlyph(gg, PRI_FILE);
+          txt.setAttribute('fill', PRI_FILE);
+          bg.querySelector('rect.bg').setAttribute('fill', 'rgba(255,255,255,0.04)');
+        },
+        onLeave: () => {
+          dot.setAttribute('r', 4); dot.setAttribute('fill', '#ecece8');
+          hl.setAttribute('opacity', '0');
+          recolorGlyph(gg, ICON_IDLE);
+          txt.setAttribute('fill', '#ecece8');
+          bg.querySelector('rect.bg').setAttribute('fill', 'transparent');
+        },
+        onClick: () => confirmTime(opt.exact, i)
+      });
+      activeTimeButtons.push(bg);
+    });
+  };
+
+  // Animasi buka/tutup per konsep di setiap frame
+  const animateSubMotion = now => {
+    let still = false;
+    if (reduce.matches) return false;
+    if (idea === 'mekar' && petalNodes.length) {
+      if (closingOpt >= 0) {
+        const dt = now - closeStart;
+        petalNodes.forEach((p, i) => {
+          const t = Math.min(1, dt / 140);
+          if (i === closingOpt) {
+            const x = p.tx + (312 - p.tx) * t;
+            const y = p.ty + (106 - p.ty) * t;
+            const s = 1 - 0.65 * t;
+            p.pg.setAttribute('transform', `translate(${(x - p.tx).toFixed(1)},${(y - p.ty).toFixed(1)}) translate(${p.tx},${p.ty}) scale(${s.toFixed(3)}) translate(${-p.tx},${-p.ty})`);
+            p.pg.setAttribute('opacity', (1 - t * 0.4).toFixed(2));
+          } else {
+            p.pg.setAttribute('opacity', (1 - t).toFixed(2));
+          }
+          p.neck.setAttribute('opacity', '0');
+        });
+        if (dt < 140) still = true;
+      } else {
+        const elapsed = now - openStart;
+        petalNodes.forEach((p, i) => {
+          const dt = Math.max(0, elapsed - i * 30);
+          const t = Math.min(1, dt / 240);
+          const ease = 1 - Math.pow(1 - t, 3);
+          const ox = 312 + (p.tx - 312) * ease;
+          const oy = 106 + (p.ty - 106) * ease;
+          const s = (6 + 14 * ease) / 20;
+          p.pg.setAttribute('transform', `translate(${(ox - p.tx).toFixed(1)},${(oy - p.ty).toFixed(1)}) translate(${p.tx},${p.ty}) scale(${s.toFixed(3)}) translate(${-p.tx},${-p.ty})`);
+          p.pg.setAttribute('opacity', ease.toFixed(2));
+          // Leher tipis 80ms pertama
+          if (dt > 0 && dt < 80) {
+            const na = 1 - dt / 80;
+            const d = `M312 96C300 96 ${(ox + 6).toFixed(1)} ${(oy - 10).toFixed(1)} ${ox.toFixed(1)} ${(oy - 8).toFixed(1)}L${ox.toFixed(1)} ${(oy + 8).toFixed(1)}C${(ox + 6).toFixed(1)} ${(oy + 10).toFixed(1)} 300 116 312 116Z`;
+            p.neck.setAttribute('d', d);
+            p.neck.setAttribute('opacity', (na * 0.85).toFixed(2));
+          } else {
+            p.neck.setAttribute('opacity', '0');
+          }
+          if (t < 1) still = true;
+        });
+      }
+    } else if (idea === 'langit') {
+      const sky = $('skyScene');
+      if (sky) sky.setAttribute('transform', `translate(${skyShiftX.toFixed(1)},0)`);
+      const elapsed = now - openStart;
+      document.querySelectorAll('.sky-orb').forEach((orb, i) => {
+        const dt = Math.max(0, elapsed - i * 35);
+        const t = Math.min(1, dt / 260);
+        const ease = 1 - Math.pow(1 - t, 3);
+        const x = [377, 458, 540, 621][i];
+        const baseY = i === 2 ? 176 : (i === 3 ? 157 : 144);
+        const curY = baseY + (1 - ease) * 18;
+        const sc = hoverIdx === i ? 1.12 : 1;
+        orb.setAttribute('transform', `translate(${x},${curY.toFixed(1)}) scale(${sc})`);
+        if (t < 1) still = true;
+      });
+    } else if (idea === 'belah') {
+      const clk = $('belahClock');
+      if (clk) clk.setAttribute('transform', `rotate(${belahRot.toFixed(2)} 398 172)`);
+    } else if (idea === 'ritme') {
+      const elapsed = now - openStart;
+      document.querySelectorAll('.ritme-item').forEach((item, i) => {
+        const dt = Math.max(0, elapsed - i * 30);
+        const t = Math.min(1, dt / 200);
+        const ease = 1 - Math.pow(1 - t, 3);
+        item.setAttribute('transform', `translate(0,${((1 - ease) * 8).toFixed(1)})`);
+        item.setAttribute('opacity', ease.toFixed(2));
+        if (t < 1) still = true;
+      });
+    } else if (idea === 'as') {
+      const elapsed = now - openStart;
+      const t = Math.min(1, elapsed / 220);
+      const axis = $('asAxisLine');
+      const axis2 = $('asAxisLine2');
+      const curEnd = 118 + (236 - 118) * t;
+      if (axis) axis.setAttribute('y2', Math.min(214, curEnd).toFixed(1));
+      if (axis2) {
+        axis2.setAttribute('y2', Math.max(227, curEnd).toFixed(1));
+        axis2.setAttribute('opacity', curEnd > 227 ? '1' : '0');
+      }
+      document.querySelectorAll('.as-row').forEach((row, i) => {
+        const dt = Math.max(0, elapsed - i * 45);
+        const rt = Math.min(1, dt / 120);
+        row.setAttribute('opacity', rt.toFixed(2));
+        if (rt < 1) still = true;
+      });
+      if (t < 1) still = true;
+    }
+    return still;
+  };
+
+  const paint = (now = performance.now()) => {
+    const cfg = getConfig();
+    const g = unflat(X);
+    const k = contourPath(g, cfg);
+
+    $('shape').style.visibility = closed ? 'hidden' : 'visible';
+    $('closedNotice').setAttribute('visibility', closed ? 'visible' : 'hidden');
+    if (closed) return;
+
+    $('body').setAttribute('d', k.d + 'Z');
+    $('cp').setAttribute('d', k.d + 'Z');
+    $('line').setAttribute('d', k.d);
+    for (const p of glowP) p.setAttribute('d', k.d);
+    for (const p of innerP) p.setAttribute('d', k.d);
+
+    const sy = g.split > 1 ? k.y1 + g.split : k.y1 + g.h / 2;
+    const half = g.split > 1 ? 18 : 30;
+    for (const [id, a, b] of [['gCol', g.ct, g.cb], ['gBody', g.ft, g.fb]]) {
+      const e = $(id);
+      e.setAttribute('y1', sy - half);
+      e.setAttribute('y2', sy + half);
+      e.children[0].setAttribute('stop-color', rgb(a));
+      e.children[1].setAttribute('stop-color', rgb(b));
+    }
+    $('glow').setAttribute('opacity', Math.max(0, g.glow).toFixed(3));
+    $('inner').setAttribute('opacity', Math.max(0, g.inner).toFixed(3));
+    $('line').setAttribute('opacity', Math.max(0, g.line).toFixed(3));
+
+    const vDeadRow = $('vDeadRow');
+    vDeadRow.style.visibility = cfg.isComb ? 'visible' : 'hidden';
+    vDeadRow.style.pointerEvents = cfg.isComb ? 'auto' : 'none';
+    vDeadRow.setAttribute('transform', `translate(0,${k.y1.toFixed(2)})`);
+    vDeadRow.setAttribute('tabindex', cfg.isComb ? '0' : '-1');
+
+    $('sep').setAttribute('y1', (k.y1 + 46).toFixed(2));
+    $('sep').setAttribute('y2', (k.y1 + 46).toFixed(2));
+    $('sep').setAttribute('opacity', cfg.isComb ? '0.14' : '0');
+
+    const yAct = k.y1 + cfg.sOff;
+    $('vActive').setAttribute('transform', `translate(0,${yAct.toFixed(2)})`);
+    $('vPetals').setAttribute('transform', `translate(0,${yAct.toFixed(2)})`);
+
+    animateSubMotion(now);
+  };
+
+  const springStep = (x, v, g, om, dt) => {
+    const ex = Math.exp(-om * dt), y = x - g, c = v + om * y;
+    const nx = g + (y + c * dt) * ex;
+    const nv = (v - om * c * dt) * ex;
+    if (Math.abs(nx - g) < 0.005 && Math.abs(nv) < 0.01) return [g, 0, false];
+    return [nx, nv, true];
+  };
+
+  const tick = now => {
+    const dt = Math.min(0.032, (now - last) / 1000 || 0.016);
+    last = now;
+    const G = flat(goal);
+    let moving = false;
+    for (let i = 0; i < X.length; i++) {
+      const [nx, nv, m] = springStep(X[i], V[i], G[i], 15, dt);
+      X[i] = nx; V[i] = nv;
+      if (m) moving = true;
+    }
+    const [nby, nbvy, mb1] = springStep(bulgeY, bulgeYv, bulgeGoalY, 18, dt);
+    bulgeY = nby; bulgeYv = nbvy;
+    const [nbh, nbvh, mb2] = springStep(bulgeH, bulgeHv, bulgeGoalH, 20, dt);
+    bulgeH = nbh; bulgeHv = nbvh;
+    const [nbx, nbvx, mb3] = springStep(botBulgeX, botBulgeXv, botBulgeGoalX, 18, dt);
+    botBulgeX = nbx; botBulgeXv = nbvx;
+    const [nbbh, nbbvh, mb4] = springStep(botBulgeH, botBulgeHv, botBulgeGoalH, 20, dt);
+    botBulgeH = nbbh; botBulgeHv = nbbvh;
+    if (Math.abs(skyShiftX - skyShiftGoalX) > 0.3) {
+      skyShiftX += (skyShiftGoalX - skyShiftX) * (1 - Math.exp(-14 * dt));
+      moving = true;
+    } else skyShiftX = skyShiftGoalX;
+    if (Math.abs(belahRot - belahRotGoal) > 0.1) {
+      belahRot += (belahRotGoal - belahRot) * (1 - Math.exp(-14 * dt));
+      moving = true;
+    } else belahRot = belahRotGoal;
+    if (mb1 || mb2 || mb3 || mb4) moving = true;
+    const subMoving = animateSubMotion(now);
+    paint(now);
+    raf = (moving || subMoving) ? requestAnimationFrame(tick) : 0;
+  };
+
+  const kickLoop = () => {
+    if (reduce.matches) {
+      bulgeY = bulgeGoalY; bulgeH = bulgeGoalH;
+      botBulgeX = botBulgeGoalX; botBulgeH = botBulgeGoalH;
+      skyShiftX = skyShiftGoalX; belahRot = belahRotGoal;
+      paint();
+      return;
+    }
+    if (!raf) {
+      last = performance.now();
+      raf = requestAnimationFrame(tick);
+    }
+  };
+
+  const syncTabs = () => {
+    document.querySelectorAll('#ideaTabs [role="tab"]').forEach(b => {
+      b.setAttribute('aria-selected', String(b.dataset.idea === idea));
+    });
+    document.querySelectorAll('#stateTabs [role="tab"]').forEach(b => {
+      b.setAttribute('aria-selected', String(b.dataset.state === mode));
+    });
+    $('tradeoff').innerHTML = TRADEOFF[idea];
+  };
+
+  const refresh = (rebuild = true) => {
+    const cfg = getConfig();
+    goal = cfg.look;
+    if (rebuild) buildActive(cfg);
+    syncTabs();
+    if (!X || reduce.matches) {
+      X = flat(goal);
+      V = X.map(() => 0);
+      bulgeY = bulgeGoalY; bulgeH = bulgeGoalH;
+      botBulgeX = botBulgeGoalX; botBulgeH = botBulgeGoalH;
+      paint();
+      kickLoop(); // tanpa ini animasi mekar berhenti di tengah saat pertama dibuka
+      return;
+    }
+    kickLoop();
+  };
+
+  const resetView = () => {
+    clearTimeout(confirmTimer);
+    clearTimeout(feedbackTimer);
+    closed = false;
+    timeOpen = true;
+    customOpen = false;
+    closingOpt = -1;
+    adjMinutes = Math.round((NOW_MIN + 60) / 15) * 15;
+    adjInvalid = false;
+    adjBuffer = '';
+    feedbackMsg = '';
+    hoverLabel = '';
+    bulgeGoalH = 0; botBulgeGoalH = 0;
+    skyShiftX = 0; skyShiftGoalX = 0;
+    belahRot = 0; belahRotGoal = 0;
+    openStart = performance.now();
+    refresh(true);
+  };
+
+  // Tab wiring (klik + panah kiri/kanan)
+  const wireTabGroup = (selector, onSelect) => {
+    const tabs = [...document.querySelectorAll(selector)];
+    tabs.forEach((btn, idx) => {
+      btn.addEventListener('click', () => onSelect(btn));
+      btn.addEventListener('keydown', e => {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          const next = tabs[(idx + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
+          next.focus();
+          onSelect(next);
+        }
+      });
+    });
+  };
+
+  wireTabGroup('#ideaTabs [role="tab"]', btn => {
+    idea = btn.dataset.idea;
+    resetView();
+  });
+  wireTabGroup('#stateTabs [role="tab"]', btn => {
+    mode = btn.dataset.state;
+    resetView();
+  });
+  $('btnReset').addEventListener('click', resetView);
+  $('vDeadRow').addEventListener('click', () => flashFeedback('Deadline 14.00', '#f87171', 1500));
+  $('vDeadRow').addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flashFeedback('Deadline 14.00', '#f87171', 1500); }
+  });
+
+  // Keyboard global: panah pindah gambar, angka mulai jam bebas, Esc mundur satu langkah
+  addEventListener('keydown', e => {
+    if (closed) {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); resetView(); }
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (customOpen) closeCustomTime();
+      else if (timeOpen) toggleTime();
+      else { closed = true; paint(); }
+      return;
+    }
+    if (/^[0-9]$/.test(e.key) && timeOpen && !['BUTTON'].includes(document.activeElement?.tagName)) {
+      e.preventDefault();
+      pushAdjDigit(e.key);
+      return;
+    }
+    if (timeOpen && !customOpen && activeTimeButtons.length && (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowUp')) {
+      const idx = activeTimeButtons.indexOf(document.activeElement);
+      if (idx >= 0) {
+        e.preventDefault();
+        const dir = (e.key === 'ArrowRight' || e.key === 'ArrowDown') ? 1 : -1;
+        activeTimeButtons[(idx + dir + activeTimeButtons.length) % activeTimeButtons.length].focus();
+      }
+    }
+  });
+
+  // Mulai: Kuncup Mekar + Catatan file, Set waktu langsung terbuka
+  openStart = performance.now();
+  refresh(true);
+})();
+</script>
+</body>
+</html>

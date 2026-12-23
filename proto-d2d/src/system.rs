@@ -153,14 +153,16 @@ pub fn register_session(hwnd: HWND) {
 pub enum Power {
     Pause,
     Resume,
+    Lock,
+    Unlock,
 }
 
 pub fn classify_power(msg: u32, wparam: usize) -> Option<Power> {
     match (msg, wparam) {
         (WM_POWERBROADCAST_ID, PBT_APMSUSPEND_ID) => Some(Power::Pause),
         (WM_POWERBROADCAST_ID, PBT_APMRESUMESUSPEND_ID) => Some(Power::Resume),
-        (WM_WTSSESSION_CHANGE_ID, WTS_SESSION_LOCK_ID) => Some(Power::Pause),
-        (WM_WTSSESSION_CHANGE_ID, WTS_SESSION_UNLOCK_ID) => Some(Power::Resume),
+        (WM_WTSSESSION_CHANGE_ID, WTS_SESSION_LOCK_ID) => Some(Power::Lock),
+        (WM_WTSSESSION_CHANGE_ID, WTS_SESSION_UNLOCK_ID) => Some(Power::Unlock),
         _ => None,
     }
 }
@@ -272,11 +274,11 @@ mod tests {
         );
         assert_eq!(
             classify_power(WM_WTSSESSION_CHANGE_ID, WTS_SESSION_LOCK_ID),
-            Some(Power::Pause)
+            Some(Power::Lock)
         );
         assert_eq!(
             classify_power(WM_WTSSESSION_CHANGE_ID, WTS_SESSION_UNLOCK_ID),
-            Some(Power::Resume)
+            Some(Power::Unlock)
         );
         assert_eq!(classify_power(WM_POWERBROADCAST_ID, 0x000A), None);
         assert_eq!(classify_power(WM_WTSSESSION_CHANGE_ID, 0x0001), None);

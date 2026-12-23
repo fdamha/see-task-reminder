@@ -883,7 +883,7 @@ fn draw_card_body(
         }
         if !card.done {
             if let Some((ref lbl, urg)) = card.due {
-                let tw = measure_text(dw, &fmt.badge, lbl, 80.0).map(|x| x.1).unwrap_or(30.0);
+                let tw = measure_text(dw, &fmt.badge, lbl, 110.0).map(|x| x.1).unwrap_or(30.0);
                 let pw = tw + 12.0;
                 let px0 = rx - pw;
                 let py0 = mid_y - 7.5;

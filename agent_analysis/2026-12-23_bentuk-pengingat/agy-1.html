@@ -1,0 +1,218 @@
+<!--
+Nama arah: Mistar Waktu (Sumbu: Waktu & Ruang sebagai Medium)
+Ide:
+1. Tepi kanan layar berubah menjadi mistar waktu vertikal (13.00-17.00); posisi vertikal adalah jarak waktu sebenarnya.
+2. Saat pengingat tiba, rak bacaan (vernier) meluncur mendatar tepat dari garis jam 14.00, menyatu rata dengan tepi layar.
+3. Tiga tugas lain duduk di koordinat jamnya masing-masing pada rel, sehingga kepadatan jadwal terbaca tanpa kartu menumpuk.
+Kekuatan: Berjangkar kokoh di tepi kanan, memetakan ruang-waktu secara arsitektural, hierarki satu fokus jelas, mudah digambar Direct2D.
+Kelemahan: Jika ada banyak tugas pada jam yang sama, tanda di rel butuh pengelompokan; skala vertikal kurang efektif di layar sangat pendek.
+-->
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>See: Arah 1 Mistar Waktu</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:"Segoe UI",system-ui,sans-serif;background:transparent;color:#e4e5ea;display:flex;justify-content:center;padding:12px}
+main{width:100%;max-width:680px}
+.bar{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.bar button{font:600 12px/1 "Segoe UI",system-ui,sans-serif;padding:8px 11px;border-radius:6px;border:1px solid #3c3f4a;background:#1c1d22;color:#d0d2dc;cursor:pointer;transition:background .15s,border-color .15s}
+.bar button:hover{background:#272932;border-color:#565a6a}
+.bar button.on{background:#facc15;color:#111214;border-color:#facc15}
+.bar button.play{margin-left:auto;border-color:#525666;color:#fff}
+.bar button:focus-visible,[role="button"]:focus-visible{outline:2px solid #facc15;outline-offset:2px}
+svg{display:block;width:100%;height:auto;border-radius:10px;background:#2a2c33;user-select:none}
+.cap{margin-top:9px;font-size:13px;line-height:1.45;color:#a7a9b2;min-height:20px}
+.act{cursor:pointer}
+.act:hover .bg{filter:brightness(1.12)}
+.tick-hit{cursor:pointer}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <nav class="bar" aria-label="Tahap pengingat">
+    <button data-s="1">1 Tenang</button>
+    <button data-s="2" class="on">2 Waktunya</button>
+    <button data-s="3">3 Diabaikan</button>
+    <button data-s="4">4 Mendesak</button>
+    <button data-s="5">5 Selesai</button>
+    <button id="play" class="play">Putar semua</button>
+  </nav>
+  <svg viewBox="0 0 680 380" width="680" height="380" role="img" aria-label="Prototipe Mistar Waktu di tepi kanan layar">
+    <g opacity=".85">
+      <rect x="20" y="24" width="492" height="332" rx="6" fill="#23252b" stroke="#333640"/>
+      <rect x="20" y="24" width="492" height="24" rx="6" fill="#1e2026"/>
+      <line x1="20" y1="48" x2="512" y2="48" stroke="#333640"/>
+      <g stroke="#2d303a" fill="none">
+        <rect x="44" y="72" width="210" height="148"/>
+        <rect x="254" y="72" width="142" height="96"/>
+        <rect x="254" y="168" width="142" height="52"/>
+        <line x1="44" y1="146" x2="254" y2="146" stroke-dasharray="4 4"/>
+        <rect x="44" y="240" width="352" height="92"/>
+      </g>
+    </g>
+    <line x1="679.5" y1="0" x2="679.5" y2="380" stroke="#454957"/>
+    <path id="rail" fill="#111214" stroke="#2c2f3a"/>
+    <rect id="gauge" x="674" y="36" width="6" height="0" fill="#fb7185"/>
+    <line id="notchHair" x1="666" y1="166" x2="666" y2="214" stroke="#3c404d" stroke-width="2" stroke-linecap="round"/>
+    <g id="scale"></g>
+    <g id="tip" opacity="0" pointer-events="none">
+      <rect id="tipBg" x="456" y="186" width="176" height="24" rx="4" fill="#1c1d22" stroke="#3c404e"/>
+      <rect id="tipDot" x="464" y="194" width="6" height="8" rx="1" fill="#b6d4f7"/>
+      <text id="tipTxt" x="476" y="202" font-size="10.5" fill="#e4e5ea"></text>
+    </g>
+    <g id="tab3" class="act" role="button" tabindex="0" aria-label="Buka kembali pengingat jam 14.00">
+      <path id="tab3Bg" class="bg" fill="#111214" stroke="#2c2f3a"/>
+      <rect id="tab3Bar" width="3" height="28" fill="#facc15"/>
+      <text id="tab3Txt" font-size="11.5" font-weight="700" fill="#facc15" text-anchor="middle">14.00</text>
+    </g>
+    <path id="shelf" fill="#111214" stroke="#2c2f3a"/>
+    <line id="datum" stroke="#facc15" stroke-width="2"/>
+    <g id="content">
+      <text id="metaL" font-size="11.5" font-weight="700" fill="#facc15">14.00</text>
+      <rect id="projSw" width="8" height="8" rx="2" fill="#f0c873"/>
+      <text id="projNm" font-size="11" fill="#a7a9b2">RS TUV</text>
+      <text id="metaR" font-size="11.5" font-weight="700" fill="#a7a9b2" text-anchor="end">3 menunggu</text>
+      <text id="title" font-size="15.5" font-weight="600" fill="#ffffff">Kirim gambar kerja lantai 2</text>
+      <g id="btnDone" class="act" role="button" tabindex="0" aria-label="Tandai selesai">
+        <rect class="bg" width="74" height="26" rx="5" fill="#facc15"/>
+        <text x="37" y="17" font-size="11.5" font-weight="700" fill="#111214" text-anchor="middle">Selesai</text>
+      </g>
+      <g id="btnLater" class="act" role="button" tabindex="0" aria-label="Tunda nanti">
+        <rect class="bg" width="60" height="26" rx="5" fill="#1c1d22" stroke="#3c404e"/>
+        <text x="30" y="17" font-size="11.5" font-weight="500" fill="#ffffff" text-anchor="middle">Nanti</text>
+      </g>
+      <g id="btnAck" class="act" role="button" tabindex="0" aria-label="Sudah tahu">
+        <rect class="bg" width="82" height="26" rx="5" fill="transparent"/>
+        <text x="41" y="17" font-size="11.5" font-weight="500" fill="#a7a9b2" text-anchor="middle">Sudah tahu</text>
+      </g>
+    </g>
+    <g id="doneView" opacity="0" pointer-events="none">
+      <path id="chk" d="M 0,6 L 4,10 L 12,1" fill="none" stroke="#4ade80" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <text id="doneTxt" font-size="13" font-weight="600" fill="#ffffff">Tuntas</text>
+      <text id="doneSub" font-size="11" fill="#4ade80" text-anchor="end">14.00</text>
+    </g>
+  </svg>
+  <p class="cap" id="cap"></p>
+</main>
+<script>
+const $=id=>document.getElementById(id),E=id=>document.createElementNS('http://www.w3.org/2000/svg',id);
+const CAPS={
+  1:"Tenang: hanya notch hitam 28x120 di tepi kanan, ruang kerja bersih tanpa gangguan.",
+  2:"Waktunya: rel waktu 13.00-17.00 terbuka di tepi; rak bacaan 14.00 menonjol dengan tiga aksi bertingkat dan 3 tugas lain pada posisinya.",
+  3:"Diabaikan: rak bacaan menarik diri, menyisakan tab kecil 14.00 dan jejak warna tugas di tepi (klik tab untuk membuka lagi).",
+  4:"Mendesak: rel menyempit ke skala menit, batas warna berubah merah muda dengan pengukur tegangan dan hitung mundur aktif.",
+  5:"Selesai: garis datum berubah hijau tuntas, lalu mistar melipat kembali menjadi notch tenang di tepi kanan."
+};
+const OTHERS=[
+  {t:"15.00",y:198,c:"#b6d4f7",n:"Cek RAB struktur",p:"Waduk Sari"},
+  {t:"16.00",y:258,c:"#f0c873",n:"Revisi denah toilet",p:"RS TUV"},
+  {t:"17.00",y:318,c:"#b6d4f7",n:"Rapat koordinasi",p:"Waduk Sari"}
+];
+const ST={
+  1:{rx:652,ry:130,rh:120,sx:652,sy:130,sw:0,sh:120,so:0,to:0,no:1,sc:0,gh:0,do:0,ac:"#facc15"},
+  2:{rx:632,ry:36,rh:308,sx:336,sy:76,sw:296,sh:108,so:1,to:0,no:0,sc:1,gh:0,do:0,ac:"#facc15"},
+  3:{rx:656,ry:60,rh:276,sx:656,sy:112,sw:0,sh:28,so:0,to:1,no:0,sc:.85,gh:0,do:0,ac:"#facc15"},
+  4:{rx:632,ry:36,rh:308,sx:320,sy:73,sw:312,sh:114,so:1,to:0,no:0,sc:1,gh:90,do:0,ac:"#fb7185"},
+  5:{rx:652,ry:130,rh:120,sx:500,sy:168,sw:152,sh:44,so:0,to:0,no:1,sc:0,gh:0,do:1,ac:"#4ade80"}
+};
+const lPath=(x,y,w,h,r)=>{r=Math.min(r,w/2,h/2);return `M ${x+w},${y} L ${x+r},${y} Q ${x},${y} ${x},${y+r} L ${x},${y+h-r} Q ${x},${y+h} ${x+r},${y+h} L ${x+w},${y+h} Z`;};
+let cur={...ST[2]},stage=2,anim=0,playT=0,sec=41*60+58;
+const rm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+function buildScale(s){
+  const g=$('scale');g.innerHTML='';
+  const ticks=s===4?[{l:"-60m",y:58},{l:"-30m",y:92},{l:"14.00",y:126,a:1},{l:"15.00",y:198,o:OTHERS[0]},{l:"16.00",y:258,o:OTHERS[1]},{l:"17.00",y:318,o:OTHERS[2]}]
+    :[{l:"13.00",y:66},{l:"14.00",y:126,a:1},{l:"15.00",y:198,o:OTHERS[0]},{l:"16.00",y:258,o:OTHERS[1]},{l:"17.00",y:318,o:OTHERS[2]}];
+  ticks.forEach(tk=>{
+    const x0=s===3?656:632;
+    const ln=E('line');ln.setAttribute('x1',x0+4);ln.setAttribute('x2',674);ln.setAttribute('y1',tk.y);ln.setAttribute('y2',tk.y);
+    ln.setAttribute('stroke',tk.a?(s===4?'#fb7185':'#facc15'):'#2c2f3a');ln.setAttribute('stroke-width',tk.a?2:1);g.appendChild(ln);
+    if(s!==3){
+      const tx=E('text');tx.setAttribute('x',672);tx.setAttribute('y',tk.y-5);tx.setAttribute('text-anchor','end');
+      tx.setAttribute('font-size','9.5');tx.setAttribute('font-weight',tk.a?'700':'400');
+      tx.setAttribute('fill',tk.a?(s===4?'#fb7185':'#facc15'):'#7b7f8c');tx.textContent=tk.l;g.appendChild(tx);
+    }
+    if(tk.o){
+      const r=E('rect');r.setAttribute('x',x0+4);r.setAttribute('y',tk.y-7);r.setAttribute('width',4);r.setAttribute('height',14);
+      r.setAttribute('rx',1.5);r.setAttribute('fill',tk.o.c);g.appendChild(r);
+      const hit=E('rect');hit.setAttribute('x',x0);hit.setAttribute('y',tk.y-14);hit.setAttribute('width',680-x0);hit.setAttribute('height',28);
+      hit.setAttribute('fill','transparent');hit.setAttribute('class','tick-hit');
+      hit.onmouseenter=()=>showTip(tk.o,tk.y,x0);hit.onmouseleave=()=>$('tip').setAttribute('opacity',0);g.appendChild(hit);
+    }
+  });
+}
+function showTip(o,y,x0){
+  const w=196,x=x0-w-6;$('tipBg').setAttribute('x',x);$('tipBg').setAttribute('y',y-12);$('tipBg').setAttribute('width',w);
+  $('tipDot').setAttribute('x',x+8);$('tipDot').setAttribute('y',y-4);$('tipDot').setAttribute('fill',o.c);
+  $('tipTxt').setAttribute('x',x+20);$('tipTxt').setAttribute('y',y+3.5);$('tipTxt').textContent=`${o.n} (${o.p})`;
+  $('tip').setAttribute('opacity',1);
+}
+function draw(p){
+  const rw=680-p.rx;
+  $('rail').setAttribute('d',lPath(p.rx,p.ry,rw,p.rh,8));
+  $('gauge').setAttribute('height',p.gh);
+  $('notchHair').setAttribute('opacity',p.no);
+  $('notchHair').setAttribute('stroke',stage===5?'#4ade80':'#3c404d');
+  $('scale').setAttribute('opacity',p.sc);
+  $('shelf').setAttribute('d',p.sw>2?lPath(p.sx,p.sy,p.sw,p.sh,8):'');
+  $('shelf').setAttribute('opacity',Math.max(p.so,p.do));
+  $('datum').setAttribute('x1',p.sx);$('datum').setAttribute('x2',p.sx+p.sw);
+  $('datum').setAttribute('y1',p.sy);$('datum').setAttribute('y2',p.sy);
+  $('datum').setAttribute('stroke',stage===4?'#fb7185':stage===5?'#4ade80':'#facc15');
+  $('datum').setAttribute('opacity',p.sw>20?1:0);
+  const c=$('content');c.setAttribute('opacity',p.so);c.setAttribute('pointer-events',p.so>.5?'auto':'none');
+  const lx=p.sx+18,rx=p.sx+p.sw-16,y1=p.sy+22,y2=p.sy+52,y3=p.sy+72;
+  $('metaL').setAttribute('x',lx);$('metaL').setAttribute('y',y1);
+  $('metaL').textContent=stage===4?'MENDESAK':'14.00';
+  $('metaL').setAttribute('fill',stage===4?'#fb7185':'#facc15');
+  const swX=stage===4?lx+76:lx+44;
+  $('projSw').setAttribute('x',swX);$('projSw').setAttribute('y',y1-8);
+  $('projNm').setAttribute('x',swX+13);$('projNm').setAttribute('y',y1);
+  $('metaR').setAttribute('x',rx);$('metaR').setAttribute('y',y1);
+  $('metaR').setAttribute('fill',stage===4?'#fb7185':'#a7a9b2');
+  $('metaR').textContent=stage===4?fmt(sec):'3 menunggu';
+  $('title').setAttribute('x',lx);$('title').setAttribute('y',y2);
+  $('btnDone').setAttribute('transform',`translate(${lx},${y3})`);
+  $('btnDone').querySelector('rect').setAttribute('fill',stage===4?'#fb7185':'#facc15');
+  $('btnLater').setAttribute('transform',`translate(${lx+82},${y3})`);
+  $('btnAck').setAttribute('transform',`translate(${lx+150},${y3})`);
+  const t3=$('tab3');t3.setAttribute('opacity',p.to);t3.setAttribute('pointer-events',p.to>.5?'auto':'none');
+  $('tab3Bg').setAttribute('d',lPath(602,112,54,28,6));
+  $('tab3Bar').setAttribute('x',653);$('tab3Bar').setAttribute('y',112);
+  $('tab3Txt').setAttribute('x',628);$('tab3Txt').setAttribute('y',130);
+  const dv=$('doneView');dv.setAttribute('opacity',p.do);
+  $('chk').setAttribute('transform',`translate(${p.sx+16},${p.sy+16})`);
+  $('doneTxt').setAttribute('x',p.sx+36);$('doneTxt').setAttribute('y',p.sy+26);
+  $('doneSub').setAttribute('x',p.sx+p.sw-14);$('doneSub').setAttribute('y',p.sy+26);
+}
+const fmt=s=>`${String(Math.floor(s/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
+function go(s){
+  stage=s;$('cap').textContent=CAPS[s];$('tip').setAttribute('opacity',0);
+  document.querySelectorAll('.bar button[data-s]').forEach(b=>b.classList.toggle('on',+b.dataset.s===s));
+  buildScale(s);
+  const from={...cur},to=ST[s];cancelAnimationFrame(anim);
+  if(rm){cur={...to};draw(cur);return;}
+  const t0=performance.now(),dur=380;
+  (function step(now){
+    const k=Math.min(1,(now-t0)/dur),e=1-Math.pow(1-k,3);
+    for(const m in to)if(typeof to[m]==='number')cur[m]=from[m]+(to[m]-from[m])*e;
+    draw(cur);if(k<1)anim=requestAnimationFrame(step);
+  })(t0);
+}
+document.querySelectorAll('.bar button[data-s]').forEach(b=>b.onclick=()=>{stopPlay();go(+b.dataset.s);});
+const bind=(id,fn)=>{const el=$(id);el.onclick=()=>{stopPlay();fn();};el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();stopPlay();fn();}};};
+bind('btnDone',()=>go(5));bind('btnLater',()=>go(3));bind('btnAck',()=>go(3));bind('tab3',()=>go(2));
+function stopPlay(){clearInterval(playT);playT=0;$('play').textContent='Putar semua';}
+$('play').onclick=()=>{
+  if(playT){stopPlay();return;}
+  let seq=[1,2,3,4,5,1],i=0;go(seq[i++]);$('play').textContent='Hentikan';
+  playT=setInterval(()=>{if(i>=seq.length){stopPlay();return;}go(seq[i++]);},1900);
+};
+setInterval(()=>{if(stage===4&&sec>0){sec--;$('metaR').textContent=fmt(sec);}},1000);
+go(2);
+</script>
+</body>
+</html>

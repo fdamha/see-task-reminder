@@ -149,6 +149,12 @@ pub struct AppCache {
     pub notch_y_ratio: Option<f64>,
     #[serde(default)]
     pub starred_task_ids: Vec<String>,
+    /// Task id -> local "HH:MM". Google Tasks only keeps the date.
+    #[serde(default)]
+    pub task_times: HashMap<String, String>,
+    /// Task id -> local "YYYY-MM-DDTHH:MM" when it was made (or first seen here).
+    #[serde(default)]
+    pub task_created: HashMap<String, String>,
     #[serde(default)]
     pub card_layouts: HashMap<String, HashMap<String, CardLayout>>,
     #[serde(default)]
@@ -176,6 +182,8 @@ impl Default for AppCache {
             auth_expired: false,
             notch_y_ratio: None,
             starred_task_ids: Vec::new(),
+            task_times: HashMap::new(),
+            task_created: HashMap::new(),
             card_layouts: HashMap::new(),
             all_tab_order: Vec::new(),
             theme_mode: default_theme_mode(),

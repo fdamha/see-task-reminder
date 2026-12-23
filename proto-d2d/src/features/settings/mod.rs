@@ -1,4 +1,4 @@
-//! Full-panel settings overlay: theme, open trigger, animations, zoom, and shortcut legend.
+//! Full-panel settings overlay: theme, open trigger, animations, zoom, reminder times, and shortcut legend.
 
 use std::time::Instant;
 
@@ -16,6 +16,7 @@ use crate::data::Shared;
 use crate::features::{Action, Face, Feature, Frame, Hit, Key};
 use crate::icons::{self, Icon};
 use crate::paint::{clip_rect, draw_text, mix_hex, rect_f, rgba, rrect, CARD_R};
+use crate::reminder::Times;
 use crate::settings::{Settings, ZOOMS};
 
 const HIT_BACKDROP: u8 = 0;
@@ -34,8 +35,17 @@ const NOTE_H: f32 = 14.0;
 const ROW_GAP: f32 = 8.0;
 const ROWS: usize = 4;
 const SHORTCUT_ROW_H: f32 = 17.0;
+const TIME_ROW_H: f32 = 22.0;
+const TIME_ROW_GAP: f32 = 4.0;
+/// Title and note above the first reminder row.
+const TIME_HEAD_H: f32 = 18.0 + NOTE_H + 6.0;
+const TIME_VALUE_W: f32 = 44.0;
+const TIME_STEP: u16 = 30;
+/// Rows `ROWS..ROWS + TIME_ROWS.len()` are reminder times: column 0 = "-", 1 = "+".
+const TIME_ROWS: [&str; 5] = ["Sehari sebelumnya (H-1)", "Pagi", "Siang", "Sore", "Petang"];
+const NAV_ROWS: usize = ROWS + TIME_ROWS.len();
 
-const SHORTCUTS: [(&str, &str); 11] = [
+const SHORTCUTS: [(&str, &str); 12] = [
     ("Alt+Shift+Y", "Buka/tutup panel"),
     ("Alt+Shift+N", "Tambah cepat"),
     ("Panah, Spasi, Enter", "Pilih, centang, edit"),
@@ -45,6 +55,7 @@ const SHORTCUTS: [(&str, &str); 11] = [
     ("N", "Tambah tugas"),
     ("Ctrl+K", "Cari"),
     ("besok, senin, tgl 5, +3", "Tanggal tugas"),
+    ("jam 14", "Jam tugas"),
     ("!", "Fokus hari ini"),
     ("Klik kanan", "Menu kartu"),
 ];
@@ -80,7 +91,34 @@ fn current_col(row: usize, data: &Shared) -> usize {
     }
 }
 
+fn time_field(times: &mut Times, i: usize) -> Option<&mut u16> {
+    Some(match i {
+        0 => &mut times.day_before,
+        1 => &mut times.morning,
+        2 => &mut times.noon,
+        3 => &mut times.afternoon,
+        4 => &mut times.evening,
+        _ => return None,
+    })
+}
+
+/// The next half hour earlier or later, within 00:30..23:30.
+fn step_time(minutes: u16, later: bool) -> u16 {
+    let next = if later {
+        (minutes / TIME_STEP + 1) * TIME_STEP
+    } else {
+        minutes.div_ceil(TIME_STEP).saturating_sub(1) * TIME_STEP
+    };
+    next.clamp(TIME_STEP, 24 * 60 - TIME_STEP)
+}
+
 fn action_for(row: usize, col: usize, data: &Shared) -> Option<Action> {
+    if row >= ROWS {
+        let mut times = data.settings.times;
+        let value = time_field(&mut times, row - ROWS)?;
+        *value = step_time(*value, col == 1);
+        return Some(Action::SetSettings(Settings { times, ..data.settings }));
+    }
     match row {
         0 => {
             let mode = match col {
@@ -106,6 +144,11 @@ fn action_for(row: usize, col: usize, data: &Shared) -> Option<Action> {
     }
 }
 
+fn times_height() -> f32 {
+    let n = TIME_ROWS.len() as f32;
+    PAD + TIME_HEAD_H + n * TIME_ROW_H + (n - 1.0) * TIME_ROW_GAP + PAD
+}
+
 fn card_heights() -> (f32, f32) {
     let card1_h = PAD + (LABEL_H + 4.0 + SEG_H) * ROWS as f32 + ROW_GAP * (ROWS - 1) as f32 + 3.0 + NOTE_H + PAD;
     let card2_h = PAD + 18.0 + 6.0 + SHORTCUTS.len() as f32 * SHORTCUT_ROW_H + PAD;
@@ -114,10 +157,14 @@ fn card_heights() -> (f32, f32) {
 
 fn full_height() -> f32 {
     let (card1_h, card2_h) = card_heights();
-    PAD + HEADER_H + BODY_GAP + card1_h + 8.0 + card2_h + PAD
+    PAD + HEADER_H + BODY_GAP + card1_h + 8.0 + times_height() + 8.0 + card2_h + PAD
 }
 
 fn row_bounds(row: usize) -> (f32, f32) {
+    if row >= ROWS {
+        let y = card_heights().0 + 8.0 + PAD + TIME_HEAD_H + (row - ROWS) as f32 * (TIME_ROW_H + TIME_ROW_GAP);
+        return (y, y + TIME_ROW_H);
+    }
     let mut y = PAD;
     for r in 0..row {
         y += LABEL_H + 4.0 + SEG_H;
@@ -269,7 +316,8 @@ impl Feature for SettingsPage {
         let body_top = hy + HEADER_H + BODY_GAP;
         let body_bottom = (data.panel_h - PAD).max(body_top);
         let (card1_h, card2_h) = card_heights();
-        let content_h = card1_h + 8.0 + card2_h;
+        let times_h = times_height();
+        let content_h = card1_h + 8.0 + times_h + 8.0 + card2_h;
         self.body_h = body_bottom - body_top;
         self.max_scroll = (content_h - self.body_h).max(0.0);
         if self.scroll.target() > self.max_scroll {
@@ -365,8 +413,53 @@ impl Feature for SettingsPage {
             }
         }
 
-        // Card 2: shortcut and quick-add legend.
-        let c2_y = c1_y + card1_h + 8.0;
+        // Card 2: reminder times.
+        let ct_y = c1_y + card1_h + 8.0;
+        // SAFETY: f.dc and f.brush are valid.
+        unsafe {
+            f.brush.SetColor(&rgba(t.surface, 1.0));
+            f.dc.FillRoundedRectangle(&rrect(f.x0, ct_y, f.x1, ct_y + times_h, CARD_R), &f.brush);
+        }
+        let mut ty = ct_y + PAD;
+        draw_text(f.dc, &f.brush, &fmt_card_title, "Pengingat", rect_f(cx0, ty, cx1, ty + 18.0), rgba(t.ink, 1.0));
+        draw_text(f.dc, &f.brush, &fmt_note, "Tugas berjam: juga 1 jam sebelumnya", rect_f(cx0, ty + 18.0, cx1, ty + 18.0 + NOTE_H), rgba(t.muted, 1.0));
+        ty += TIME_HEAD_H;
+        let mut times = data.settings.times;
+        let plus_x = cx1 - TIME_ROW_H;
+        let value_x = plus_x - TIME_VALUE_W;
+        let minus_x = value_x - TIME_ROW_H;
+        for (i, title) in TIME_ROWS.iter().enumerate() {
+            let row = ROWS + i;
+            let yb = ty + TIME_ROW_H;
+            draw_text(f.dc, &f.brush, &fmt_label, title, rect_f(cx0, ty, minus_x - 6.0, yb), rgba(t.ink, 1.0));
+            for (col, x, sign) in [(0, minus_x, "-"), (1, plus_x, "+")] {
+                let is_hov = hov == Some((HIT_OPT, row, col));
+                let bg = if is_hov { mix_hex(t.surface_hover, t.surface_strong, f.hover_t) } else { t.surface_strong };
+                // SAFETY: f.dc and f.brush are valid.
+                unsafe {
+                    f.brush.SetColor(&rgba(bg, 1.0));
+                    f.dc.FillRoundedRectangle(&rrect(x, ty, x + TIME_ROW_H, yb, SEG_R), &f.brush);
+                }
+                draw_text(f.dc, &f.brush, &fmt_btn, sign, rect_f(x, ty, x + TIME_ROW_H, yb), rgba(t.ink, 1.0));
+                if let Some(hit_rect) = clip_rect([x, ty, x + TIME_ROW_H, yb], body_clip) {
+                    f.hit(HIT_OPT, row, col, hit_rect);
+                }
+            }
+            let minutes = time_field(&mut times, i).map_or(0, |m| *m);
+            let value = format!("{:02}.{:02}", minutes / 60, minutes % 60);
+            draw_text(f.dc, &f.brush, &fmt_btn, &value, rect_f(value_x, ty, plus_x, yb), rgba(t.ink, 1.0));
+            if self.focus.is_some_and(|(r, _)| r == row) {
+                // SAFETY: f.dc and f.brush are valid.
+                unsafe {
+                    f.brush.SetColor(&rgba(t.ink, 1.0));
+                    f.dc.DrawRoundedRectangle(&rrect(minus_x - 2.0, ty - 1.0, cx1 + 2.0, yb + 1.0, SEG_R), &f.brush, 2.0, None);
+                }
+            }
+            ty = yb + TIME_ROW_GAP;
+        }
+
+        // Card 3: shortcut and quick-add legend.
+        let c2_y = ct_y + times_h + 8.0;
         let c2_rr = rrect(f.x0, c2_y, f.x1, c2_y + card2_h, CARD_R);
         // SAFETY: f.dc and f.brush are valid.
         unsafe {
@@ -437,19 +530,24 @@ impl Feature for SettingsPage {
                 Some(None)
             }
             Key::Up => {
-                let row = self.focus.map_or(0, |(r, _)| (r + ROWS - 1) % ROWS);
-                self.focus = Some((row, current_col(row, data)));
+                let row = self.focus.map_or(0, |(r, _)| (r + NAV_ROWS - 1) % NAV_ROWS);
+                let col = if row < ROWS { current_col(row, data) } else { 0 };
+                self.focus = Some((row, col));
                 self.ensure_row_visible(row);
                 Some(None)
             }
             Key::Down => {
-                let row = self.focus.map_or(0, |(r, _)| (r + 1) % ROWS);
-                self.focus = Some((row, current_col(row, data)));
+                let row = self.focus.map_or(0, |(r, _)| (r + 1) % NAV_ROWS);
+                let col = if row < ROWS { current_col(row, data) } else { 0 };
+                self.focus = Some((row, col));
                 self.ensure_row_visible(row);
                 Some(None)
             }
             Key::Left => {
                 let (row, col) = self.focus.unwrap_or_else(|| (0, current_col(0, data)));
+                if row >= ROWS {
+                    return Some(action_for(row, 0, data));
+                }
                 let n = row_options(row).len();
                 let next = (col + n - 1) % n;
                 self.focus = Some((row, next));
@@ -457,6 +555,9 @@ impl Feature for SettingsPage {
             }
             Key::Right => {
                 let (row, col) = self.focus.unwrap_or_else(|| (0, current_col(0, data)));
+                if row >= ROWS {
+                    return Some(action_for(row, 1, data));
+                }
                 let n = row_options(row).len();
                 let next = (col + 1) % n;
                 self.focus = Some((row, next));
@@ -464,7 +565,8 @@ impl Feature for SettingsPage {
             }
             Key::Enter | Key::Space => {
                 if let Some((row, col)) = self.focus {
-                    Some(action_for(row, col, data))
+                    // a time has nothing to confirm: Left and Right change it
+                    Some(if row < ROWS { action_for(row, col, data) } else { None })
                 } else {
                     self.focus = Some((0, current_col(0, data)));
                     Some(None)
@@ -493,5 +595,20 @@ impl Feature for SettingsPage {
             self.scroll.add(delta, self.max_scroll);
         }
         Some(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reminder_time_steps_stay_within_the_day() {
+        assert_eq!(step_time(9 * 60, true), 9 * 60 + 30);
+        assert_eq!(step_time(9 * 60, false), 8 * 60 + 30);
+        assert_eq!(step_time(12 * 60 + 15, false), 12 * 60);
+        assert_eq!(step_time(30, false), 30);
+        assert_eq!(step_time(0, false), 30);
+        assert_eq!(step_time(23 * 60 + 30, true), 23 * 60 + 30);
     }
 }
