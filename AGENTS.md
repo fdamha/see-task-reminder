@@ -10,7 +10,7 @@ Single entrypoint for all coding agents (Antigravity, Claude Code, Codex, etc.).
 
 ## Hard Invariants
 
-1. **Native Direct2D is the target (decided 2026-12-20)**: new UI work goes into the native Rust crate (`proto-d2d/`, `windows` crate, no web view), following `DEVELOPMENT.md` Phase 15. The Tauri app (`src/`, `src-tauri/`) stays the shipping app until parity: bug fixes only, using Tauri v2 APIs, plugins and config schema exclusively.
+1. **Native Direct2D is the shipping app (since v0.6.0)**: new UI work goes into the native Rust crate (`proto-d2d/`, `windows` crate, no web view), following `DEVELOPMENT.md` Phase 15. The Tauri app (`src/`, `src-tauri/`) stopped at v0.5.0 and is kept as the behavior reference: bug fixes only, using Tauri v2 APIs, plugins and config schema exclusively.
 2. **Minimal blast radius**: Scope each change to the single responsible module (Tauri app: `DEVELOPMENT.md` Section 3; native crate: one file per concern in `proto-d2d/src/`). In the Tauri app, keep `src-tauri/src/lib.rs` wiring-only and route all frontend IPC exclusively through `src/lib/tauriApi.ts`.
 3. **Runtime data stays outside Git**: Store `credentials.json`, `tokens.json`, and `cache.json` under `%APPDATA%\SeeTaskReminder\`. Keep secrets and user data out of the repository.
 4. **One sub-feature or bug fix per session**: Execute only the requested scope. Leave unrelated modules untouched.

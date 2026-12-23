@@ -26,4 +26,5 @@ Keep this file short (status + next step). Move finished history to [`PROGRESS_A
 
 Tambahkan entri pendek di atas; yang lama pindah ke arsip.
 
+- **2026-12-23:** Audit instruksi: `AGENTS.md` aturan 1 diperbarui (app native yang dirilis, Tauri berhenti di v0.5.0). Tidak ada perubahan kode.
 - **2026-12-23:** Merapikan catatan: riwayat dipindah ke `PROGRESS_ARCHIVE.md`, `AGENTS.md`/`CLAUDE.md` diperbarui. Tidak ada perubahan kode.
