@@ -1,0 +1,89 @@
+<!--
+NAMA: PINTU LIPAT
+IDE: Notch hanya punya satu gerak: melebar. Tingginya selalu 120 px, seperti pintu lipat.
+     Di dalamnya setiap tugas adalah satu bilah; lebar bilah = seberapa penting saat ini.
+     Bilah tugas aktif melebar jadi tombol Selesai yang menempel di tepi; bilah lain melebar saat disentuh.
+KEKUATAN: paling rapi dan mudah dibuat; Selesai di tepi layar, kursor tinggal didorong ke kanan.
+KELEMAHAN: pita lebar menutup jalur tengah layar; paling tenang bentuknya, kejutannya ada di gerak.
+GRID: y=130..250. Judul x=314, tombol kecil x=504..588, Selesai x=596..680, celah 8. Mendesak menambah kolom 108 di kiri.
+-->
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Pintu Lipat</title>
+<style>
+:root{color-scheme:light dark}
+body{margin:0;font-family:"Segoe UI",system-ui,sans-serif}
+main{max-width:680px}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+nav button{font:13px "Segoe UI",system-ui,sans-serif;padding:6px 11px;border-radius:8px;border:1px solid #8886;background:transparent;color:CanvasText;cursor:pointer}
+nav button[aria-pressed=true]{background:#111214;color:#fff;border-color:#8889}
+svg.st{display:block;width:100%;border-radius:12px;background:#2a2c33}
+#cap{font-size:14px;line-height:1.5;margin:10px 2px;min-height:42px;color:CanvasText}
+text{fill:#fff;font-family:"Segoe UI",system-ui,sans-serif}
+.m{fill:#a7a9b2;font-size:13px}.b{font-weight:600}.k{fill:#111214}
+.c{opacity:0;visibility:hidden;transition:opacity .1s,visibility 0s .1s}
+.c.on{opacity:1;visibility:visible;transition:opacity .24s .12s,visibility 0s .12s}
+.a{cursor:pointer;outline:none}.a text{font-size:13px;font-weight:600;text-anchor:middle;pointer-events:none}
+.a.q rect{fill:#1c1d22;transition:fill .15s}.a.q:hover rect,.a.q:focus-visible rect{fill:#34363e}.a.q text{fill:#d4d5da}
+#act{transition:fill .3s}#hit:hover~#hl,#hit:focus-visible~#hl{opacity:.35}#hl{opacity:0;transition:opacity .15s}
+@media (prefers-reduced-motion:reduce){.c,.c.on,#act{transition:none}}
+</style></head><body><main>
+<nav id="nav"></nav>
+<svg class="st" viewBox="0 0 680 380" role="img" aria-label="Peragaan pengingat di tepi kanan layar">
+ <rect x="28" y="28" width="592" height="324" rx="8" fill="#343740"/>
+ <g fill="#3e414b"><rect x="28" y="28" width="592" height="26" rx="8"/><rect x="48" y="74" width="92" height="258" rx="4"/></g>
+ <g fill="none" stroke="#4c505c" stroke-width="2"><path d="M172 92H588V316H172ZM172 204H330V316M330 92V160M452 92V204H588M452 250V316"/><path d="M330 160A44 44 0 0 1 374 204" stroke-width="1"/></g>
+ <clipPath id="cp"><path id="cpp"/></clipPath>
+ <path id="body" fill="#111214"/>
+ <g clip-path="url(#cp)">
+  <g id="numG"><g class="c" data-s="4"><text id="num" x="-3" y="196" class="b" style="font-size:62px;fill:#fb7185;letter-spacing:-2px">42</text><text x="1" y="221" class="b" style="font-size:14px;fill:#fb7185">menit lagi</text></g></g>
+  <g id="ttl"><g class="c" data-s="24"><text id="jam" x="0" y="162" class="b" style="font-size:15px">14.00</text><text x="49" y="162" class="m">RS TUV</text>
+   <text x="-1" y="192" class="b" style="font-size:24px">Kirim gambar</text><text x="-1" y="221" class="b" style="font-size:24px">kerja lantai 2</text></g></g>
+  <g id="mini"><g class="c" data-s="24"><g class="a q" data-go="3" tabindex="0" role="button"><rect x="504" y="138" width="84" height="48" rx="8"/><text x="546" y="166.5">Nanti</text></g>
+   <g class="a q" data-go="1" tabindex="0" role="button"><rect x="504" y="194" width="84" height="48" rx="8"/><text x="546" y="222.5">Sudah tahu</text></g></g></g>
+  <g id="slats"></g>
+  <rect id="act"/>
+  <g id="done"><g class="c" data-s="24"><g class="a" data-go="5"><rect id="hit" x="596" y="130" width="84" height="120" fill="transparent" tabindex="0" role="button" aria-label="Selesai"/><rect id="hl" x="596" y="130" width="84" height="120" fill="#fff" pointer-events="none"/>
+   <path d="M627 180l8 8 15-16" fill="none" stroke="#111214" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/><text x="638" y="213" class="k">Selesai</text></g></g></g>
+  <g class="c a" data-s="3" data-go="2" tabindex="0" role="button" aria-label="Buka lagi pengingat"><rect x="614" y="130" width="66" height="120" fill="transparent"/><text x="672" y="194.5" style="font-size:12px;fill:#facc15;text-anchor:end">14.00</text></g>
+  <g id="fin"><g class="c" data-s="5"><path d="M506 190l10 10 19-20" fill="none" stroke="#111214" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/><text x="552" y="189" class="b k" style="font-size:22px">Tuntas</text><text x="553" y="208" class="k" style="font-size:13px">3 tugas lagi</text></g></g>
+ </g>
+</svg>
+<p id="cap" aria-live="polite"></p></main>
+<script>
+const $=(s,e=document)=>[...e.querySelectorAll(s)],id=s=>document.getElementById(s),NS='http://www.w3.org/2000/svg',still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+// W lebar notch; bilah tugas lain: i jarak awal, w lebar, g celah, h tinggi; bilah aktif: r jarak ke tepi, aw lebar, ah tinggi
+const S={1:{W:28,i:3.5,w:3,g:3,h:88,r:3.5,aw:3,ah:88},2:{W:424,i:14,w:6,g:6,h:92,r:0,aw:84,ah:120},3:{W:66,i:7,w:2,g:3,h:88,r:0,aw:3,ah:120},
+ 4:{W:532,i:14,w:6,g:6,h:92,r:0,aw:84,ah:120},5:{W:200,i:-30,w:6,g:2,h:92,r:0,aw:204,ah:120},6:{W:28,i:6.5,w:3,g:3,h:88,r:0,aw:0,ah:120}};
+const COL={1:'#c4b5fd',2:'#facc15',3:'#facc15',4:'#fb7185',5:'#4ade80',6:'#4ade80'};
+const CAP={1:'Tenang: empat bilah tipis di dalam notch, satu untuk setiap tugas hari ini.',
+2:'Waktunya: notch melebar tanpa menambah tinggi. Selesai menempel di tepi supaya mudah dikenai kursor; tiga bilah di kiri adalah tugas lain dan ikut melebar saat disentuh.',
+3:'Diabaikan: notch menyempit sampai selebar jamnya saja. Klik untuk membuka lagi.',
+4:'Mendesak: notch melebar sekali lagi untuk hitung mundur, judul tidak bergeser. Di peragaan ini satu menit dipercepat jadi 3 detik.',
+5:'Selesai: bilah tugas ini melebar memenuhi notch jadi hijau, lalu terlipat habis ke tepi.',
+6:'Tenang lagi: tersisa tiga bilah untuk tiga tugas.'};
+const T=[['#f0c873','Cek RAB struktur','Waduk Sari'],['#b6d4f7','Revisi denah toilet','RS TUV'],['#d9e3ac','Rapat koordinasi','Waduk Sari']];
+let st=1,cur={...S[1],e0:0,e1:0,e2:0},vel={},hov=-1,timers=[],play=false,num=42,last=performance.now(),raf=0;
+T.forEach((t,i)=>id('slats').insertAdjacentHTML('beforeend',`<g><clipPath id="sc${i}"><rect/></clipPath><rect fill="${t[0]}"/><rect class="h" fill="transparent"/><g clip-path="url(#sc${i})" pointer-events="none"><g class="t"><text y="187" class="b k" style="font-size:13.5px">${t[1]}</text><text y="206" class="k" style="font-size:12.5px">${t[2]}</text></g></g></g>`));
+const slat=$('#slats>g').map((g,i)=>{g.onmouseenter=()=>{if(st==2||st==4){hov=i;kick()}};g.onmouseleave=()=>{hov=-1;kick()};return{c:g.querySelector('clipPath rect'),r:g.children[1],h:g.querySelector('.h'),t:g.querySelector('.t')}});
+const set=(e,x,y,w,h,r)=>{for(const[k,v]of Object.entries({x,y,width:Math.max(0,w),height:Math.max(0,h),rx:r}))e.setAttribute(k,v)};
+function draw(){const c=cur,E=c.e0+c.e1+c.e2,L=680-c.W-E,r=Math.min(16,(680-L)*.45),d=`M690 130H${L+r}Q${L} 130 ${L} ${130+r}V${250-r}Q${L} 250 ${L+r} 250H690Z`;
+ id('body').setAttribute('d',d);id('cpp').setAttribute('d',d);let x=L+c.i;
+ slat.forEach((s,i)=>{const e=c['e'+i],w=c.w+e,h=c.h;for(const q of[s.r,s.c])set(q,x,190-h/2,w,h,Math.min(w/2,3+e*.04));set(s.h,x-c.g/2,130,w+c.g,120,0);s.t.setAttribute('transform',`translate(${x+13} 0)`);s.t.setAttribute('opacity',Math.max(0,(e-60)/80));x+=w+c.g});
+ set(id('act'),680-c.r-c.aw,190-c.ah/2,c.aw,c.ah,c.ah<119?1.5:0);
+ id('ttl').setAttribute('transform',`translate(${314+Math.max(0,424-c.W)} 0)`);const f=(a,b)=>Math.max(0,Math.min(1,(c.W-a)/(b-a)));id('ttl').setAttribute('opacity',f(385,420));id('mini').setAttribute('opacity',f(350,415));id('numG').setAttribute('opacity',f(490,528));id('done').setAttribute('opacity',Math.max(0,Math.min(1,(c.aw-70)/12)));id('fin').setAttribute('opacity',Math.max(0,Math.min(1,(c.aw-165)/30)));id('numG').setAttribute('transform',`translate(${L+E+58} 0)`)}
+function tick(n){raf=0;const dt=Math.max(0,Math.min(.04,(n-last)/1000)),t={...S[st],e0:0,e1:0,e2:0};last=n;if(hov>=0&&(st==2||st==4))t['e'+hov]=138;let mv=0;
+ for(let q=0;q<4;q++)for(const k in t){vel[k]=(vel[k]||0)+((t[k]-cur[k])*190-(vel[k]||0)*25)*dt/4;cur[k]+=vel[k]*dt/4}
+ for(const k in t)mv=Math.max(mv,Math.abs(vel[k]),Math.abs(t[k]-cur[k]));
+ if(still||mv<.02){Object.assign(cur,t);vel={};draw();return}draw();raf=requestAnimationFrame(tick)}
+function kick(){if(still)tick(performance.now());else if(!raf){last=performance.now();raf=requestAnimationFrame(tick)}}
+const later=(f,ms)=>timers.push(setTimeout(f,ms));
+function go(s,keep){timers.forEach(clearTimeout);timers=[];if(!keep)play=false;st=s;hov=-1;
+ $('.c').forEach(e=>e.classList.toggle('on',e.dataset.s.includes(s)));id('act').style.fill=COL[s];if(s==2||s==4)id('jam').style.fill=COL[s];
+ $('#nav button').forEach((b,i)=>b.setAttribute('aria-pressed',play?i==5:i+1==(s==6?1:s)));id('cap').textContent=CAP[s];
+ if(s==4){num=42;id('num').textContent=num;const f=()=>{num=num>10?num-1:42;id('num').textContent=num;later(f,3000)};later(f,3000)}
+ if(s==5)later(()=>go(6,true),2000);kick()}
+['1 Tenang','2 Waktunya','3 Diabaikan','4 Mendesak','5 Selesai','Putar semua'].forEach((t,i)=>{const b=document.createElement('button');b.textContent=t;id('nav').append(b);b.onclick=()=>i<5?go(i+1):run()});
+function run(){const step=i=>{play=true;go(i,true);if(i<5)later(()=>step(i+1),i>1?3600:1600)};step(1)}
+$('[data-go]').forEach(e=>{e.onclick=()=>go(+e.dataset.go);e.onkeydown=v=>{if(v.key=='Enter'||v.key==' '){v.preventDefault();e.onclick()}}});
+draw();go(+location.hash[1]||2);
+</script></body></html>

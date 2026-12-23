@@ -1,0 +1,96 @@
+<!--
+NAMA: KANTILEVER
+IDE: Satu node tugas pecah menjadi 52 node kecil yang membangun angka jam raksasa,
+     berdiri di atas balok kantilever yang keluar dari tepi layar dan memuat judul.
+     Node yang sama menyusun ulang diri: jam, jam mini, hitung mundur, centang, lalu satu titik lagi.
+KEKUATAN: terbaca sekilas dari jauh; satu benda yang sama di semua tahap; jelas bertumpu ke tepi.
+KELEMAHAN: gerakannya paling ramai saat muncul; jam lebih menonjol daripada judul tugas.
+GRID: tiang x=652..680, balok y=200..256, sumbu kiri isi x=388, tombol y=264..300, celah 8.
+-->
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Kantilever</title>
+<style>
+:root{color-scheme:light dark}
+body{margin:0;font-family:"Segoe UI",system-ui,sans-serif}
+main{max-width:680px}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+nav button{font:13px "Segoe UI",system-ui,sans-serif;padding:6px 11px;border-radius:8px;border:1px solid #8886;background:transparent;color:CanvasText;cursor:pointer}
+nav button[aria-pressed=true]{background:#111214;color:#fff;border-color:#8889}
+svg.st{display:block;width:100%;border-radius:12px;background:#2a2c33}
+#cap{font-size:14px;line-height:1.5;margin:10px 2px;min-height:42px;color:CanvasText}
+text{fill:#fff;font-family:"Segoe UI",system-ui,sans-serif}
+.m{fill:#a7a9b2;font-size:12.5px}.b{font-weight:600}
+.c{opacity:0;visibility:hidden;transition:opacity .1s,visibility 0s .1s}
+.c.on{opacity:1;visibility:visible;transition:opacity .24s .3s,visibility 0s .3s}
+.a{cursor:pointer;outline:none}.a text{font-size:13px;font-weight:600;text-anchor:middle;pointer-events:none}.a rect{transition:fill .15s}
+.a.q rect{fill:#111214}.a.q:hover rect,.a.q:focus-visible rect{fill:#34363e}.a.q text{fill:#d4d5da}
+.a.p text{fill:#111214}.a.p:hover rect,.a.p:focus-visible rect{fill:#fff}
+#sw circle{transition:fill .35s}
+@media (prefers-reduced-motion:reduce){.c,.c.on,#sw circle{transition:none}}
+</style></head><body><main>
+<nav id="nav"></nav>
+<svg class="st" viewBox="0 0 680 380" role="img" aria-label="Peragaan pengingat di tepi kanan layar">
+ <rect x="28" y="28" width="592" height="324" rx="8" fill="#343740"/>
+ <g fill="#3e414b"><rect x="28" y="28" width="592" height="26" rx="8"/><rect x="48" y="74" width="92" height="258" rx="4"/></g>
+ <g fill="none" stroke="#4c505c" stroke-width="2"><path d="M172 92H588V316H172ZM172 204H330V316M330 92V160M452 92V204H588M452 250V316"/><path d="M330 160A44 44 0 0 1 374 204" stroke-width="1"/></g>
+ <clipPath id="cb"><path id="cbp"/></clipPath><clipPath id="ct"><path id="ctp"/></clipPath>
+ <g id="ground" fill="#111214"></g>
+ <g fill="#111214"><path id="spine"/><path id="beam"/><path id="tag"/></g>
+ <g id="sw" pointer-events="none"></g><g id="tasks"></g>
+ <g clip-path="url(#cb)"><g class="c" data-s="24"><text x="387" y="225" class="b" style="font-size:18.5px">Kirim gambar kerja lantai 2</text><text x="388" y="244" class="m" id="meta">RS TUV</text></g></g>
+ <g clip-path="url(#ct)"><g class="c" data-s="4"><text x="582" y="189" class="b" style="font-size:13px;fill:#fb7185">menit lagi</text></g></g>
+ <g class="c" data-s="24" id="acts"></g>
+ <g class="c a" data-s="3" data-go="2" tabindex="0" role="button" aria-label="Buka lagi pengingat"><rect x="642" y="126" width="38" height="128" fill="transparent"/></g>
+ <g clip-path="url(#cb)"><g class="c" data-s="5"><text x="522" y="255" class="b" style="font-size:15px;fill:#4ade80">Tuntas</text><text x="580" y="255" class="m">3 tugas lagi</text></g></g>
+</svg>
+<p id="cap" aria-live="polite"></p></main>
+<script>
+const $=(s,e=document)=>[...e.querySelectorAll(s)],id=s=>document.getElementById(s),NS='http://www.w3.org/2000/svg',still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const G={0:'0110 1001 1001 1001 1001 1001 0110',1:'010 110 010 010 010 010 111',2:'0110 1001 0001 0010 0100 1000 1111',3:'1110 0001 0001 0110 0001 0001 1110',4:'1001 1001 1001 1111 0001 0001 0001',
+5:'1111 1000 1110 0001 0001 1001 0110',6:'0110 1000 1000 1110 1001 1001 0110',7:'1111 0001 0001 0010 0010 0100 0100',8:'0110 1001 1001 0110 1001 1001 0110',9:'0110 1001 1001 0111 0001 0001 0110','.':'0 0 0 0 0 0 1'};
+// teks -> titik; x,y = pusat titik kiri bawah, P = jarak titik
+function dots(s,x,y,P){const o=[];let c=0;for(const ch of s){const r=G[ch].split(' ');for(let i=0;i<r[0].length;i++)r.forEach((l,j)=>l[i]=='1'&&o.push([x+(c+i)*P,y-(6-j)*P]));c+=r[0].length+1}return o}
+const chk=[];[[0,3],[1,4],[2,5],[3,6],[4,5],[5,4],[6,3],[7,2],[8,1]].forEach(([c,r])=>chk.push([520+c*14,222-(6-r)*14],[520+c*14,222-(7-r)*14]));
+const N=52,home=[[666,154]];
+const mini=[...dots('14',652.5,160,3),...dots('00',651,187,3)];
+// d titik, r jari titik, g jari alas hitam, c warna; v: tiang w,y0,y1; balok bx,b0,b1; tx label menit; k = posisi & ukuran tugas lain
+const S={1:{d:home,r:4.5,g:0,c:'#c4b5fd',v:{w:28,y0:130,y1:250,bx:656,b0:200,b1:240,tx:656},k:[178,202,226,4.5]},
+2:{d:dots('14.00',392.5,190,12.5),r:4.4,g:10,c:'#facc15',v:{w:28,y0:104,y1:300,bx:368,b0:200,b1:256,tx:656},k:[128,152,176,4.5]},
+3:{d:mini,r:1.45,g:0,c:'#facc15',v:{w:36,y0:130,y1:250,bx:656,b0:200,b1:240,tx:656},k:[205,220,235,4]},
+4:{d:dots('42',395,186,20),r:7.2,g:15.5,c:'#fb7185',v:{w:28,y0:56,y1:300,bx:368,b0:200,b1:256,tx:570},k:[80,104,128,4.5]},
+5:{d:chk,r:5,g:11,c:'#4ade80',v:{w:28,y0:130,y1:264,bx:506,b0:232,b1:268,tx:656},k:[154,178,202,4.5]},
+6:{d:home,r:0,g:0,c:'#4ade80',v:{w:28,y0:130,y1:250,bx:656,b0:200,b1:240,tx:656},k:[166,190,214,4.5]}};
+const CAP={1:'Tenang: notch berisi empat node, satu untuk setiap tugas hari ini.',
+2:'Waktunya: node tugas ini pecah dan membangun angka jam di atas balok yang bertumpu ke tepi. Judul tertulis utuh; tiga node di tiang adalah tugas lain, arahkan kursor untuk namanya.',
+3:'Diabaikan: node yang sama melipat diri jadi jam mini di dalam notch, tegak dan terbaca. Klik untuk membuka lagi.',
+4:'Mendesak: node bergabung jadi lebih besar dan menyusun sisa menit. Di peragaan ini satu menit dipercepat jadi 3 detik.',
+5:'Selesai: semua node menyusun centang hijau, balok ditarik masuk, lalu notch kembali dengan satu node lebih sedikit.',
+6:'Tenang lagi: tersisa tiga node untuk tiga tugas.'};
+const mk=(p,f)=>{const e=document.createElementNS(NS,'circle');if(f)e.setAttribute('fill',f);id(p).append(e);return e};
+const P=Array.from({length:N},()=>({g:mk('ground'),e:mk('sw'),x:666,y:154,r:4.5,q:0}));
+const T=[['#f0c873','Cek RAB struktur · Waduk Sari'],['#b6d4f7','Revisi denah toilet · RS TUV'],['#d9e3ac','Rapat koordinasi · Waduk Sari']].map(([c,t],i)=>{const e=mk('tasks',c);e.setAttribute('stroke','transparent');e.setAttribute('stroke-width',14);
+ e.onmouseenter=()=>id('meta').textContent=t;e.onmouseleave=()=>id('meta').textContent='RS TUV';return{e,y:178+24*i,r:4.5}});
+[['Selesai',368,108,5,'p'],['Nanti',484,64,3,'q'],['Sudah tahu',556,88,1,'q']].forEach(([t,x,w,go,k])=>id('acts').insertAdjacentHTML('beforeend',`<g class="a ${k}" data-go="${go}" tabindex="0" role="button"><rect x="${x}" y="264" width="${w}" height="36" rx="18"/><text x="${x+w/2}" y="286.5">${t}</text></g>`));
+let st=1,V={...S[1].v},tw=[],timers=[],play=false,num=42;
+const ease=t=>1-Math.pow(1-t,4),io=t=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;
+const slab=(x,y0,y1,r)=>{r=Math.min(r,(y1-y0)/2,Math.max(0,680-x));return`M680 ${y0}H${x+r}Q${x} ${y0} ${x} ${y0+r}V${y1-r}Q${x} ${y1} ${x+r} ${y1}H680Z`};
+function draw(){id('spine').setAttribute('d',slab(680-V.w,V.y0,V.y1,12));for(const q of['beam','cbp'])id(q).setAttribute('d',slab(V.bx,V.b0,V.b1,14));for(const q of['tag','ctp'])id(q).setAttribute('d',slab(V.tx,170,206,10));
+ const cx=680-V.w/2;P.forEach(p=>{for(const[e,r]of[[p.g,p.q],[p.e,p.r]]){e.setAttribute('cx',p.x);e.setAttribute('cy',p.y);e.setAttribute('r',Math.max(0,r))}});
+ T.forEach(t=>{t.e.setAttribute('cx',cx);t.e.setAttribute('cy',t.y);t.e.setAttribute('r',t.r)})}
+function to(o,t,delay,dur,f){tw.push({o,t,from:null,s:performance.now()+delay,dur,f})}
+function form(d,s,dur,lag){P.forEach((p,i)=>{const q=d[i%d.length];p.e.setAttribute('fill',s.c);to(p,{x:q[0],y:q[1],r:s.r,q:s.g},lag*(N-1-i),dur,io)})}
+let raf=0;function tick(n){raf=0;tw=tw.filter(a=>{if(!still&&n<a.s)return true;a.from=a.from||Object.fromEntries(Object.keys(a.t).map(k=>[k,a.o[k]]));
+ const u=still?1:Math.min(1,(n-a.s)/a.dur),e=a.f(u);for(const k in a.t)a.o[k]=a.from[k]+(a.t[k]-a.from[k])*e;return u<1});draw();if(tw.length)raf=requestAnimationFrame(tick)}
+const kick=()=>{if(still)tick(performance.now());else if(!raf)raf=requestAnimationFrame(tick)};
+const later=(f,ms)=>timers.push(setTimeout(f,ms));
+function go(s,keep){timers.forEach(clearTimeout);timers=[];tw=[];if(!keep)play=false;st=s;const q=S[s];
+ $('.c').forEach(e=>e.classList.toggle('on',e.dataset.s.includes(s)));if(s==2||s==4)id('acts').querySelector('.p rect').setAttribute('fill',q.c);
+ to(V,q.v,0,520,ease);T.forEach((t,i)=>to(t,{y:q.k[i],r:q.k[3]},40*i,480,ease));form(q.d,q,480,s==2?7:4);
+ $('#nav button').forEach((b,i)=>b.setAttribute('aria-pressed',play?i==5:i+1==(s==6?1:s)));id('cap').textContent=CAP[s];
+ if(s==4){num=42;const f=()=>{num=num>10?num-1:42;form(dots(''+num,395,186,20),q,420,0);kick();later(f,3000)};later(f,3000)}
+ if(s==5)later(()=>go(6,true),2100);kick()}
+['1 Tenang','2 Waktunya','3 Diabaikan','4 Mendesak','5 Selesai','Putar semua'].forEach((t,i)=>{const b=document.createElement('button');b.textContent=t;id('nav').append(b);b.onclick=()=>i<5?go(i+1):run()});
+function run(){const step=i=>{play=true;go(i,true);if(i<5)later(()=>step(i+1),i>1?3600:1600)};step(1)}
+$('[data-go]').forEach(e=>{e.onclick=()=>go(+e.dataset.go);e.onkeydown=v=>{if(v.key=='Enter'||v.key==' '){v.preventDefault();e.onclick()}}});
+draw();go(+location.hash[1]||2);
+</script></body></html>

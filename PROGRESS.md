@@ -11,6 +11,7 @@ Keep this file short (status + next step). Move finished history to [`PROGRESS_A
 ## Next
 
 - [ ] **17.2 pengingat deadline: selesai dikerjakan di branch `claude/fase17-2-deadline`, menunggu "ya" pemilik untuk merge.** Belum dirilis, nomor versi belum naik. Sesudah terpasang, user coba: tugas berjam lewat "jam 14", pengingat H-1/pagi, kunci layar lalu buka, "Nanti" dan "Sudah tahu".
+- [ ] Bentuk baru notch sudah dipilih pemilik lewat prototipe (2026-12-24, `agent_analysis/2026-12-23_bentuk-pengingat/`, keputusan di DEVELOPMENT.md Fase 17): belum dipasang ke aplikasi. Tanya pemilik: dipasang sebelum merge 17.2, atau sesudahnya.
 - [ ] Sesudah 17.2 di-merge: 17.3 Ingatan File (mulai dari uji gerbang judul jendela).
 - [ ] Sesudah v0.8.0 terpasang: user coba offline → buat, centang, Urungkan → tugas ada di See dan HP (17.1, PR #4).
 - [ ] User memperbarui laptop ke v0.7.0 dan cek ikon di taskbar (gelap dan terang).
