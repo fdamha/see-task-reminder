@@ -100,7 +100,7 @@ impl App {
     /// Look at the file in front again and light the notch for it.
     fn poll_file(&mut self) {
         let now = chrono::Local::now().naive_local();
-        let title = (self.loaded && !self.away && !self.locked).then(system::last_app_title).flatten();
+        let title = (self.loaded && self.gate.here()).then(system::last_app_title).flatten();
         let view = title.and_then(|t| self.files.look(&self.data.cache, &t, now, self.data.settings.relight, recent::find));
         if view != self.data.file {
             let had = self.has_card();

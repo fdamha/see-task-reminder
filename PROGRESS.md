@@ -43,6 +43,7 @@ Keep this file short (status + next step). Move finished history to [`PROGRESS_A
 
 Tambahkan entri pendek di atas; yang lama pindah ke arsip.
 
+- **2026-12-24 (temuan review notch 17.2, di PR #8):** kartu ditutup sesudah dijawab dan klik kedua diabaikan; Esc menahan kartu sampai kursor keluar; mode Fokus menahan hover; region benar saat ganti layar; animasi kartu jalan. Sesudah gabung PR #7: app 138 lulus (1 diabaikan), core 109. Belum dicek di layar.
 - **2026-12-24 (eksekusi 17.3):** Ingatan File di app native (`filemem.rs`, `recent.rs`, `features/filebox`, `features/notch/file.rs`, tombol 📎 di ketik cepat dan Quick Capture). Tes lulus (app 127, 1 diabaikan; core 107). **Belum dicek di layar sama sekali**, belum dicoba dengan SketchUp/PDF-XChange asli, belum direview.
 
 ## Keputusan agen (cek pemilik)

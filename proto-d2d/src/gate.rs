@@ -41,6 +41,11 @@ impl Gate {
         (self.waiting, self.wake_due) = (Some(now + SETTLE_LIMIT), true);
     }
 
+    /// Someone can be looking: not locked, not asleep.
+    pub fn here(&self) -> bool {
+        !self.away && !self.locked
+    }
+
     pub fn synced(&mut self) {
         self.waiting = None;
     }
