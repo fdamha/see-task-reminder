@@ -386,6 +386,19 @@ src/
 * Deadline dan catatan file bersamaan: deadline yang tampil (ikon jam + nama tugas), catatan file tetap di panel.
 * Bila uji nama file gagal, v0.8.0 tetap rilis. Urutan kerja: data → deadline → file.
 
+**Grilling putaran 3 (diputuskan user):**
+* Titik waktu **default, semuanya bisa diubah di Pengaturan** (tidak di-hardcode):
+
+| Dibuat | Diingatkan | Snooze berikutnya |
+| --- | --- | --- |
+| Pagi (< 11.00) | 12.30 | 16.00 → 19.30 → 00.00 |
+| Siang (11.00–15.00) | 16.00 | 19.30 → 00.00 |
+| Sore (15.00–18.30) | 19.30 | 00.00 → 09.00 |
+
+* 00.00 hanya bila laptop masih menyala; selain itu pindah ke 09.00. Snooze di 00.00 → 09.00. Tugas yang dibuat malam: 00.00, lalu 09.00. (Hati-hati: di 00.00 tanggal sudah ganti; tugas "hari ini" tadi belum boleh dianggap terlewat oleh pengingat ini.)
+* Titik waktu hanya untuk tugas bertanggal hari itu; tanpa tanggal tidak diingatkan.
+* Tugas di titik yang sama digabung jadi satu pengingat; bila laptop mati, muncul sekali saat dinyalakan. "Nanti" menunda semua; "Sudah tahu" per tugas dari panel.
+
 **Usulan, belum disetujui user:**
 * Satu mode, bukan dua: tautan file hanya keterangan tambahan pada tugas; satu sakelar "Ingatkan saat file dibuka".
 * Lapisan tautan: file ini (default, paling sempit) → semua file sejenis → seluruh proyek. File di luar daftar jenis kerja (mis. `.txt`) tidak memicu.
