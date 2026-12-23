@@ -438,6 +438,13 @@ fn wait_for_oauth_callback(
 }
 
 pub fn classify_token_endpoint_error(status: StatusCode, body: &str) -> AuthError {
+    // Busy, not refused: callers may queue the write and try again.
+    if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
+        return AuthError::Network(format!(
+            "Token endpoint Google sedang sibuk (HTTP {}).",
+            status.as_u16()
+        ));
+    }
     if let Ok(parsed) = serde_json::from_str::<TokenEndpointError>(body) {
         if parsed.error.as_deref() == Some("invalid_grant") {
             return AuthError::AuthExpired(
@@ -821,6 +828,23 @@ mod tests {
             r#"{"error":"invalid_client","error_description":"Unauthorized"}"#,
         );
         assert!(matches!(other, AuthError::Other(_)));
+    }
+
+    #[test]
+    fn busy_token_endpoint_counts_as_network_error() {
+        for status in [
+            StatusCode::TOO_MANY_REQUESTS,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::SERVICE_UNAVAILABLE,
+        ] {
+            for body in [r#"{"error":"temporarily_unavailable"}"#, "<html>busy</html>"] {
+                let err = classify_token_endpoint_error(status, body);
+                assert!(
+                    matches!(err, AuthError::Network(_)),
+                    "expected Network for {status}, got {err:?}"
+                );
+            }
+        }
     }
 
     #[test]

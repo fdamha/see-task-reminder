@@ -562,11 +562,6 @@ pub fn remove_task_and_children(tasks: &mut Vec<TaskItem>, task_id: &str) {
 }
 
 pub fn enqueue_complete(queue: &mut Vec<OfflineOp>, project_id: String, task_id: String) {
-    // If an offline-created task is completed before sync, cancel it instead of syncing both ops.
-    if remove_pending_offline_create(queue, &task_id) {
-        return;
-    }
-
     queue.retain(|op| {
         !matches!(op, OfflineOp::UncompleteTask { task_id: existing, .. } if existing == &task_id)
     });
@@ -586,6 +581,11 @@ pub fn enqueue_uncomplete(queue: &mut Vec<OfflineOp>, project_id: String, task_i
     queue.retain(|op| {
         !matches!(op, OfflineOp::CompleteTask { task_id: existing, .. } if existing == &task_id)
     });
+
+    // The server never saw the tick: dropping it is the whole undo.
+    if has_pending_offline_create(queue, &task_id) {
+        return;
+    }
 
     let already_queued = queue.iter().any(|op| {
         matches!(op, OfflineOp::UncompleteTask { task_id: existing, .. } if existing == &task_id)
@@ -1330,7 +1330,7 @@ mod tests {
     }
 
     #[test]
-    fn completing_offline_created_task_cancels_create_entry() {
+    fn completing_offline_created_task_keeps_create_before_complete() {
         let mut queue = Vec::new();
         enqueue_create(
             &mut queue,
@@ -1347,11 +1347,42 @@ mod tests {
 
         assert_eq!(
             queue,
-            vec![OfflineOp::CompleteTask {
-                project_id: "p2".to_string(),
-                task_id: "remote-7".to_string(),
-            }]
+            vec![
+                OfflineOp::CreateTask {
+                    temp_id: "temp-99".to_string(),
+                    project_id: "p1".to_string(),
+                    title: "Cek dimensi baut".to_string(),
+                    due_date: Some("2026-11-28".to_string()),
+                    notes: None,
+                    parent_id: None,
+                },
+                OfflineOp::CompleteTask {
+                    project_id: "p2".to_string(),
+                    task_id: "remote-7".to_string(),
+                },
+                OfflineOp::CompleteTask {
+                    project_id: "p1".to_string(),
+                    task_id: "temp-99".to_string(),
+                },
+            ]
         );
+    }
+
+    #[test]
+    fn deleting_completed_offline_created_task_drops_create_and_complete() {
+        let mut queue = Vec::new();
+        enqueue_create(
+            &mut queue,
+            "temp-77".to_string(),
+            "p1".to_string(),
+            "Dicentang lalu dihapus".to_string(),
+            None,
+            None,
+            None,
+        );
+        enqueue_complete(&mut queue, "p1".to_string(), "temp-77".to_string());
+        enqueue_delete(&mut queue, "p1".to_string(), "temp-77".to_string());
+        assert_eq!(queue, vec![]);
     }
 
     #[test]
