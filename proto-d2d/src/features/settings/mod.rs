@@ -33,7 +33,7 @@ const SEG_GAP: f32 = 4.0;
 const LABEL_H: f32 = 16.0;
 const NOTE_H: f32 = 14.0;
 const ROW_GAP: f32 = 8.0;
-const ROWS: usize = 4;
+const ROWS: usize = 5;
 const SHORTCUT_ROW_H: f32 = 17.0;
 const TIME_ROW_H: f32 = 22.0;
 const TIME_ROW_GAP: f32 = 4.0;
@@ -65,7 +65,8 @@ fn row_title(row: usize) -> &'static str {
         0 => "Tema",
         1 => "Buka panel",
         2 => "Efek animasi",
-        _ => "Ukuran tampilan",
+        3 => "Ukuran tampilan",
+        _ => "Catatan file nyala lagi tiap jam",
     }
 }
 
@@ -74,7 +75,8 @@ fn row_options(row: usize) -> &'static [&'static str] {
         0 => &["Sistem", "Terang", "Gelap"],
         1 => &["Arahkan", "Klik"],
         2 => &["Nyala", "Mati"],
-        _ => &["100%", "115%", "130%"],
+        3 => &["100%", "115%", "130%"],
+        _ => &["Nyala", "Mati"],
     }
 }
 
@@ -87,7 +89,8 @@ fn current_col(row: usize, data: &Shared) -> usize {
         },
         1 => if data.settings.hover_open { 0 } else { 1 },
         2 => if data.settings.effects { 0 } else { 1 },
-        _ => ZOOMS.iter().position(|&z| z == data.settings.zoom).unwrap_or(0),
+        3 => ZOOMS.iter().position(|&z| z == data.settings.zoom).unwrap_or(0),
+        _ => if data.settings.relight { 0 } else { 1 },
     }
 }
 
@@ -140,6 +143,7 @@ fn action_for(row: usize, col: usize, data: &Shared) -> Option<Action> {
             let zoom = *ZOOMS.get(col)?;
             Some(Action::SetSettings(Settings { zoom, ..data.settings }))
         }
+        4 => Some(Action::SetSettings(Settings { relight: col == 0, ..data.settings })),
         _ => None,
     }
 }

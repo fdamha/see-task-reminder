@@ -80,6 +80,8 @@ pub struct Shared {
     pub done_today: usize,
     pub open_count: usize,
     pub urgency: Urgency,
+    /// The work file in front and its notes ("Ingatan File").
+    pub file: Option<crate::filemem::FileView>,
     /// Unanswered deadline reminders, shown in the notch and the panel.
     pub reminder: Vec<crate::reminder::Alert>,
     /// Text of the undo toast; `None` = no toast.
@@ -132,6 +134,7 @@ impl Shared {
             done_today: 0,
             open_count: 0,
             urgency: Urgency::None,
+            file: None,
             reminder: Vec::new(),
             toast: None,
             source: AppCache::default(),
@@ -518,7 +521,7 @@ mod tests {
     fn typed_task_shows_at_once_and_is_replaced_not_doubled() {
         let mut d = Shared::new(600.0);
         d.set_data(&AppCache::default(), "2026-01-01");
-        let new = NewTask { project_id: "p".into(), title: "Baru".into(), notes: None, due: None, time: None, subtasks: Vec::new(), raw: "Baru".into(), starred: false };
+        let new = NewTask { project_id: "p".into(), title: "Baru".into(), notes: None, due: None, time: None, file: None, subtasks: Vec::new(), raw: "Baru".into(), starred: false };
         d.add_pending(&new);
         assert_eq!(d.cache.tasks.len(), 1);
         // an unrelated update keeps it
@@ -584,6 +587,7 @@ mod tests {
             notes: None,
             due: None,
             time: None,
+            file: None,
             subtasks: Vec::new(),
             raw: title.into(),
             starred: false,

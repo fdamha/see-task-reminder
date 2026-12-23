@@ -344,7 +344,12 @@ fn worker_loop(
                             (Some(pid), Some(time)) => storage::set_task_time(pid.clone(), Some(time)).ok(),
                             _ => None,
                         };
-                        if let Some(c) = stamp_created(false).or(timed) {
+                        let filed = match (&parent_id, task.file) {
+                            (Some(pid), Some(file)) => storage::set_task_file(pid.clone(), file).ok(),
+                            _ => None,
+                        };
+                        // the later write holds both
+                        if let Some(c) = stamp_created(false).or(filed).or(timed) {
                             let status = format_status(needs_login, false, false, false, queue_len(Some(&c)), failed_len(Some(&c)));
                             last_cache = Some(c);
                             if !send(last_cache.clone(), status, needs_login) {

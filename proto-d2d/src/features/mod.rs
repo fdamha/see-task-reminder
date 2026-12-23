@@ -196,6 +196,8 @@ pub struct NewTask {
     pub due: Option<String>,
     /// Local HH:MM, kept on this laptop only.
     pub time: Option<String>,
+    /// Work file the note is attached to ("📎"), kept on this laptop only.
+    pub file: Option<String>,
     pub subtasks: Vec<String>,
     /// The text as typed, to give it back if the write is refused.
     pub raw: String,
