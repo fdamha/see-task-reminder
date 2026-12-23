@@ -370,6 +370,7 @@ src/
 * Catatan menempel pada **folder proyek + jenis file**, bisa sampai satu file (lantai 1 dan lantai 2 punya catatan sendiri). Nama folder proyek tidak diubah user.
 * Notch **menyala/berkedip terus** dengan warna proyek, dengan pilihan snooze atau abaikan sementara. Bukan titik kecil, bukan hanya 1–2 kedipan.
 * PDF di proyek bisa hasil kirim atau coretan revisi klien.
+* Sesudah di-snooze (atau ditanggapi) dan file masih di depan: notch **tetap menyala, tidak bernapas**. Bernapas hanya untuk yang belum ditanggapi.
 
 **Usulan, belum disetujui user:**
 * Satu mode, bukan dua: tautan file hanya keterangan tambahan pada tugas; satu sakelar "Ingatkan saat file dibuka".
@@ -380,7 +381,7 @@ src/
 * Glow = warna proyek, warna angka = urgensi (seperti sekarang). Deadline dekat menang atas catatan file.
 * Ragu = diam.
 
-**Belum diputuskan:** apakah PDF berkedip sama kuat dengan model atau lebih pelan; arti "diam" bila warna proyek mirip warna urgensi; pengingat berjam (jam hanya tersimpan lokal, HP tidak ikut bunyi); cara menunjuk folder proyek.
+**Belum diputuskan:** apakah tugas juga bisa ditautkan ke **aplikasi** (bukan hanya file); apakah PDF berkedip sama kuat dengan model atau lebih pelan; arti "diam" bila warna proyek mirip warna urgensi; pengingat berjam (jam hanya tersimpan lokal, HP tidak ikut bunyi); cara menunjuk folder proyek.
 
 **Belum diverifikasi (harus diuji di laptop):** judul jendela aplikasi kerja memuat nama file atau tidak; cara mendapat folder (judul penuh, daftar Recent Windows, atau user menunjuk); ganti file di jendela yang sama; aplikasi yang jalan sebagai Administrator.
 
