@@ -2,9 +2,6 @@
 
 use super::*;
 
-/// The longest reminders wait for a sync before going by the list on this laptop.
-pub(crate) const SETTLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
-
 /// Fields are declared in the order they must drop (editors, then list and data, then graphics).
 pub(crate) struct App {
     pub tray: Option<tray::Tray>,
@@ -56,13 +53,8 @@ pub(crate) struct App {
     pub reminder: reminder::Reminder,
     /// The cache has arrived: before that, reminders would pass over an empty list.
     pub loaded: bool,
-    /// Locked or asleep: reminders wait.
-    pub away: bool,
-    pub locked: bool,
-    /// Until then reminders wait for the sync after start or wake.
-    pub waiting: Option<Instant>,
-    /// The "N tugas terbuka" note after a wake is still to be said.
-    pub wake_due: bool,
+    /// Whether reminders may sound right now.
+    pub gate: gate::Gate,
 }
 
 impl App {
@@ -391,8 +383,8 @@ impl App {
             }
             window::Event::Power(power @ (system::Power::Pause | system::Power::Lock)) => {
                 match power {
-                    system::Power::Lock => self.locked = true,
-                    _ => self.away = true,
+                    system::Power::Lock => self.gate.lock(),
+                    _ => self.gate.sleep(),
                 }
                 self.panel.behavior.pause();
                 let _ = self.tx.send(Cmd::Pause);
@@ -400,8 +392,8 @@ impl App {
             window::Event::Power(power @ (system::Power::Resume | system::Power::Unlock)) => {
                 // waking may stop at the lock screen: each of the two clears only its own
                 match power {
-                    system::Power::Unlock => self.locked = false,
-                    _ => self.away = false,
+                    system::Power::Unlock => self.gate.unlock(),
+                    _ => self.gate.resume(),
                 }
                 if self.panel.behavior.resume(Instant::now()) {
                     let _ = self.tx.send(Cmd::Resume);
@@ -409,8 +401,7 @@ impl App {
                         self.panel.open(OpenReason::Wake, self.data.win_h, self.place.scale);
                         self.dirty = true;
                         // said once the list has been synced again
-                        self.wake_due = true;
-                        self.waiting = Some(Instant::now() + SETTLE_LIMIT);
+                        self.gate.woke(Instant::now());
                     }
                 }
             }
@@ -532,15 +523,18 @@ impl App {
 
     /// Reminders, held back until the sync after start or wake has ended and someone is there.
     fn poll_reminders(&mut self) {
-        if self.waiting.is_some_and(|until| Instant::now() < until) || self.away || self.locked {
+        let now = Instant::now();
+        if !self.gate.ready(now, self.list.iter().any(|f| f.modal())) {
             return;
         }
-        self.waiting = None;
+        self.gate.synced();
         let said = self.check_reminders();
         // missed reminders say more than the plain count
-        if std::mem::take(&mut self.wake_due) && !said {
+        if self.gate.take_wake(said, self.panel.behavior.focus_active(now)) {
             self.wake_notice();
         }
+        // a new day changes "Besok" to "Hari ini" and retires old ones
+        self.show_reminders();
     }
 
     /// Sound the moments that have come. Waits while locked or in focus mode. `true` = notified.
@@ -1143,7 +1137,7 @@ impl App {
                     data_changed(&self.data, &mut self.list);
                 }
                 if update.settled {
-                    self.waiting = None;
+                    self.gate.synced();
                     self.poll_reminders();
                 }
             }

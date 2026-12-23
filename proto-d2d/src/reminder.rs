@@ -347,6 +347,10 @@ impl Reminder {
             if when != delivery.when {
                 continue;
             }
+            // unanswered to the end of the day of its last moment (the morning after): it stops showing
+            if today.zip(day.succ_opt()).is_some_and(|(today, last)| today > last) {
+                continue;
+            }
             let alert = Alert { task_id: task.id.clone(), title: task.title.clone(), label: label(day, time, today.unwrap_or(at.date())) };
             found.push(((day, time, task.title.clone()), alert));
         }
@@ -641,6 +645,25 @@ mod tests {
         assert_eq!(ids, [("b".to_string(), "Hari ini".to_string()), ("a".to_string(), "Besok".to_string())]);
         c.tasks[0].completed = true;
         c.tasks.pop();
+        assert!(r.alerts(&c).is_empty());
+    }
+
+    #[test]
+    fn label_follows_today_after_the_laptop_was_off() {
+        let c = cache("23", None, None);
+        let mut r = started(&c, "22 15:00");
+        let said = r.tick(&c, dt("23 08:00"), Times::default()).unwrap();
+        assert!(said.starts_with("Hari ini"), "{said}");
+    }
+
+    #[test]
+    fn unanswered_leaves_the_banner_after_the_day_of_its_last_moment() {
+        let c = cache("23", None, None);
+        let mut r = started(&c, "23 08:00");
+        r.tick(&c, dt("24 09:00"), Times::default());
+        r.tick(&c, dt("24 23:59"), Times::default());
+        assert_eq!(r.alerts(&c).len(), 1);
+        r.tick(&c, dt("25 00:00"), Times::default());
         assert!(r.alerts(&c).is_empty());
     }
 
