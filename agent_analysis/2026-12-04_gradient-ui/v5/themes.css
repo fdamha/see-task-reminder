@@ -1,0 +1,1225 @@
+/* themes.css — 4 arah desain gradient non-neon untuk demo.html
+   Scope ketat pada body[data-theme="t1".."t4"] .side agar .guide tidak berubah.
+   Tanpa backdrop-filter, tanpa filter blur, tanpa animasi saat diam. */
+
+/* ==========================================================================
+   BASE OVERRIDES BERSAMA (semua tema t1..t4)
+   Menghilangkan kotak scrim, patahan gelap .k-split, dan text-shadow penambal.
+   ========================================================================== */
+
+body[data-theme] .side .card.scrim .body,
+body[data-theme] .side .card.k-split .body,
+body[data-theme] .side.bar .card.k-split .body {
+  background: transparent;
+  border-color: transparent;
+}
+
+body[data-theme] .side .card .body {
+  padding: 6px 8px;
+}
+
+body[data-theme] .side .badge.late,
+body[data-theme] .side .del,
+body[data-theme] .side .mode {
+  text-shadow: none;
+}
+
+/* ==========================================================================
+   T1 — ANODIZED DUSK (Logam Gelap Teranodisasi)
+   Semua kartu gelap-menengah (L_bg 0.029–0.054), teks #F2F4F8 (>= 9.2:1)
+   ========================================================================== */
+
+body[data-theme="t1"] .side {
+  --bg: #101216;
+  --deep: #171A21;
+  --rim: rgba(242, 244, 248, .16);
+  --light: #F2F4F8;
+  --muted: #B6BECB;
+  --ink: #101216;
+  --focus: #D8E2F2;
+  background: var(--bg);
+  color: var(--muted);
+  border: 1px solid rgba(255, 255, 255, .07);
+}
+
+body[data-theme="t1"] .side.p1, body[data-theme="t1"] .side .p1 { --a: #1F3B4D; --b: #2A3552; }
+body[data-theme="t1"] .side.p2, body[data-theme="t1"] .side .p2 { --a: #5A2828; --b: #47233B; }
+body[data-theme="t1"] .side.p3, body[data-theme="t1"] .side .p3 { --a: #37344A; --b: #453348; }
+body[data-theme="t1"] .side.p4, body[data-theme="t1"] .side .p4 { --a: #4E2C3E; --b: #3F2C4C; }
+body[data-theme="t1"] .side.p5, body[data-theme="t1"] .side .p5 { --a: #223A42; --b: #28364A; }
+body[data-theme="t1"] .side.p6, body[data-theme="t1"] .side .p6 { --a: #2A3F33; --b: #3A3D28; }
+body[data-theme="t1"] .side.p7, body[data-theme="t1"] .side .p7 { --a: #283938; --b: #263442; }
+body[data-theme="t1"] .side.p8, body[data-theme="t1"] .side .p8 { --a: #573C1E; --b: #5C2F2A; }
+
+body[data-theme="t1"] .side :focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Pola bingkai anodized mengikuti --ang */
+body[data-theme="t1"] .side .rim {
+  background:
+    linear-gradient(155deg, color-mix(in srgb, var(--a) 26%, var(--deep)), color-mix(in srgb, var(--b) 20%, var(--deep))) padding-box,
+    conic-gradient(from var(--ang, 135deg),
+      color-mix(in srgb, var(--a) 55%, #FFFFFF),
+      color-mix(in srgb, var(--b) 35%, var(--deep)),
+      color-mix(in srgb, var(--b) 55%, #FFFFFF),
+      color-mix(in srgb, var(--a) 35%, var(--deep)),
+      color-mix(in srgb, var(--a) 55%, #FFFFFF)) border-box;
+  border: 1px solid transparent;
+  color: var(--light);
+}
+
+body[data-theme="t1"] .side .rim:hover {
+  background:
+    linear-gradient(145deg, color-mix(in srgb, var(--a) 62%, var(--deep)), color-mix(in srgb, var(--b) 54%, var(--deep))) padding-box,
+    conic-gradient(from var(--ang, 135deg),
+      color-mix(in srgb, var(--a) 45%, #FFFFFF),
+      color-mix(in srgb, var(--b) 55%, #FFFFFF),
+      color-mix(in srgb, var(--a) 45%, #FFFFFF)) border-box;
+}
+
+/* Kapsul anodized penuh */
+body[data-theme="t1"] .side .pill {
+  background: linear-gradient(105deg, var(--a), var(--b) 55%, var(--a)) 0 50%/180% 100%;
+  border: 1px solid rgba(242, 244, 248, .22);
+  color: var(--light);
+}
+
+/* Header & sinkron */
+body[data-theme="t1"] .side header {
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--a) 55%, #FFFFFF), color-mix(in srgb, var(--b) 55%, #FFFFFF)) top/100% 1.5px no-repeat,
+    linear-gradient(145deg, color-mix(in srgb, var(--a) 42%, var(--deep)), color-mix(in srgb, var(--b) 34%, var(--deep)));
+  border-color: rgba(242, 244, 248, .12);
+  color: var(--light);
+}
+
+body[data-theme="t1"] .side header small { color: var(--muted); }
+
+body[data-theme="t1"] .side .pin[aria-pressed=true] {
+  background: linear-gradient(315deg, var(--a), var(--b));
+  color: var(--light);
+  border-color: rgba(242, 244, 248, .35);
+}
+
+body[data-theme="t1"] .side .sync {
+  background: linear-gradient(90deg, transparent, #6CA3B5 45%, #7F93BD 55%, transparent);
+}
+
+body[data-theme="t1"] .side .sync.err {
+  background: linear-gradient(90deg, #B36262, #8F5275);
+}
+
+/* Tab */
+body[data-theme="t1"] .side .tab[aria-selected=true] {
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--a) 48%, #FFFFFF), color-mix(in srgb, var(--b) 48%, #FFFFFF)) top/100% 2px no-repeat,
+    linear-gradient(145deg, var(--a), var(--b));
+  border-color: rgba(242, 244, 248, .26);
+  color: var(--light);
+}
+
+body[data-theme="t1"] .side .tab.over {
+  background: linear-gradient(135deg, var(--da), var(--db));
+  color: var(--light);
+}
+
+/* Kartu */
+body[data-theme="t1"] .side .card,
+body[data-theme="t1"] .side .card.scrim,
+body[data-theme="t1"] .side .card.k-split,
+body[data-theme="t1"] .side.bar .card.k-split:not(.scrim) {
+  --tx: #F2F4F8;
+  --sub: #D2D7E3;
+  color: var(--tx);
+  border-radius: 16px;
+  border: 1px solid rgba(242, 244, 248, .13);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12);
+}
+
+body[data-theme="t1"] .side .card.k-lens {
+  background:
+    radial-gradient(115% 105% at var(--mx, 22%) var(--my, 18%), rgba(255, 255, 255, .09), transparent 64%),
+    linear-gradient(145deg, var(--a), var(--b));
+}
+
+body[data-theme="t1"] .side .card.k-diag {
+  background:
+    linear-gradient(var(--ang, 135deg),
+      color-mix(in srgb, var(--a) 90%, #FFFFFF),
+      var(--a) 28%,
+      var(--b));
+}
+
+body[data-theme="t1"] .side .card.k-split,
+body[data-theme="t1"] .side.bar .card.k-split {
+  background:
+    radial-gradient(120% 100% at var(--mx, 18%) var(--my, 20%), rgba(255, 255, 255, .06), transparent 65%),
+    linear-gradient(var(--ang, 150deg), var(--a), var(--b));
+}
+
+body[data-theme="t1"] .side .card.k-split::after,
+body[data-theme="t1"] .side.bar .card.k-split::after {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 4px;
+  height: 3px;
+  border-radius: 99px;
+  background: linear-gradient(90deg,
+    rgba(242, 244, 248, .72) var(--p),
+    rgba(242, 244, 248, .16) var(--p));
+}
+
+body[data-theme="t1"] .side .card.late::before {
+  left: 12px;
+  right: 12px;
+  height: 2.5px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #C97676, #A8688D);
+}
+
+body[data-theme="t1"] .side .card.done,
+body[data-theme="t1"] .side .card.done:hover {
+  --tx: #9AA3B5;
+  --sub: #9AA3B5;
+  background:
+    linear-gradient(var(--deep), var(--deep)) padding-box,
+    conic-gradient(from var(--ang, 135deg), #4A6968, #3D5469, #4A6968) border-box;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+body[data-theme="t1"] .side .card.sweep {
+  background: linear-gradient(135deg, #283938, #3C5D5B, #171A21);
+  background-size: 220% 220%;
+}
+
+body[data-theme="t1"] .side .card.dragging {
+  outline: 1.5px solid #D8E2F2;
+  box-shadow: 0 10px 22px rgba(0, 0, 0, .55);
+}
+
+body[data-theme="t1"] .side .card.dropat::after {
+  top: -6px;
+  bottom: auto;
+  left: 8px;
+  right: 8px;
+  height: 5px;
+  background: linear-gradient(90deg, #8BB2C9, #9DA9CF);
+}
+
+/* Kontrol dalam kartu */
+body[data-theme="t1"] .side .cb::before {
+  background: conic-gradient(color-mix(in srgb, var(--a) 40%, #FFFFFF), color-mix(in srgb, var(--b) 40%, #FFFFFF), color-mix(in srgb, var(--a) 40%, #FFFFFF));
+}
+
+body[data-theme="t1"] .side .card:not(.scrim):not(.done):not(.k-split) .cb[aria-checked=false],
+body[data-theme="t1"] .side.bar .card.k-split:not(.scrim) .cb[aria-checked=false],
+body[data-theme="t1"] .side .cb[aria-checked=false] {
+  box-shadow: inset 0 0 0 1.5px rgba(242, 244, 248, .55);
+}
+
+body[data-theme="t1"] .side .cb:hover {
+  background: radial-gradient(circle, rgba(242, 244, 248, .35) 35%, transparent 45%);
+}
+
+body[data-theme="t1"] .side .cb[aria-checked=true] {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--a) 45%, #FFFFFF), color-mix(in srgb, var(--b) 45%, #FFFFFF));
+  box-shadow: 0 0 0 1px rgba(242, 244, 248, .45);
+}
+
+body[data-theme="t1"] .side .cb[aria-checked=true]::after {
+  color: #101216;
+}
+
+body[data-theme="t1"] .side .ring::before {
+  background: conic-gradient(
+    color-mix(in srgb, var(--a) 35%, #FFFFFF),
+    color-mix(in srgb, var(--b) 35%, #FFFFFF) var(--p),
+    rgba(242, 244, 248, .22) var(--p));
+}
+
+body[data-theme="t1"] .side .ring.full {
+  --a: #53807D;
+  --b: #51718F;
+}
+
+body[data-theme="t1"] .side .badge.plain {
+  background: rgba(16, 18, 22, .45);
+  color: var(--light);
+  border: 1px solid rgba(242, 244, 248, .22);
+}
+
+body[data-theme="t1"] .side .badge.late {
+  color: var(--light);
+  border-color: rgba(242, 244, 248, .28);
+}
+
+body[data-theme="t1"] .side .star {
+  color: #D2D7E3;
+}
+
+body[data-theme="t1"] .side .star[aria-pressed=true] {
+  background: linear-gradient(315deg, #573C1E, #5C2F2A);
+  color: #F7E8D0;
+  border-color: rgba(247, 232, 208, .42);
+}
+
+body[data-theme="t1"] .side .del {
+  color: var(--light);
+  background: linear-gradient(90deg, #5A2828, #47233B 50%, #171A21 50%) 100% 50%/200% 100%;
+  border-color: rgba(242, 244, 248, .22);
+}
+
+/* Footer, menu, toast */
+body[data-theme="t1"] .side .mode {
+  color: var(--light);
+  border-color: rgba(242, 244, 248, .22);
+  background: radial-gradient(circle at var(--mx, 30%) var(--my, 25%), color-mix(in srgb, var(--a) 85%, #FFFFFF), var(--b) 92%);
+}
+
+body[data-theme="t1"] .side .mode::before {
+  background: conic-gradient(#D8E2F2 var(--hold, 0%), transparent 0);
+}
+
+body[data-theme="t1"] .side .inwrap input { color: var(--light); }
+body[data-theme="t1"] .side .inwrap input::placeholder { color: #9DA6B8; }
+body[data-theme="t1"] .side .inwrap:focus-within { box-shadow: 0 0 0 1px #D8E2F2; }
+
+body[data-theme="t1"] .side .add {
+  --a: #573C1E;
+  --b: #5C2F2A;
+  color: var(--light);
+}
+
+body[data-theme="t1"] .side .menu {
+  background: var(--deep);
+  border-color: rgba(242, 244, 248, .16);
+}
+
+body[data-theme="t1"] .side .toast {
+  --a: #4E2C3E;
+  --b: #3F2C4C;
+  color: var(--light);
+}
+
+body[data-theme="t1"] .side .toast.rim:hover {
+  background:
+    linear-gradient(145deg, color-mix(in srgb, var(--a) 35%, var(--deep)), color-mix(in srgb, var(--b) 28%, var(--deep))) padding-box,
+    conic-gradient(from 135deg, color-mix(in srgb, var(--a) 45%, #FFFFFF), color-mix(in srgb, var(--b) 45%, #FFFFFF), color-mix(in srgb, var(--a) 45%, #FFFFFF)) border-box;
+}
+
+body[data-theme="t1"] .side .drain {
+  background: linear-gradient(90deg, #B57E99, #9B83B8);
+}
+
+/* ==========================================================================
+   T2 — MINERAL MIST (Keramik Matte Terang dalam Cangkang Gelap)
+   Cangkang gelap #15171C, kartu terang matte (L_bg 0.456–0.629), tinta #16181F
+   ========================================================================== */
+
+body[data-theme="t2"] .side {
+  --bg: #15171C;
+  --deep: #1E2128;
+  --rim: rgba(243, 245, 249, .18);
+  --light: #F3F5F9;
+  --muted: #B8C0CE;
+  --ink: #16181F;
+  --focus: #E2C89F;
+  background: var(--bg);
+  color: var(--muted);
+  border: 1px solid rgba(255, 255, 255, .08);
+}
+
+body[data-theme="t2"] .side.p1, body[data-theme="t2"] .side .p1 { --a: #AFC9D8; --b: #BDC4DF; }
+body[data-theme="t2"] .side.p2, body[data-theme="t2"] .side .p2 { --a: #DFAEA0; --b: #D9A7B2; }
+body[data-theme="t2"] .side.p3, body[data-theme="t2"] .side .p3 { --a: #D3CED8; --b: #C8C2DC; }
+body[data-theme="t2"] .side.p4, body[data-theme="t2"] .side .p4 { --a: #D8B5BE; --b: #CBB7D4; }
+body[data-theme="t2"] .side.p5, body[data-theme="t2"] .side .p5 { --a: #B2CFCB; --b: #B7C7D8; }
+body[data-theme="t2"] .side.p6, body[data-theme="t2"] .side .p6 { --a: #B9CEB8; --b: #CFD1AE; }
+body[data-theme="t2"] .side.p7, body[data-theme="t2"] .side .p7 { --a: #B9CCC5; --b: #BCC7D1; }
+body[data-theme="t2"] .side.p8, body[data-theme="t2"] .side .p8 { --a: #E2C89F; --b: #E0B6A2; }
+
+body[data-theme="t2"] .side :focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Bingkai mineral halus di atas cangkang gelap */
+body[data-theme="t2"] .side .rim {
+  background:
+    linear-gradient(var(--deep), var(--deep)) padding-box,
+    conic-gradient(from var(--ang, 135deg),
+      color-mix(in srgb, var(--a) 72%, var(--deep)),
+      color-mix(in srgb, var(--b) 35%, var(--deep)),
+      color-mix(in srgb, var(--b) 72%, var(--deep)),
+      color-mix(in srgb, var(--a) 35%, var(--deep)),
+      color-mix(in srgb, var(--a) 72%, var(--deep))) border-box;
+  border: 1px solid transparent;
+  color: var(--light);
+}
+
+body[data-theme="t2"] .side .rim:hover {
+  background:
+    linear-gradient(140deg, color-mix(in srgb, var(--a) 22%, var(--deep)), color-mix(in srgb, var(--b) 18%, var(--deep))) padding-box,
+    conic-gradient(from var(--ang, 135deg), var(--a), var(--b), var(--a)) border-box;
+}
+
+/* Kapsul mineral terang bertinta gelap */
+body[data-theme="t2"] .side .pill {
+  background: linear-gradient(100deg, var(--a), var(--b) 55%, var(--a)) 0 50%/180% 100%;
+  border: 1px solid rgba(22, 24, 31, .14);
+  color: var(--ink);
+}
+
+/* Header & sinkron (tetap tenang gelap di atas) */
+body[data-theme="t2"] .side header {
+  background:
+    linear-gradient(90deg, var(--a), var(--b)) top/100% 2px no-repeat,
+    linear-gradient(150deg, color-mix(in srgb, var(--a) 16%, var(--deep)), color-mix(in srgb, var(--b) 12%, var(--deep)));
+  border-color: rgba(243, 245, 249, .12);
+  color: var(--light);
+}
+
+body[data-theme="t2"] .side header small { color: var(--muted); }
+
+body[data-theme="t2"] .side .pin[aria-pressed=true] {
+  background: linear-gradient(315deg, var(--a), var(--b));
+  color: var(--ink);
+  border-color: rgba(22, 24, 31, .16);
+}
+
+body[data-theme="t2"] .side .sync {
+  background: linear-gradient(90deg, transparent, #B2CFCB 45%, #B7C7D8 55%, transparent);
+}
+
+body[data-theme="t2"] .side .sync.err {
+  background: linear-gradient(90deg, #DFAEA0, #D9A7B2);
+}
+
+/* Tab */
+body[data-theme="t2"] .side .tab[aria-selected=true] {
+  background:
+    linear-gradient(90deg, var(--a), var(--b)) top/100% 2px no-repeat,
+    linear-gradient(150deg, color-mix(in srgb, var(--a) 24%, var(--deep)), color-mix(in srgb, var(--b) 20%, var(--deep)));
+  border-color: rgba(243, 245, 249, .24);
+  color: var(--light);
+}
+
+body[data-theme="t2"] .side .tab.over {
+  background: linear-gradient(135deg, var(--da), var(--db));
+  color: var(--ink);
+}
+
+/* Kartu keramik matte terang — semua seragam tanpa scrim */
+body[data-theme="t2"] .side .card,
+body[data-theme="t2"] .side .card.scrim,
+body[data-theme="t2"] .side .card.k-split,
+body[data-theme="t2"] .side.bar .card.k-split:not(.scrim) {
+  --tx: #16181F;
+  --sub: #323642;
+  color: var(--tx);
+  border-radius: 17px;
+  border: 1px solid rgba(255, 255, 255, .36);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45);
+}
+
+body[data-theme="t2"] .side .card.k-lens {
+  background:
+    radial-gradient(110% 100% at var(--mx, 22%) var(--my, 18%), rgba(255, 255, 255, .28), transparent 62%),
+    linear-gradient(140deg, var(--a), var(--b));
+}
+
+body[data-theme="t2"] .side .card.k-diag {
+  background: linear-gradient(var(--ang, 135deg), var(--a), var(--b));
+}
+
+body[data-theme="t2"] .side .card.k-split,
+body[data-theme="t2"] .side.bar .card.k-split {
+  background:
+    radial-gradient(110% 95% at var(--mx, 20%) var(--my, 18%), rgba(255, 255, 255, .22), transparent 60%),
+    linear-gradient(var(--ang, 150deg), var(--a), var(--b));
+}
+
+body[data-theme="t2"] .side .card.k-split::after,
+body[data-theme="t2"] .side.bar .card.k-split::after {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 4px;
+  height: 3px;
+  border-radius: 99px;
+  background: linear-gradient(90deg,
+    rgba(22, 24, 31, .68) var(--p),
+    rgba(22, 24, 31, .16) var(--p));
+}
+
+body[data-theme="t2"] .side .card.late::before {
+  left: 12px;
+  right: 12px;
+  height: 3px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #9C4940, #8A455A);
+}
+
+body[data-theme="t2"] .side .card.done,
+body[data-theme="t2"] .side .card.done:hover {
+  --tx: #B4BCCB;
+  --sub: #B4BCCB;
+  background:
+    linear-gradient(#22252D, #22252D) padding-box,
+    conic-gradient(from var(--ang, 135deg), color-mix(in srgb, #B9CCC5 60%, #22252D), color-mix(in srgb, #BCC7D1 40%, #22252D), color-mix(in srgb, #B9CCC5 60%, #22252D)) border-box;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+body[data-theme="t2"] .side .card.sweep {
+  background: linear-gradient(135deg, #B9CCC5, #BCC7D1, #22252D);
+  background-size: 220% 220%;
+}
+
+body[data-theme="t2"] .side .card.dragging {
+  outline: 2px solid #F3F5F9;
+  box-shadow: 0 10px 22px rgba(0, 0, 0, .48);
+}
+
+body[data-theme="t2"] .side .card.dropat::after {
+  top: -6px;
+  bottom: auto;
+  left: 8px;
+  right: 8px;
+  height: 5px;
+  background: linear-gradient(90deg, var(--da), var(--db));
+}
+
+/* Kontrol dalam kartu terang (tinta gelap menyatu) */
+body[data-theme="t2"] .side .cb::before {
+  background: conic-gradient(rgba(22, 24, 31, .62), rgba(22, 24, 31, .35), rgba(22, 24, 31, .62));
+}
+
+body[data-theme="t2"] .side .card:not(.scrim):not(.done):not(.k-split) .cb[aria-checked=false],
+body[data-theme="t2"] .side.bar .card.k-split:not(.scrim) .cb[aria-checked=false],
+body[data-theme="t2"] .side .cb[aria-checked=false] {
+  box-shadow: inset 0 0 0 1.5px rgba(22, 24, 31, .52);
+}
+
+body[data-theme="t2"] .side .card.done .cb[aria-checked=false] {
+  box-shadow: inset 0 0 0 1.5px rgba(180, 188, 203, .55);
+}
+
+body[data-theme="t2"] .side .cb:hover {
+  background: radial-gradient(circle, rgba(22, 24, 31, .22) 38%, transparent 48%);
+}
+
+body[data-theme="t2"] .side .cb[aria-checked=true] {
+  background: linear-gradient(135deg, #272B36, #3C4252);
+  box-shadow: 0 0 0 1px rgba(22, 24, 31, .35);
+}
+
+body[data-theme="t2"] .side .cb[aria-checked=true]::after {
+  color: #F3F5F9;
+}
+
+body[data-theme="t2"] .side .ring { color: #16181F; }
+body[data-theme="t2"] .side .ring::before {
+  background: conic-gradient(#262A35, #41485A var(--p), rgba(22, 24, 31, .18) var(--p));
+}
+
+body[data-theme="t2"] .side .ring.full::before {
+  background: conic-gradient(#2E5245, #344C5C var(--p), rgba(22, 24, 31, .18) var(--p));
+}
+
+body[data-theme="t2"] .side .badge.plain {
+  background: rgba(22, 24, 31, .10);
+  color: #16181F;
+  border: 1px solid rgba(22, 24, 31, .22);
+}
+
+body[data-theme="t2"] .side .badge.late {
+  color: #16181F;
+  border-color: rgba(120, 42, 38, .35);
+}
+
+body[data-theme="t2"] .side .card .star {
+  background:
+    linear-gradient(rgba(22, 24, 31, .08), rgba(22, 24, 31, .08)) padding-box,
+    linear-gradient(135deg, rgba(22, 24, 31, .24), rgba(22, 24, 31, .12)) border-box;
+  border: 1px solid transparent;
+  color: #16181F;
+}
+
+body[data-theme="t2"] .side .card .star:hover {
+  background:
+    linear-gradient(rgba(22, 24, 31, .15), rgba(22, 24, 31, .15)) padding-box,
+    linear-gradient(135deg, rgba(22, 24, 31, .35), rgba(22, 24, 31, .2)) border-box;
+}
+
+body[data-theme="t2"] .side .card .star[aria-pressed=true] {
+  background: linear-gradient(315deg, #E2C89F, #E0B6A2);
+  color: #16181F;
+  border-color: rgba(22, 24, 31, .28);
+}
+
+body[data-theme="t2"] .side .card.done .star {
+  color: #B4BCCB;
+  background: rgba(243, 245, 249, .08);
+  border-color: rgba(243, 245, 249, .18);
+}
+
+body[data-theme="t2"] .side .del {
+  color: #F3F5F9;
+  background: linear-gradient(90deg, #8A3F3A, #73394D 50%, #2B2F3A 50%) 100% 50%/200% 100%;
+  border-color: rgba(22, 24, 31, .28);
+}
+
+/* Footer, menu, toast */
+body[data-theme="t2"] .side .mode {
+  color: var(--ink);
+  border-color: rgba(22, 24, 31, .18);
+  background: radial-gradient(circle at var(--mx, 30%) var(--my, 25%), var(--a), var(--b) 92%);
+}
+
+body[data-theme="t2"] .side .mode::before {
+  background: conic-gradient(#E2C89F var(--hold, 0%), transparent 0);
+}
+
+body[data-theme="t2"] .side .inwrap input { color: var(--light); }
+body[data-theme="t2"] .side .inwrap input::placeholder { color: #9DA6B8; }
+body[data-theme="t2"] .side .inwrap:focus-within { box-shadow: 0 0 0 1px #E2C89F; }
+
+body[data-theme="t2"] .side .add {
+  --a: #E2C89F;
+  --b: #E0B6A2;
+  color: var(--ink);
+}
+
+body[data-theme="t2"] .side .menu {
+  background: var(--deep);
+  border-color: rgba(243, 245, 249, .16);
+}
+
+body[data-theme="t2"] .side .toast {
+  --a: #D8B5BE;
+  --b: #CBB7D4;
+  color: var(--light);
+}
+
+body[data-theme="t2"] .side .toast.rim:hover {
+  background:
+    linear-gradient(var(--deep), var(--deep)) padding-box,
+    conic-gradient(from 135deg, var(--a), var(--b), var(--a)) border-box;
+}
+
+body[data-theme="t2"] .side .drain {
+  background: linear-gradient(90deg, var(--a), var(--b));
+}
+
+/* ==========================================================================
+   T3 — VELVET TWILIGHT (Atmosfer Senja Kaya Pigmen + Grain Statis Halus)
+   Semua kartu gelap-menengah (L_bg 0.048–0.098), teks #FAF7F2 (>= 6.6:1)
+   ========================================================================== */
+
+body[data-theme="t3"] .side {
+  --bg: #121016;
+  --deep: #1A1721;
+  --rim: rgba(250, 247, 242, .18);
+  --light: #FAF7F2;
+  --muted: #C6BEB7;
+  --ink: #14111A;
+  --focus: #E6C79C;
+  background: var(--bg);
+  color: var(--muted);
+  border: 1px solid rgba(250, 247, 242, .08);
+}
+
+/* Grain statis sangat ringan untuk memutus banding tanpa animasi */
+body[data-theme="t3"] .side::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  opacity: .035;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+body[data-theme="t3"] .side.p1, body[data-theme="t3"] .side .p1 { --a: #244868; --b: #383B73; }
+body[data-theme="t3"] .side.p2, body[data-theme="t3"] .side .p2 { --a: #7A3232; --b: #612B49; }
+body[data-theme="t3"] .side.p3, body[data-theme="t3"] .side .p3 { --a: #4E3E6B; --b: #633B62; }
+body[data-theme="t3"] .side.p4, body[data-theme="t3"] .side .p4 { --a: #703753; --b: #533B6E; }
+body[data-theme="t3"] .side.p5, body[data-theme="t3"] .side .p5 { --a: #24515C; --b: #34446B; }
+body[data-theme="t3"] .side.p6, body[data-theme="t3"] .side .p6 { --a: #2F5643; --b: #4B5330; }
+body[data-theme="t3"] .side.p7, body[data-theme="t3"] .side .p7 { --a: #2B4E4A; --b: #2E445A; }
+body[data-theme="t3"] .side.p8, body[data-theme="t3"] .side .p8 { --a: #785020; --b: #7C3D32; }
+
+body[data-theme="t3"] .side :focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Bingkai senja lembut mengikuti --ang */
+body[data-theme="t3"] .side .rim {
+  background:
+    linear-gradient(150deg, color-mix(in srgb, var(--a) 28%, var(--deep)), color-mix(in srgb, var(--b) 22%, var(--deep))) padding-box,
+    conic-gradient(from var(--ang, 135deg),
+      color-mix(in srgb, var(--a) 62%, #FAF7F2),
+      color-mix(in srgb, var(--b) 45%, var(--deep)),
+      color-mix(in srgb, var(--b) 62%, #FAF7F2),
+      color-mix(in srgb, var(--a) 45%, var(--deep)),
+      color-mix(in srgb, var(--a) 62%, #FAF7F2)) border-box;
+  border: 1.25px solid transparent;
+  color: var(--light);
+}
+
+body[data-theme="t3"] .side .rim:hover {
+  background:
+    linear-gradient(145deg, color-mix(in srgb, var(--a) 68%, var(--deep)), color-mix(in srgb, var(--b) 58%, var(--deep))) padding-box,
+    conic-gradient(from var(--ang, 135deg),
+      color-mix(in srgb, var(--a) 55%, #FAF7F2),
+      color-mix(in srgb, var(--b) 55%, #FAF7F2),
+      color-mix(in srgb, var(--a) 55%, #FAF7F2)) border-box;
+}
+
+/* Kapsul senja */
+body[data-theme="t3"] .side .pill {
+  background: linear-gradient(100deg, var(--a), var(--b) 55%, var(--a)) 0 50%/180% 100%;
+  border: 1px solid rgba(250, 247, 242, .24);
+  color: var(--light);
+}
+
+/* Header & sinkron */
+body[data-theme="t3"] .side header {
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--a) 60%, #FAF7F2), color-mix(in srgb, var(--b) 60%, #FAF7F2)) top/100% 2px no-repeat,
+    radial-gradient(120% 140% at 15% 0%, color-mix(in srgb, var(--a) 55%, var(--deep)), transparent 70%),
+    linear-gradient(155deg, color-mix(in srgb, var(--a) 44%, var(--deep)), color-mix(in srgb, var(--b) 38%, var(--deep)));
+  border-color: rgba(250, 247, 242, .14);
+  color: var(--light);
+}
+
+body[data-theme="t3"] .side header small { color: var(--muted); }
+
+body[data-theme="t3"] .side .pin[aria-pressed=true] {
+  background: linear-gradient(315deg, var(--a), var(--b));
+  color: var(--light);
+  border-color: rgba(250, 247, 242, .38);
+}
+
+body[data-theme="t3"] .side .sync {
+  background: linear-gradient(90deg, transparent, #6CA6B0 45%, #7F8FBF 55%, transparent);
+}
+
+body[data-theme="t3"] .side .sync.err {
+  background: linear-gradient(90deg, #C76A6A, #A65E84);
+}
+
+/* Tab */
+body[data-theme="t3"] .side .tab[aria-selected=true] {
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--a) 55%, #FAF7F2), color-mix(in srgb, var(--b) 55%, #FAF7F2)) top/100% 2px no-repeat,
+    linear-gradient(145deg, var(--a), var(--b));
+  border-color: rgba(250, 247, 242, .28);
+  color: var(--light);
+}
+
+body[data-theme="t3"] .side .tab.over {
+  background: linear-gradient(135deg, var(--da), var(--db));
+  color: var(--light);
+}
+
+/* Kartu beludru senja — dua lapis lembut tanpa scrim */
+body[data-theme="t3"] .side .card,
+body[data-theme="t3"] .side .card.scrim,
+body[data-theme="t3"] .side .card.k-split,
+body[data-theme="t3"] .side.bar .card.k-split:not(.scrim) {
+  --tx: #FAF7F2;
+  --sub: #DDD6CE;
+  color: var(--tx);
+  border-radius: 18px;
+  border: 1px solid rgba(250, 247, 242, .15);
+  box-shadow: inset 0 1px 0 rgba(250, 247, 242, .16);
+}
+
+body[data-theme="t3"] .side .card.k-lens {
+  background:
+    radial-gradient(115% 110% at var(--mx, 20%) var(--my, 16%), rgba(250, 247, 242, .13), transparent 62%),
+    linear-gradient(140deg, var(--a), var(--b));
+}
+
+body[data-theme="t3"] .side .card.k-diag {
+  background:
+    radial-gradient(90% 90% at 85% 15%, rgba(250, 247, 242, .09), transparent 60%),
+    linear-gradient(var(--ang, 135deg), var(--a), var(--b));
+}
+
+body[data-theme="t3"] .side .card.k-split,
+body[data-theme="t3"] .side.bar .card.k-split {
+  background:
+    linear-gradient(90deg, rgba(250, 247, 242, .08) 0%, rgba(250, 247, 242, .05) var(--p), transparent calc(var(--p) + 18%)),
+    radial-gradient(110% 100% at var(--mx, 22%) var(--my, 18%), rgba(250, 247, 242, .08), transparent 65%),
+    linear-gradient(var(--ang, 148deg), var(--a), var(--b));
+}
+
+body[data-theme="t3"] .side .card.k-split::after,
+body[data-theme="t3"] .side.bar .card.k-split::after {
+  content: "";
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 4px;
+  height: 2.5px;
+  border-radius: 99px;
+  background: linear-gradient(90deg,
+    rgba(250, 247, 242, .76) var(--p),
+    rgba(250, 247, 242, .18) var(--p));
+}
+
+body[data-theme="t3"] .side .card.late::before {
+  left: 14px;
+  right: 14px;
+  height: 3px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #D9867B, #C27A9B);
+}
+
+body[data-theme="t3"] .side .card.done,
+body[data-theme="t3"] .side .card.done:hover {
+  --tx: #ABA3B3;
+  --sub: #ABA3B3;
+  background:
+    linear-gradient(var(--deep), var(--deep)) padding-box,
+    conic-gradient(from var(--ang, 135deg), #4E7D77, #4F6B88, #4E7D77) border-box;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+body[data-theme="t3"] .side .card.sweep {
+  background: linear-gradient(135deg, #2B4E4A, #4A7D74, #1A1721);
+  background-size: 220% 220%;
+}
+
+body[data-theme="t3"] .side .card.dragging {
+  outline: 1.5px solid #E6C79C;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, .55);
+}
+
+body[data-theme="t3"] .side .card.dropat::after {
+  top: -6px;
+  bottom: auto;
+  left: 8px;
+  right: 8px;
+  height: 5px;
+  background: linear-gradient(90deg, #E6C79C, #C7A4D4);
+}
+
+/* Kontrol dalam kartu */
+body[data-theme="t3"] .side .cb::before {
+  background: conic-gradient(color-mix(in srgb, var(--a) 35%, #FAF7F2), color-mix(in srgb, var(--b) 35%, #FAF7F2), color-mix(in srgb, var(--a) 35%, #FAF7F2));
+}
+
+body[data-theme="t3"] .side .card:not(.scrim):not(.done):not(.k-split) .cb[aria-checked=false],
+body[data-theme="t3"] .side.bar .card.k-split:not(.scrim) .cb[aria-checked=false],
+body[data-theme="t3"] .side .cb[aria-checked=false] {
+  box-shadow: inset 0 0 0 1.5px rgba(250, 247, 242, .62);
+}
+
+body[data-theme="t3"] .side .cb:hover {
+  background: radial-gradient(circle, rgba(250, 247, 242, .35) 35%, transparent 45%);
+}
+
+body[data-theme="t3"] .side .cb[aria-checked=true] {
+  background: linear-gradient(135deg, #FAF7F2, #E6DDD3);
+  box-shadow: 0 0 0 1px rgba(250, 247, 242, .5);
+}
+
+body[data-theme="t3"] .side .cb[aria-checked=true]::after {
+  color: #1A1721;
+}
+
+body[data-theme="t3"] .side .ring::before {
+  background: conic-gradient(
+    rgba(250, 247, 242, .82),
+    rgba(230, 199, 156, .82) var(--p),
+    rgba(250, 247, 242, .22) var(--p));
+}
+
+body[data-theme="t3"] .side .ring.full::before {
+  background: conic-gradient(#78B8AF, #7DA3C7 var(--p), rgba(250, 247, 242, .22) var(--p));
+}
+
+body[data-theme="t3"] .side .badge.plain {
+  background: rgba(18, 16, 22, .36);
+  color: var(--light);
+  border: 1px solid rgba(250, 247, 242, .24);
+}
+
+body[data-theme="t3"] .side .badge.late {
+  color: var(--light);
+  border-color: rgba(250, 247, 242, .3);
+}
+
+body[data-theme="t3"] .side .star {
+  color: #DDD6CE;
+}
+
+body[data-theme="t3"] .side .star[aria-pressed=true] {
+  background: linear-gradient(315deg, #785020, #7C3D32);
+  color: #FAF7F2;
+  border-color: rgba(250, 247, 242, .4);
+}
+
+body[data-theme="t3"] .side .del {
+  color: var(--light);
+  background: linear-gradient(90deg, #7A3232, #612B49 50%, #1A1721 50%) 100% 50%/200% 100%;
+  border-color: rgba(250, 247, 242, .24);
+}
+
+/* Footer, menu, toast */
+body[data-theme="t3"] .side .mode {
+  color: var(--light);
+  border-color: rgba(250, 247, 242, .26);
+  background: radial-gradient(circle at var(--mx, 30%) var(--my, 25%), color-mix(in srgb, var(--a) 80%, #FAF7F2), var(--b) 92%);
+}
+
+body[data-theme="t3"] .side .mode::before {
+  background: conic-gradient(#E6C79C var(--hold, 0%), transparent 0);
+}
+
+body[data-theme="t3"] .side .inwrap input { color: var(--light); }
+body[data-theme="t3"] .side .inwrap input::placeholder { color: #ACA39B; }
+body[data-theme="t3"] .side .inwrap:focus-within { box-shadow: 0 0 0 1px #E6C79C; }
+
+body[data-theme="t3"] .side .add {
+  --a: #785020;
+  --b: #7C3D32;
+  color: var(--light);
+}
+
+body[data-theme="t3"] .side .menu {
+  background: var(--deep);
+  border-color: rgba(250, 247, 242, .18);
+}
+
+body[data-theme="t3"] .side .toast {
+  --a: #703753;
+  --b: #533B6E;
+  color: var(--light);
+}
+
+body[data-theme="t3"] .side .toast.rim:hover {
+  background:
+    linear-gradient(145deg, color-mix(in srgb, var(--a) 38%, var(--deep)), color-mix(in srgb, var(--b) 30%, var(--deep))) padding-box,
+    conic-gradient(from 135deg, color-mix(in srgb, var(--a) 55%, #FAF7F2), color-mix(in srgb, var(--b) 55%, #FAF7F2), color-mix(in srgb, var(--a) 55%, #FAF7F2)) border-box;
+}
+
+body[data-theme="t3"] .side .drain {
+  background: linear-gradient(90deg, #C787A5, #A48BC2);
+}
+
+/* ==========================================================================
+   T4 — WARM DRAFTSMAN (Kertas Arsitektur Hangat & Tinta Espresso)
+   Seluruh sidebar batu hangat #D8D1C7, kartu L_bg 0.416–0.660, tinta #1E1A16
+   ========================================================================== */
+
+body[data-theme="t4"] .side {
+  --bg: #D8D1C7;
+  --deep: #CFC7BB;
+  --rim: rgba(30, 26, 22, .18);
+  --light: #FAF7F2;
+  --muted: #474038;
+  --ink: #1E1A16;
+  --focus: #5C3A21;
+  background: var(--bg);
+  color: var(--muted);
+  border: 1px solid rgba(30, 26, 22, .16);
+  border-radius: 18px;
+}
+
+/* Serat kertas statis sangat halus */
+body[data-theme="t4"] .side::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  opacity: .03;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+body[data-theme="t4"] .side.p1, body[data-theme="t4"] .side .p1 { --a: #B5C2C9; --b: #C2C4BA; }
+body[data-theme="t4"] .side.p2, body[data-theme="t4"] .side .p2 { --a: #D9A896; --b: #CFA29E; }
+body[data-theme="t4"] .side.p3, body[data-theme="t4"] .side .p3 { --a: #DDD3C5; --b: #CFC4B4; }
+body[data-theme="t4"] .side.p4, body[data-theme="t4"] .side .p4 { --a: #D4B5AE; --b: #C8B4BC; }
+body[data-theme="t4"] .side.p5, body[data-theme="t4"] .side .p5 { --a: #CEC7BC; --b: #C2C1B8; }
+body[data-theme="t4"] .side.p6, body[data-theme="t4"] .side .p6 { --a: #BFC9B4; --b: #CCC7A8; }
+body[data-theme="t4"] .side.p7, body[data-theme="t4"] .side .p7 { --a: #C2C8BE; --b: #C7C3B9; }
+body[data-theme="t4"] .side.p8, body[data-theme="t4"] .side .p8 { --a: #DFC295; --b: #D9B293; }
+
+body[data-theme="t4"] .side :focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Bingkai kertas berlapis mengikuti --ang */
+body[data-theme="t4"] .side .rim {
+  background:
+    linear-gradient(150deg, color-mix(in srgb, var(--a) 45%, #E3DDD4), color-mix(in srgb, var(--b) 45%, #DBD3C7)) padding-box,
+    conic-gradient(from var(--ang, 135deg),
+      rgba(30, 26, 22, .34),
+      rgba(30, 26, 22, .12),
+      rgba(30, 26, 22, .28),
+      rgba(30, 26, 22, .12),
+      rgba(30, 26, 22, .34)) border-box;
+  border: 1px solid transparent;
+  color: var(--ink);
+}
+
+body[data-theme="t4"] .side .rim:hover {
+  background:
+    linear-gradient(140deg, var(--a), var(--b)) padding-box,
+    conic-gradient(from var(--ang, 135deg),
+      rgba(30, 26, 22, .45),
+      rgba(30, 26, 22, .18),
+      rgba(30, 26, 22, .45)) border-box;
+}
+
+/* Kapsul tinta kertas */
+body[data-theme="t4"] .side .pill {
+  background: linear-gradient(100deg, var(--a), var(--b) 55%, var(--a)) 0 50%/180% 100%;
+  border: 1px solid rgba(30, 26, 22, .22);
+  color: var(--ink);
+}
+
+/* Header & sinkron */
+body[data-theme="t4"] .side header {
+  border-radius: 8px;
+  background:
+    linear-gradient(90deg, #5C4E42, #7A695A) top/100% 2px no-repeat,
+    linear-gradient(150deg, color-mix(in srgb, var(--a) 75%, #E5DFD6), color-mix(in srgb, var(--b) 75%, #D8D0C4));
+  border-color: rgba(30, 26, 22, .18);
+  color: var(--ink);
+}
+
+body[data-theme="t4"] .side header small { color: var(--muted); }
+
+body[data-theme="t4"] .side .pin[aria-pressed=true] {
+  background: linear-gradient(315deg, #474038, #2E2823);
+  color: #FAF7F2;
+  border-color: rgba(30, 26, 22, .35);
+}
+
+body[data-theme="t4"] .side .sync {
+  background: linear-gradient(90deg, transparent, #4B606B 45%, #5C564C 55%, transparent);
+}
+
+body[data-theme="t4"] .side .sync.err {
+  background: linear-gradient(90deg, #9E4C3B, #874444);
+}
+
+/* Tab */
+body[data-theme="t4"] .side .tab { border-radius: 8px; }
+
+body[data-theme="t4"] .side .tab[aria-selected=true] {
+  background:
+    linear-gradient(90deg, #3B332C, #66584B) bottom/100% 2px no-repeat,
+    linear-gradient(150deg, var(--a), var(--b));
+  border-color: rgba(30, 26, 22, .32);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+body[data-theme="t4"] .side .tab.over {
+  background: linear-gradient(135deg, var(--da), var(--db));
+  color: var(--ink);
+}
+
+/* Kartu kertas arsitektur — geometri tegas 14px, tanpa scrim */
+body[data-theme="t4"] .side .card,
+body[data-theme="t4"] .side .card.scrim,
+body[data-theme="t4"] .side .card.k-split,
+body[data-theme="t4"] .side.bar .card.k-split:not(.scrim) {
+  --tx: #1E1A16;
+  --sub: #3E362F;
+  color: var(--tx);
+  border-radius: 14px;
+  border: 1px solid rgba(30, 26, 22, .16);
+  box-shadow: inset 0 1px 0 rgba(255, 252, 245, .42);
+}
+
+body[data-theme="t4"] .side .card.k-lens {
+  background:
+    radial-gradient(110% 100% at var(--mx, 22%) var(--my, 18%), rgba(255, 250, 240, .32), transparent 62%),
+    linear-gradient(142deg, var(--a), var(--b));
+}
+
+body[data-theme="t4"] .side .card.k-diag {
+  background: linear-gradient(var(--ang, 135deg), var(--a), var(--b));
+}
+
+body[data-theme="t4"] .side .card.k-split,
+body[data-theme="t4"] .side.bar .card.k-split {
+  background:
+    radial-gradient(115% 100% at var(--mx, 20%) var(--my, 18%), rgba(255, 250, 240, .24), transparent 60%),
+    linear-gradient(var(--ang, 148deg), var(--a), var(--b));
+}
+
+body[data-theme="t4"] .side .card.k-split::after,
+body[data-theme="t4"] .side.bar .card.k-split::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 4px;
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(90deg,
+    rgba(30, 26, 22, .72) var(--p),
+    rgba(30, 26, 22, .16) var(--p));
+}
+
+body[data-theme="t4"] .side .card.late::before {
+  left: 10px;
+  right: 10px;
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #9C4938, #824447);
+}
+
+body[data-theme="t4"] .side .card.done,
+body[data-theme="t4"] .side .card.done:hover {
+  --tx: #4A433B;
+  --sub: #4A433B;
+  background:
+    linear-gradient(#CAC2B6, #CAC2B6) padding-box,
+    conic-gradient(from var(--ang, 135deg), rgba(30, 26, 22, .24), rgba(30, 26, 22, .10), rgba(30, 26, 22, .24)) border-box;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+body[data-theme="t4"] .side .card.sweep {
+  background: linear-gradient(135deg, #C2C8BE, #B5BEB0, #CAC2B6);
+  background-size: 220% 220%;
+}
+
+body[data-theme="t4"] .side .card.dragging {
+  outline: 2px solid #5C3A21;
+  box-shadow: 0 10px 20px rgba(30, 26, 22, .24);
+}
+
+body[data-theme="t4"] .side .card.dropat::after {
+  top: -6px;
+  bottom: auto;
+  left: 8px;
+  right: 8px;
+  height: 5px;
+  background: linear-gradient(90deg, #5C3A21, #4B606B);
+}
+
+/* Kontrol dalam kartu kertas */
+body[data-theme="t4"] .side .cb::before {
+  background: conic-gradient(rgba(30, 26, 22, .65), rgba(30, 26, 22, .32), rgba(30, 26, 22, .65));
+}
+
+body[data-theme="t4"] .side .card:not(.scrim):not(.done):not(.k-split) .cb[aria-checked=false],
+body[data-theme="t4"] .side.bar .card.k-split:not(.scrim) .cb[aria-checked=false],
+body[data-theme="t4"] .side .cb[aria-checked=false] {
+  box-shadow: inset 0 0 0 1.5px rgba(30, 26, 22, .56);
+}
+
+body[data-theme="t4"] .side .cb:hover {
+  background: radial-gradient(circle, rgba(30, 26, 22, .22) 38%, transparent 48%);
+}
+
+body[data-theme="t4"] .side .cb[aria-checked=true] {
+  background: linear-gradient(135deg, #2E2823, #4A4037);
+  box-shadow: 0 0 0 1px rgba(30, 26, 22, .4);
+}
+
+body[data-theme="t4"] .side .cb[aria-checked=true]::after {
+  color: #FAF7F2;
+}
+
+body[data-theme="t4"] .side .ring { color: #1E1A16; }
+body[data-theme="t4"] .side .ring::before {
+  background: conic-gradient(#2E2823, #5C4E42 var(--p), rgba(30, 26, 22, .18) var(--p));
+}
+
+body[data-theme="t4"] .side .ring.full::before {
+  background: conic-gradient(#3D5240, #4B5647 var(--p), rgba(30, 26, 22, .18) var(--p));
+}
+
+body[data-theme="t4"] .side .badge { border-radius: 5px; }
+
+body[data-theme="t4"] .side .badge.plain {
+  background: rgba(30, 26, 22, .09);
+  color: #1E1A16;
+  border: 1px solid rgba(30, 26, 22, .22);
+}
+
+body[data-theme="t4"] .side .badge.late {
+  color: #1E1A16;
+  border-color: rgba(120, 48, 36, .38);
+}
+
+body[data-theme="t4"] .side .star {
+  color: #1E1A16;
+}
+
+body[data-theme="t4"] .side .star[aria-pressed=true] {
+  background: linear-gradient(315deg, #DFC295, #D9B293);
+  color: #1E1A16;
+  border-color: rgba(30, 26, 22, .34);
+}
+
+body[data-theme="t4"] .side .del {
+  color: #FAF7F2;
+  background: linear-gradient(90deg, #944438, #7A3B3D 50%, #3E362F 50%) 100% 50%/200% 100%;
+  border-color: rgba(30, 26, 22, .3);
+}
+
+/* Footer, menu, toast */
+body[data-theme="t4"] .side .mode {
+  color: var(--ink);
+  border-color: rgba(30, 26, 22, .24);
+  background: radial-gradient(circle at var(--mx, 30%) var(--my, 25%), var(--a), var(--b) 92%);
+}
+
+body[data-theme="t4"] .side .mode::before {
+  background: conic-gradient(#5C3A21 var(--hold, 0%), transparent 0);
+}
+
+body[data-theme="t4"] .side .inwrap { border-radius: 8px; }
+body[data-theme="t4"] .side .inwrap input { color: var(--ink); }
+body[data-theme="t4"] .side .inwrap input::placeholder { color: #524940; }
+body[data-theme="t4"] .side .inwrap:focus-within { box-shadow: 0 0 0 1px #5C3A21; }
+
+body[data-theme="t4"] .side .add {
+  --a: #DFC295;
+  --b: #D9B293;
+  color: var(--ink);
+}
+
+body[data-theme="t4"] .side .menu {
+  background: #DFD8CE;
+  border-color: rgba(30, 26, 22, .22);
+}
+
+body[data-theme="t4"] .side .toast {
+  --a: #D4B5AE;
+  --b: #C8B4BC;
+  color: var(--ink);
+}
+
+body[data-theme="t4"] .side .toast.rim:hover {
+  background:
+    linear-gradient(145deg, color-mix(in srgb, var(--a) 55%, #E3DDD4), color-mix(in srgb, var(--b) 55%, #DBD3C7)) padding-box,
+    conic-gradient(from 135deg, rgba(30, 26, 22, .34), rgba(30, 26, 22, .14), rgba(30, 26, 22, .34)) border-box;
+}
+
+body[data-theme="t4"] .side .drain {
+  background: linear-gradient(90deg, #7A4B42, #634857);
+}

@@ -1,0 +1,13 @@
+Kamu desainer UI senior. Semua ide harus murni idemu. Di folder kerja ini: referensi.webp (acuan awal user: swatch gradient), ditolak.jpg (screenshot demo buatan dari spekmu sebelumnya), demo.html (kode demo itu).
+Komentar user atas demo: "warnanya nabrak, terlalu neon. Coba yang lebih seamless, kelihatan kekinian tapi bukan kayak neon. Gali lebih dalam."
+Produk: sidebar tugas Windows 368px di samping software CAD gelap. Tetap diinginkan: gradient interaktif terhadap hover dan click, semua tombol ikut bergradient, pola berbeda antar elemen tetapi satu gaya.
+
+Tugas 1: tulis spec.md (bahasa Indonesia): diagnosis jujur kenapa demo lama nabrak (hue, chroma, lightness, jumlah warna sekaligus, scrim kotak di dalam kartu, bingkai, kontrol); pelajari tren gradient kontemporer yang tidak neon (dari pengetahuanmu); prinsip seamless (disarankan pakai OKLCH: lightness dan chroma seragam, hue berdekatan, tanpa pita kasar, tanpa kotak scrim di dalam kartu); lalu 4 arah desain yang benar-benar berbeda satu sama lain, tiap arah: nama, rasa, 8 pasangan warna, pola, plus/minus; rekomendasi.
+
+Tugas 2: tulis themes.css yang langsung menimpa gaya demo.html. Aturannya:
+- Setiap arah di-scope dengan body[data-theme="t1"] sampai body[data-theme="t4"]. Elemen .side adalah sidebar, .guide panel penjelasan (jangan diubah).
+- Di tiap arah, definisikan ulang --a dan --b untuk kelas .p1 sampai .p8 (p1 Proyek A, p2 hapus/terlewat, p3 General, p4 Proyek C/Undo, p5 header/Semua, p6 Proyek B, p7 selesai, p8 bintang/tombol tambah), serta warna latar, teks, dan semua aturan yang perlu untuk: kartu (.card.k-lens, .k-diag, .k-split, .done, .scrim, .body), header, .tab, .rim, .pill, .round, .pin, .star, .del, .cb, .ring, .badge, .mode, .inwrap, .add, .toast. Baca demo.html untuk selector dan spesifisitasnya; ada warna hex yang ditulis langsung di demo.html (mis. #120E2A, #FFF7AE, #414288) yang harus kamu timpa juga. Hilangkan kotak scrim di dalam kartu. .k-split tidak boleh membelah kartu jadi gelap; progres subtask jadi elemen halus (pakai var(--p)).
+- Pertahankan interaksi lewat variabel --mx, --my, --ang pada hover.
+- Teks di atas gradient kontras minimal 4.5:1 di kedua ujung warna. Gunakan hex di definisi --a dan --b (bukan oklch) supaya bisa diverifikasi.
+- Tanpa backdrop-filter, tanpa filter blur, tanpa animasi saat diam. Tekstur grain boleh hanya kalau statis dan ringan.
+Jangan membuat gambar. Jangan menjalankan perintah shell apa pun. Jangan ubah demo.html.

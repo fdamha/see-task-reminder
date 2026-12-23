@@ -14,3 +14,25 @@ cache.json
 .DS_Store
 Thumbs.db
 *.log
+
+# Local AI tooling & helpers (machine-specific)
+.claude/
+.agents/
+.mcp.json
+dev.bat
+
+# Third-party reference material (not ours to publish)
+docs/design-md/
+agent_analysis/2026-12-23_todoist-referensi/ref*.png
+agent_analysis/2026-12-23_todoist-referensi/contoh.html
+
+# Screenshots showing real project names: local only, never publish
+agent_analysis/2026-12-04_gradient-ui/arah-1.jpg
+agent_analysis/2026-12-04_gradient-ui/arah-2.jpg
+agent_analysis/2026-12-04_gradient-ui/arah-3.jpg
+agent_analysis/2026-12-04_gradient-ui/v2/alt-1.jpg
+agent_analysis/2026-12-04_gradient-ui/v2/alt-2.jpg
+agent_analysis/2026-12-04_gradient-ui/v2/alt-3.jpg
+agent_analysis/2026-12-04_gradient-ui/v2/alt-4.jpg
+agent_analysis/2026-12-04_gradient-ui/v2/alt-5.jpg
+agent_analysis/2026-12-04_gradient-ui/v3/mockup.png

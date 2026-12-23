@@ -1,0 +1,19 @@
+Kamu desainer UI. Semua ide harus murni idemu. Lihat gambar referensi referensi.webp di folder kerja ini (8 swatch gradient linear diagonal dua warna, bentuk squircle, chip kaca berisi kode hex, latar navy-ungu sangat gelap).
+Pasangan warnanya: #007CBE+#FFF7AE, #E57A44+#251351, #F1FEC6+#A882DD, #DB5375+#B3FFB3, #02C3BD+#4E148C, #629460+#F4D35E, #414288+#B0DB43, #FFC145+#EC368D.
+
+Produk: sidebar tugas Windows lebar 368px di tepi kanan layar, dipakai di samping software CAD gelap. Isi: header (tanggal, status sinkron, 3 tombol bulat refresh/pin/tutup), tab kategori (Semua, Proyek A, General, Proyek B, tab centang) yang jumlahnya bisa bertambah, grid bento 2 kolom berisi kartu tugas (checkbox bulat, subtask, progress ring, bintang, badge tanggal, tombol hapus saat hover), quick-add di bawah (tombol mode bulat, input, tombol +), toast Undo.
+
+Yang diminta user:
+1. Gradient interaktif terhadap mouse, baik hover maupun click.
+2. SEMUA tombol ikut bergradient.
+3. Gradient antar elemen berbeda, bukan hanya warnanya tetapi juga POLA-nya, namun tetap satu gaya yang sama.
+4. Referensi gradient persis seperti gambar.
+Batasan teknis: CSS + sedikit JavaScript (CSS variable posisi kursor), ringan GPU: tanpa backdrop-filter, tanpa blur filter, tanpa animasi yang berjalan terus saat diam; hormati prefers-reduced-motion; teks tetap terbaca (kontras 4.5:1; tentukan warna teks atau scrim per pasangan, mengingat sebagian pasangan berpindah dari terang ke gelap).
+
+Tulis SATU file spec.md di folder kerja ini, bahasa Indonesia, berisi:
+A. Aturan satu gaya.
+B. Minimal 6 keluarga pola gradient (mis. cara arah/bentuk berbeda) lengkap resep CSS siap pakai, dan pemetaan 8 pasangan warna ke kategori/kartu.
+C. Gradient untuk tiap jenis tombol dan kontrol.
+D. Sistem interaksi: untuk hover, click, press-and-hold, selesai/centang, drag, fokus keyboard, dan kondisi data (jatuh tempo, terlewat, progress subtask, sinkronisasi). Minimal 12 ide interaksi berbasis gradient, tiap ide: nama, pemicu, perilaku, resep CSS/JS ringkas, kegunaan nyata, biaya performa (rendah/sedang).
+E. 5 ide yang paling kamu rekomendasikan.
+Jangan membuat gambar. Jangan menjalankan perintah shell apa pun. Jangan ubah file lain.
