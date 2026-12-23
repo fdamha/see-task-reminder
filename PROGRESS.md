@@ -34,6 +34,7 @@ Keep this file short (status + next step). Move finished history to [`PROGRESS_A
 
 Tambahkan entri pendek di atas; yang lama pindah ke arsip.
 
+- **2026-12-23 (permintaan user):** mulai 17.2, maksimalkan agent paralel (satu penulis per file; yang berbagi file berurutan).
 - **2026-12-23 (eksekusi 17.1):** dua jalur kehilangan data diperbaiki di `core/`: tugas offline yang dicentang tetap di antrean (bisa diurungkan); 429/5xx pada centang, urungkan, edit, dan refresh token masuk antrean; tulisan baru antre di belakang op lama tugas yang sama. `cargo test --release` lulus (core 102, native 85, 1 diabaikan). Belum dicoba di app terpasang atau akun Google asli.
 - **2026-12-23:** rancangan v0.8.0 (`DEVELOPMENT.md` Fase 17) disahkan user. **Tugas berikutnya: 17.1 perbaikan kehilangan data.**
 - **2026-12-23 (grilling v0.8.0):** keputusan di `DEVELOPMENT.md` Fase 17. Urutan kerja: kehilangan data → pengingat deadline → Ingatan File (didahului uji judul jendela). **Sesudah v0.8.0 rilis: ingatkan user soal v0.8.1 (tautan berlapis: file sejenis + seluruh proyek).**
