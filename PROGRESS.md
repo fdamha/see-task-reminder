@@ -10,12 +10,19 @@ Keep this file short (status + next step). Move finished history to [`PROGRESS_A
 
 ## Next
 
+- [ ] Perbaikan hasil review 17.1+17.2 di branch `claude/fase17-review-fixes` (di atas `claude/notch-kantilever`): merge sesudah PR notch, menunggu "ya" pemilik.
 - [ ] **17.2 pengingat deadline: tampilan lama sudah di-merge (PR #5); bentuk baru (tab merah, kartu Kantilever, tombol ikon Kuncup Kontur) di branch `claude/notch-kantilever`, menunggu "ya" pemilik untuk merge.** Belum dirilis, nomor versi belum naik. Belum diuji: tahan-geser notch selagi ada pengingat, Esc/klik luar menutup kartu terkunci, animasi dengan mata (uji lewat tangkapan layar). Sesudah terpasang, user coba: tugas berjam "jam 14", arahkan ke tab merah, tombol Selesai/Nanti/Sudah tahu.
 - [ ] 17.3 Ingatan File (mulai dari uji gerbang judul jendela). Bentuk catatan file + "Tahan dan Geser" sudah dipilih (DEVELOPMENT.md Fase 17); kartu di `features/notch/card.rs` dan `peek.rs` bisa dipakai ulang. Mulai dari branch `claude/notch-kantilever` bila belum di-merge.
 - [ ] Sesudah v0.8.0 terpasang: user coba offline → buat, centang, Urungkan → tugas ada di See dan HP (17.1, PR #4).
 - [ ] User memperbarui laptop ke v0.7.0 dan cek ikon di taskbar (gelap dan terang).
 - [ ] Hapus teks Calendar di halaman `gh-pages` dan scope Calendar di Data Access Google Cloud.
 - [ ] Verifikasi branding Google: tugas terjadwal `see-verifikasi-dan-build` (2026-12-24 01:00).
+
+## Keputusan agen (cek pemilik)
+
+- 2026-12-24: pengingat yang tidak dijawab berhenti tampil di banner dan notch setelah hari titik terakhirnya (sehari sesudah tanggal tugas); tugasnya tetap ada.
+- 2026-12-24: memindahkan tugas yang centang/edit-nya masih antre tetap langsung dikirim, teks dan centang di laptop yang dipertahankan.
+- Dicatat, tidak dikerjakan (review Fase 17): app Tauri v0.5.0 menghapus jam bila dibuka; `step_time` ganda; `follow_new_ids` menebak dari judul.
 
 ## Masih terbuka
 

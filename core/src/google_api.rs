@@ -959,9 +959,18 @@ where
                 let failed_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
                 storage::update_cache_in_dir(dir, |cache| {
                     storage::remove_offline_op(&mut cache.offline_queue, &op);
+                    // later edits of a refused task fail with it: sent alone they would 404 and delete it here
+                    let mut followers = Vec::new();
                     match effective_op {
                         OfflineOp::CreateTask { ref temp_id, .. } => {
                             storage::clear_previous_task_id_refs(&mut cache.offline_queue, temp_id);
+                            cache.offline_queue.retain(|queued| {
+                                let same = changes_task(queued, temp_id);
+                                if same {
+                                    followers.push(queued.clone());
+                                }
+                                !same
+                            });
                         }
                         OfflineOp::MoveTask {
                             ref project_id,
@@ -981,9 +990,14 @@ where
                     }
                     cache.failed_ops.push(FailedOp {
                         op: effective_op,
-                        reason,
-                        failed_at,
+                        reason: reason.clone(),
+                        failed_at: failed_at.clone(),
                     });
+                    cache.failed_ops.extend(followers.into_iter().map(|op| FailedOp {
+                        op,
+                        reason: reason.clone(),
+                        failed_at: failed_at.clone(),
+                    }));
                 })
                 .map_err(ApiError::Other)?;
             }
@@ -1037,6 +1051,18 @@ async fn prune_expired_completed_tasks_with<F, Fut>(
             Err(ApiError::Network(_) | ApiError::AuthExpired(_)) => break,
             Err(_) => {}
         }
+    }
+}
+
+/// A queued change to an existing task with this id.
+fn changes_task(op: &OfflineOp, id: &str) -> bool {
+    match op {
+        OfflineOp::CreateTask { .. } => false,
+        OfflineOp::CompleteTask { task_id, .. }
+        | OfflineOp::UncompleteTask { task_id, .. }
+        | OfflineOp::DeleteTask { task_id, .. }
+        | OfflineOp::UpdateTask { task_id, .. }
+        | OfflineOp::MoveTask { task_id, .. } => task_id == id,
     }
 }
 
@@ -2006,6 +2032,13 @@ where
     {
         Ok(moved) => {
             let cache = storage::update_cache_in_dir(dir, |cache| {
+                // an edit or tick still queued is newer than what Google just answered
+                let unsent = cache
+                    .tasks
+                    .iter()
+                    .find(|t| t.id == task_id)
+                    .filter(|_| cache.offline_queue.iter().any(|op| changes_task(op, &task_id)))
+                    .cloned();
                 let final_id = if moved.id != task_id {
                     let new_id = moved.id.clone();
                     if let Some(existing) = cache.tasks.iter_mut().find(|t| t.id == task_id) {
@@ -2024,6 +2057,12 @@ where
                     }
                     task_id.clone()
                 };
+                if let Some(local) = unsent {
+                    if let Some(t) = cache.tasks.iter_mut().find(|t| t.id == final_id) {
+                        (t.title, t.notes, t.due_date) = (local.title, local.notes, local.due_date);
+                        (t.completed, t.completed_at) = (local.completed, local.completed_at);
+                    }
+                }
                 if let Some(ref next_proj) = dest {
                     storage::update_queued_ops_project_for_task(
                         &mut cache.offline_queue,
@@ -5782,5 +5821,57 @@ mod tests {
         assert_eq!(updated.projects[0].title, "Baru");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn move_keeps_a_queued_tick() {
+        let dir = make_temp_dir("move_behind_edit");
+        let seed = AppCache {
+            tasks: vec![TaskItem {
+                completed: true,
+                ..make_api_test_task("t1", "list-1", None)
+            }],
+            offline_queue: vec![OfflineOp::CompleteTask {
+                project_id: "list-1".to_string(),
+                task_id: "t1".to_string(),
+            }],
+            ..AppCache::default()
+        };
+        storage::save_cache_to_dir(&dir, &seed).expect("save seed");
+        let res = block_on(move_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            "t1".to_string(),
+            Some("list-2".to_string()),
+            None,
+            |_, _, _, _| async { Ok(make_api_test_task("t1", "list-2", None)) },
+        ))
+        .expect("move");
+        assert!(res.cache.tasks[0].completed);
+        assert_eq!(res.cache.tasks[0].project_id, "list-2");
+    }
+
+    #[test]
+    fn rejected_create_takes_its_later_ops_to_failed() {
+        let dir = make_temp_dir("rejected_create");
+        let id = create_offline_task(&dir, "Judul", None);
+        block_on(complete_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            id.clone(),
+            |_, _| async { panic!("Google must not receive a temp id") },
+        ))
+        .expect("complete offline");
+        block_on(flush_offline_queue_with(&dir, |op| {
+            let answer: Result<Option<TaskItem>, ApiError> = match op {
+                OfflineOp::CreateTask { .. } => Err(ApiError::Rejected("ditolak".to_string())),
+                _ => Err(ApiError::NotFound("tidak ada".to_string())),
+            };
+            async move { answer }
+        }))
+        .expect("flush");
+        let cache = storage::load_cache_from_dir(&dir).expect("load");
+        assert!(cache.tasks.iter().any(|t| t.id == id), "task was lost");
+        assert_eq!(cache.failed_ops.len(), 2);
+        assert!(cache.offline_queue.is_empty());
     }
 }

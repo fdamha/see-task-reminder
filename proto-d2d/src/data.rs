@@ -102,6 +102,7 @@ pub struct Shared {
     /// Local check/snooze edits waiting for the worker to confirm, with expiry.
     pending_done: HashMap<String, (bool, Instant)>,
     pending_due: HashMap<String, (Option<String>, Instant)>,
+    pending_time: HashMap<String, (Option<String>, Instant)>,
 }
 
 impl Shared {
@@ -146,6 +147,7 @@ impl Shared {
             draft_extra: 0.0,
             pending_done: HashMap::new(),
             pending_due: HashMap::new(),
+            pending_time: HashMap::new(),
         }
     }
 
@@ -181,6 +183,7 @@ impl Shared {
     pub fn forget_pending(&mut self) {
         self.pending_done.clear();
         self.pending_due.clear();
+        self.pending_time.clear();
     }
 
     pub fn set_data(&mut self, cache: &AppCache, today: &str) {
@@ -245,6 +248,17 @@ impl Shared {
             t.due_date = want.clone();
             true
         });
+        let times = &mut self.source.task_times;
+        self.pending_time.retain(|id, (want, until)| {
+            if now >= *until || times.get(id) == want.as_ref() {
+                return false;
+            }
+            match want {
+                Some(t) => times.insert(id.clone(), t.clone()),
+                None => times.remove(id),
+            };
+            true
+        });
         self.source.tasks.extend(self.adding.iter().cloned());
         self.hidden.retain(|id| cache.tasks.iter().any(|t| &t.id == id));
         self.today = today.to_owned();
@@ -285,6 +299,7 @@ impl Shared {
 
     /// Local reminder time, ahead of the cache write.
     pub fn set_time(&mut self, task_id: &str, time: Option<String>) {
+        self.pending_time.insert(task_id.to_owned(), (time.clone(), Instant::now() + PENDING_TTL));
         for c in [&mut self.source, &mut self.cache] {
             match &time {
                 Some(t) => c.task_times.insert(task_id.to_owned(), t.clone()),
@@ -575,6 +590,17 @@ mod tests {
         d.set_data(&confirmed, "2026-12-20");
         assert!(d.pending_done.is_empty());
         assert!(d.pending_due.is_empty());
+    }
+
+    #[test]
+    fn pending_time_survives_stale_sync() {
+        let mut cache = AppCache::default();
+        cache.tasks = vec![task("t1", None, Some("2026-12-20"), None)];
+        let mut d = Shared::new(700.0);
+        d.set_data(&cache, "2026-12-20");
+        d.set_time("t1", Some("14:00".into()));
+        d.set_data(&cache, "2026-12-20");
+        assert_eq!(d.cache.task_times.get("t1").map(String::as_str), Some("14:00"));
     }
 
     #[test]
