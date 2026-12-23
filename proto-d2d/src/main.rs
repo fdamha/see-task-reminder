@@ -513,7 +513,7 @@ fn main() -> Result<()> {
 
         // SAFETY: msg is a valid MSG owned by this thread.
         unsafe {
-            if app.panel.anim.is_running() || app.height.running() || app.dirty || app.settle || app.data.hover_t < 1.0 {
+            if app.panel.anim.is_running() || app.height.running() || app.dirty || app.settle || app.peek.moving() || app.data.hover_t < 1.0 {
                 while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                     if msg.message == WM_QUIT {
                         return Ok(());

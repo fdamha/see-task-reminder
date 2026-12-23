@@ -98,6 +98,13 @@ impl App {
         !self.data.reminder.is_empty() || self.data.file.as_ref().is_some_and(|f| !f.notes.is_empty())
     }
 
+    /// The closed card changed under the pointer: a press on the old one is not a click on the new.
+    fn drop_press(&mut self) {
+        if !self.panel.is_open() {
+            self.pressed = None;
+        }
+    }
+
     /// Look at the file in front again and light the notch for it.
     fn poll_file(&mut self) {
         let now = chrono::Local::now().naive_local();
@@ -106,6 +113,7 @@ impl App {
         if view != self.data.file {
             let had = self.has_card();
             self.data.file = view;
+            self.drop_press();
             if had != self.has_card() && !self.panel.is_open() && !self.data.capture && self.value <= 0.0 {
                 self.set_notch_region();
             }
@@ -149,10 +157,6 @@ impl App {
             FileAnswer::Ack => self.files.acknowledge(&view, now),
             FileAnswer::Later => self.files.later(&view, now),
             FileAnswer::Until(at) => self.files.until(&view, now, at),
-        }
-        // after "Set waktu" the card stays to say when
-        if !matches!(answer, FileAnswer::Until(_)) {
-            self.peek.close();
         }
         self.hover = None;
         self.poll_file();
@@ -441,9 +445,13 @@ impl App {
                 let over = window::cursor_client(self.hwnd).is_some_and(|p| self.over_card(p));
                 // a drag from the card may leave it
                 let over = over || self.dragging.is_some();
-                self.peek.tick(Instant::now(), over);
+                let now = Instant::now();
+                let quiet = self.panel.behavior.focus_active(now);
+                self.peek.tick(now, over, !quiet);
                 // the closed window never has the keyboard: Esc and a click elsewhere are polled
-                if self.peek.pinned() && (window::escape_down() || (!over && window::left_down())) {
+                if self.peek.open && window::escape_down() {
+                    self.peek.dismiss(now);
+                } else if self.peek.pinned() && !over && window::left_down() {
                     self.peek.close();
                 }
                 if !over && self.peek.idle() {
@@ -513,6 +521,7 @@ impl App {
             window::Event::Leave => {
                 if !self.panel.is_open() {
                     self.panel.behavior.leave_notch();
+                    self.peek.left();
                     if self.peek.idle() {
                         window::watch(self.hwnd, false);
                     }
@@ -635,6 +644,7 @@ impl App {
         let alerts = self.reminder.alerts(&self.data.cache);
         if alerts != self.data.reminder {
             self.data.reminder = alerts;
+            self.drop_press();
             self.hover = None;
             if !self.panel.is_open() && !self.data.capture && !self.panel.anim.is_running() {
                 self.set_notch_region();
@@ -694,9 +704,13 @@ impl App {
             self.grab = None;
             if let Some((hit, r)) = hit_at(&self.hits, (x, y), 1.0, self.place.scale).filter(|h| self.peek.open && pressed == Some(h.0)) {
                 action = self.list[hit.owner].click(hit, r, &self.data);
+                // answered: the card goes, so a second click cannot land on the next task
+                if matches!(action, Some(Action::SetDone { .. } | Action::RemindAck(_) | Action::RemindLater | Action::File(FileAnswer::Ack | FileAnswer::Later))) {
+                    self.peek.dismiss(Instant::now());
+                }
                 self.dirty = true;
             } else if self.over_card((x, y)) {
-                self.peek.pin();
+                self.peek.pin(Instant::now());
                 window::watch(self.hwnd, true);
             }
         } else if !self.panel.is_open() {
@@ -774,8 +788,12 @@ impl App {
         window::place(self.hwnd, &self.place);
         self.rebuild_gfx()?;
         let open = self.panel.is_open() || self.panel.anim.is_running();
-        let top = if open { 0.0 } else { self.data.notch_y };
-        window::set_region(self.hwnd, &ui::region_rects(open, self.place.scale, top, self.data.panel_h));
+        if open {
+            window::set_region(self.hwnd, &ui::region_rects(true, self.place.scale, 0.0, self.data.panel_h));
+        } else {
+            // a card or its glow needs more room than the bare notch
+            self.set_notch_region();
+        }
         self.dirty = true;
         Ok(())
     }
@@ -1075,7 +1093,6 @@ impl App {
             }
             Some(Action::File(answer)) => self.answer_file(answer),
             Some(Action::RemindLater) => {
-                self.peek.close();
                 self.reminder.later();
                 self.hover = None;
                 self.dirty = true;

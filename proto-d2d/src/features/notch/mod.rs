@@ -101,8 +101,8 @@ impl Feature for Notch {
         let ny = data.notch_y;
         let body_top = ny + ui::NOTCH_FILLET;
         let body_bot = body_top + ui::NOTCH_BODY_H;
-        // Focus mode dims the whole notch.
-        let a = if data.dim { 0.45 } else { 1.0 };
+        // Focus mode dims the closed notch; a card that was opened is read at full strength.
+        let a = if data.dim { 0.45 + 0.55 * data.card } else { 1.0 };
         let bg = rgba(ui::NOTCH_BG, a);
         let fg = rgba(0xf5f1e8, a);
 
