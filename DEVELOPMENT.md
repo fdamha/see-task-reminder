@@ -360,34 +360,20 @@ src/
 * **Ikon:** persis Konsep #10 (`agent_analysis/2026-12-22_fase16-ikon/referensi-konsep-10.jpg`): tiga blok (kuning berlubang, biru, oranye; diganti user dari pink/mint/peach) dengan warna pekat yang dikalemkan (saturasi 0,78; disetujui user), membentuk "S", tanpa kotak gelap, latar transparan. Gambar dibuat lewat AGY Gemini Neon (`gemini-neon-kbo.jpg`, hasil transparan `see.ico`). Ikon tray tetap, tanpa penanda status.
 * **Teknis:** `.ico` berisi 16, 20, 24, 32, 40, 48, 64, 256 px; ikon ditanam ke exe; tray memuat ukuran sesuai DPI. Diuji di 16 px pada taskbar gelap dan terang sebelum disetujui.
 
-### Fase 17: Ingatan File — *(Diskusi 2026-12-23; belum dikerjakan, belum diuji)*
+### Fase 17: v0.8.0 — Pengingat Deadline + Ingatan File (`/grill-me`) — *(Disahkan user 2026-12-23; belum dikerjakan)*
 
-**Janji:** buka file kerja, langsung ingat apa yang belum beres di file itu. Konsep See sekarang dipertahankan; ini tambahan.
+Konsep See sekarang dipertahankan; ini tambahan. **Tanpa AI dan tanpa API berbayar.**
 
-**Diputuskan user:**
-* **Tanpa AI dan tanpa API berbayar** di See.
-* Mengingatkan saat file tertentu dibuka, dan mengingatkan deadline.
-* Catatan menempel pada **folder proyek + jenis file**, bisa sampai satu file (lantai 1 dan lantai 2 punya catatan sendiri). Nama folder proyek tidak diubah user.
-* Notch **menyala/berkedip terus** dengan warna proyek, dengan pilihan snooze atau abaikan sementara. Bukan titik kecil, bukan hanya 1–2 kedipan.
-* PDF di proyek bisa hasil kirim atau coretan revisi klien.
-* Sesudah di-snooze (atau ditanggapi) dan file masih di depan: notch **tetap menyala, tidak bernapas**. Bernapas hanya untuk yang belum ditanggapi.
-* Tautan **hanya ke file**, tidak ke aplikasi.
+**Urutan kerja (satu bagian per sesi):** 17.1 data → 17.2 deadline → 17.3 Ingatan File. Dirilis bersama sebagai v0.8.0 (tidak ada v0.7.1).
 
-**Target rilis v0.8.0 (grilling putaran 1, diputuskan user):**
-* Isi: perbaikan kehilangan data (Tahap 0) + pengingat deadline saat sedang bekerja + Ingatan File, dirilis bersama (tidak ada v0.7.1).
-* Gerbang: uji judul jendela 3 aplikasi utama dengan file asli. Bila aplikasi utama gagal, Ingatan File tidak dibangun.
-* Menempel ke file **tidak otomatis**: ada pilihan tempel atau tidak.
-* Tanggapan lewat **tombol**, sebanyak mungkin berupa ikon. (Mockup masih menghentikan napas saat notch diklik; belum diperbarui.)
-* Batas gagal Ingatan File, uji 2 minggu: berhasil bila minimal 3 kali mengingatkan hal yang memang lupa; dirombak bila salah file lebih dari 2 kali atau catatan file kurang dari 5.
+**17.1 Kehilangan data** (rincian: `agent_analysis/2026-12-23_ux-gap/sintesa.md`, Tahap 0)
+* Tugas dibuat offline, dicentang, lalu Urungkan: tidak boleh hilang.
+* Google sibuk (429/5xx): centang/edit masuk antrean, tidak hilang.
 
-**Grilling putaran 2 (diputuskan user):**
-* Deadline boleh punya jam, tidak wajib. Tanpa jam, pengingat memakai titik waktu: dibuat pagi → siang, dibuat siang → sore, dibuat sore → malam. Snooze melompat ke titik berikutnya.
-* Mulai H-1, sekali lagi pagi hari H; yang punya jam ditambah 1 jam sebelumnya.
-* Deadline dan catatan file bersamaan: deadline yang tampil (ikon jam + nama tugas), catatan file tetap di panel.
-* Bila uji nama file gagal, v0.8.0 tetap rilis. Urutan kerja: data → deadline → file.
-
-**Grilling putaran 3 (diputuskan user):**
-* Titik waktu **default, semuanya bisa diubah di Pengaturan** (tidak di-hardcode):
+**17.2 Pengingat deadline saat sedang bekerja**
+* Jam boleh diisi, tidak wajib. Jam disimpan lokal (Google Tasks hanya tanggal).
+* Yang punya tanggal: mulai H-1, lagi pagi hari H; yang punya jam ditambah 1 jam sebelumnya.
+* Tanpa jam, titik waktu **default, bisa diubah di Pengaturan** (tidak di-hardcode):
 
 | Dibuat | Diingatkan | Snooze berikutnya |
 | --- | --- | --- |
@@ -395,35 +381,28 @@ src/
 | Siang (11.00–15.00) | 16.00 | 19.30 → 00.00 |
 | Sore (15.00–18.30) | 19.30 | 00.00 → 09.00 |
 
-* 00.00 hanya bila laptop masih menyala; selain itu pindah ke 09.00. Snooze di 00.00 → 09.00. Tugas yang dibuat malam: 00.00, lalu 09.00. (Hati-hati: di 00.00 tanggal sudah ganti; tugas "hari ini" tadi belum boleh dianggap terlewat oleh pengingat ini.)
+* 00.00 hanya bila laptop menyala; selain itu 09.00. Snooze di 00.00 → 09.00. Dibuat malam: 00.00, lalu 09.00. Di 00.00 tanggal sudah ganti: tugas "hari ini" tadi belum boleh dianggap terlewat oleh pengingat ini.
 * Titik waktu hanya untuk tugas bertanggal hari itu; tanpa tanggal tidak diingatkan.
-* Tugas di titik yang sama digabung jadi satu pengingat; bila laptop mati, muncul sekali saat dinyalakan. "Nanti" menunda semua; "Sudah tahu" per tugas dari panel.
+* Tugas di titik yang sama digabung; bila laptop mati, muncul sekali saat dinyalakan. "Nanti" menunda semua; "Sudah tahu" per tugas dari panel.
+* Di notch, deadline menang atas catatan file (ikon jam + nama tugas); catatan file tetap di panel.
 
-**Grilling putaran 4 (diputuskan user; menggantikan yang bertentangan di atas/bawah):**
-* v0.8.0: catatan menempel ke **satu file saja**. Dua lapis lain (semua file sejenis, seluruh proyek) → **v0.8.1**. **Agen: sesudah v0.8.0 rilis, ingatkan user tentang v0.8.1 ini.**
-* Tautan file disimpan **hanya di See (lokal)**, tidak ditulis ke catatan Google Tasks. Konsekuensi: tidak terlihat di HP dan tidak ikut bila ganti laptop.
-* Nyala diam bertahan **5 menit lalu mati**. Opsi "nyala lagi tiap jam", default mati.
-* PDF bernapas sama kuat dengan model.
-* Panel menampilkan nama file yang dikenali ("File: lantai 2") walau belum ada catatan.
+**17.3 Ingatan File**
+* **Gerbang:** sebelum membangun, uji di laptop user 3 aplikasi utama dengan file asli, termasuk ganti file tanpa menutup aplikasi: apakah nama file (dan folder) bisa diketahui. Aplikasi utama gagal → 17.3 tidak dibangun, v0.8.0 rilis dengan 17.1 + 17.2.
+* Catatan menempel ke **satu file**, hanya bila user memilih (ikon 📎, default mati). Tautan hanya ke file, bukan aplikasi.
+* Tautan disimpan **hanya lokal** di See (tidak ke Google Tasks).
+* Folder dipakai untuk membedakan nama kembar. Folder tidak terbaca dan nama kembar: catatan tetap tampil dengan label nama proyek.
+* Notch bernapas warna proyek sampai ditanggapi lewat **tombol berikon** (klik notch saja tidak dihitung): "Sudah tahu" (diam sampai besok atau ada catatan baru), "Nanti" (30 menit).
+* Sesudah ditanggapi: menyala diam **5 menit lalu mati**. Opsi "nyala lagi tiap jam", default mati.
+* PDF diperlakukan sama dengan model. Panel menampilkan nama file yang dikenali walau belum ada catatan.
+* Detail yang belum dikonfirmasi (tanyakan saat mengerjakan): abaikan versi (`V2`, `rev3`, `final`) tetapi pertahankan nomor lantai; catatan dari PDF coretan klien menempel ke modelnya; kedip ±1x per 2 detik; jeda saat mouse/keyboard diam.
 
-**Grilling putaran 4, lanjutan (diputuskan user):**
-* v0.8.0 **juga memeriksa folder** file untuk membedakan nama kembar (tautan tetap satu file). Uji gerbang ikut mencakup: bisa tidaknya folder diketahui.
-* Bila folder tidak terbaca dan nama kembar: catatan tetap tampil dengan label nama proyek.
+**Uji keberhasilan 17.3 (2 minggu pakai):** berhasil bila minimal 3 kali mengingatkan hal yang memang lupa; dirombak bila salah file lebih dari 2 kali atau catatan file kurang dari 5.
 
-**Usulan, belum disetujui user:**
-* Satu mode, bukan dua: tautan file hanya keterangan tambahan pada tugas; satu sakelar "Ingatkan saat file dibuka".
-* Lapisan tautan: file ini (default, paling sempit) → semua file sejenis → seluruh proyek. File di luar daftar jenis kerja (mis. `.txt`) tidak memicu.
-* Versi diabaikan saat mencocokkan nama (`V2`, `rev3`, `final`, `(1)`); nomor lantai dipertahankan.
-* Catatan dari coretan klien menempel ke modelnya, PDF hanya jalan melihat atau menambah.
-* Kedip pelan seperti napas (±1x per 2 detik). Berhenti saat diklik, snooze 30 menit, "diam hari ini", "sudah tahu" (sampai file ditutup); jeda saat mouse/keyboard diam.
-* Glow = warna proyek, warna angka = urgensi (seperti sekarang). Deadline dekat menang atas catatan file.
-* Ragu = diam.
+**v0.8.1 (nanti):** tautan berlapis: semua file sejenis dan seluruh proyek. **Agen: sesudah v0.8.0 rilis, ingatkan user.**
 
-**Belum diputuskan:** apakah PDF berkedip sama kuat dengan model atau lebih pelan; arti "diam" bila warna proyek mirip warna urgensi; cara menunjuk folder proyek.
+**Catatan kode:** `system.rs` `watch_foreground` hanya bereaksi saat pindah jendela (judul perlu dibaca di timer 2 detik `window.rs`); `capture/mod.rs` memberi tanggal hari ini otomatis; `snooze.rs` sekarang berarti memindah tanggal; `features/cards/links.rs` memotong path tanpa tanda kutip di spasi pertama.
 
-**Belum diverifikasi (harus diuji di laptop):** judul jendela aplikasi kerja memuat nama file atau tidak; cara mendapat folder (judul penuh, daftar Recent Windows, atau user menunjuk); ganti file di jendela yang sama; aplikasi yang jalan sebagai Administrator.
-
-**Catatan kode:** `system.rs` `watch_foreground` hanya bereaksi saat pindah jendela (judul perlu dibaca di timer 2 detik `window.rs`); `features/cards/links.rs` memotong path tanpa tanda kutip di spasi pertama.
+**Gambaran (mockup, sebagian perilakunya sudah usang; teks di atas yang berlaku):** https://claude.ai/artifact/36EykMn6S8gvNA1aAxtBtp dan https://claude.ai/artifact/7sUQs6auEVJSeXnWdqVxDH
 
 ---
 
