@@ -66,6 +66,8 @@ pub struct Shared {
     pub changed: Vec<String>,
     /// Top of the notch inside the window (DIPs).
     pub notch_y: f32,
+    /// How far the reminder card has grown out of the closed notch (0..1).
+    pub card: f32,
     /// The quick-capture bar is up instead of the panel.
     pub capture: bool,
     /// Windows "Animation effects" is on (and not switched off in settings).
@@ -124,6 +126,7 @@ impl Shared {
             changed: Vec::new(),
             notch_y: (panel_h - crate::ui::NOTCH_H) * 0.5,
             capture: false,
+            card: 0.0,
             animate: true,
             settings: Settings::default(),
             theme_mode: "system".into(),
