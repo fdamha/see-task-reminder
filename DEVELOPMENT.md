@@ -406,6 +406,10 @@ src/
 * PDF bernapas sama kuat dengan model.
 * Panel menampilkan nama file yang dikenali ("File: lantai 2") walau belum ada catatan.
 
+**Grilling putaran 4, lanjutan (diputuskan user):**
+* v0.8.0 **juga memeriksa folder** file untuk membedakan nama kembar (tautan tetap satu file). Uji gerbang ikut mencakup: bisa tidaknya folder diketahui.
+* Bila folder tidak terbaca dan nama kembar: catatan tetap tampil dengan label nama proyek.
+
 **Usulan, belum disetujui user:**
 * Satu mode, bukan dua: tautan file hanya keterangan tambahan pada tugas; satu sakelar "Ingatkan saat file dibuka".
 * Lapisan tautan: file ini (default, paling sempit) → semua file sejenis → seluruh proyek. File di luar daftar jenis kerja (mis. `.txt`) tidak memicu.
