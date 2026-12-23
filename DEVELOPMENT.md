@@ -360,6 +360,32 @@ src/
 * **Ikon:** persis Konsep #10 (`agent_analysis/2026-12-22_fase16-ikon/referensi-konsep-10.jpg`): tiga blok (kuning berlubang, biru, oranye; diganti user dari pink/mint/peach) dengan warna pekat yang dikalemkan (saturasi 0,78; disetujui user), membentuk "S", tanpa kotak gelap, latar transparan. Gambar dibuat lewat AGY Gemini Neon (`gemini-neon-kbo.jpg`, hasil transparan `see.ico`). Ikon tray tetap, tanpa penanda status.
 * **Teknis:** `.ico` berisi 16, 20, 24, 32, 40, 48, 64, 256 px; ikon ditanam ke exe; tray memuat ukuran sesuai DPI. Diuji di 16 px pada taskbar gelap dan terang sebelum disetujui.
 
+### Fase 17: Ingatan File — *(Diskusi 2026-12-23; belum dikerjakan, belum diuji)*
+
+**Janji:** buka file kerja, langsung ingat apa yang belum beres di file itu. Konsep See sekarang dipertahankan; ini tambahan.
+
+**Diputuskan user:**
+* **Tanpa AI dan tanpa API berbayar** di See.
+* Mengingatkan saat file tertentu dibuka, dan mengingatkan deadline.
+* Catatan menempel pada **folder proyek + jenis file**, bisa sampai satu file (lantai 1 dan lantai 2 punya catatan sendiri). Nama folder proyek tidak diubah user.
+* Notch **menyala/berkedip terus** dengan warna proyek, dengan pilihan snooze atau abaikan sementara. Bukan titik kecil, bukan hanya 1–2 kedipan.
+* PDF di proyek bisa hasil kirim atau coretan revisi klien.
+
+**Usulan, belum disetujui user:**
+* Satu mode, bukan dua: tautan file hanya keterangan tambahan pada tugas; satu sakelar "Ingatkan saat file dibuka".
+* Lapisan tautan: file ini (default, paling sempit) → semua file sejenis → seluruh proyek. File di luar daftar jenis kerja (mis. `.txt`) tidak memicu.
+* Versi diabaikan saat mencocokkan nama (`V2`, `rev3`, `final`, `(1)`); nomor lantai dipertahankan.
+* Catatan dari coretan klien menempel ke modelnya, PDF hanya jalan melihat atau menambah.
+* Kedip pelan seperti napas (±1x per 2 detik). Berhenti saat diklik, snooze 30 menit, "diam hari ini", "sudah tahu" (sampai file ditutup); jeda saat mouse/keyboard diam.
+* Glow = warna proyek, warna angka = urgensi (seperti sekarang). Deadline dekat menang atas catatan file.
+* Ragu = diam.
+
+**Belum diputuskan:** apakah PDF berkedip sama kuat dengan model atau lebih pelan; arti "diam" bila warna proyek mirip warna urgensi; pengingat berjam (jam hanya tersimpan lokal, HP tidak ikut bunyi); cara menunjuk folder proyek.
+
+**Belum diverifikasi (harus diuji di laptop):** judul jendela aplikasi kerja memuat nama file atau tidak; cara mendapat folder (judul penuh, daftar Recent Windows, atau user menunjuk); ganti file di jendela yang sama; aplikasi yang jalan sebagai Administrator.
+
+**Catatan kode:** `system.rs` `watch_foreground` hanya bereaksi saat pindah jendela (judul perlu dibaca di timer 2 detik `window.rs`); `features/cards/links.rs` memotong path tanpa tanda kutip di spasi pertama.
+
 ---
 
 ## 6. Aturan Main Full Vibecoding

@@ -26,6 +26,7 @@ Keep this file short (status + next step). Move finished history to [`PROGRESS_A
 
 Tambahkan entri pendek di atas; yang lama pindah ke arsip.
 
+- **2026-12-23 (diskusi, Ingatan File):** dicatat sebagai Fase 17 di `DEVELOPMENT.md` + mockup interaktif. Berikutnya: user menilai mockup, lalu uji judul jendela di laptop. Belum ada kode; Tahap 0 (kehilangan data) belum dikerjakan.
 - **2026-12-23 (diskusi):** Analisa celah UX (Opus + agy Neon), ringkasan di `agent_analysis/2026-12-23_ux-gap/sintesa.md`. Temuan utama: belum ada pengingat selain saat laptop bangun/dibuka; ada jalur kehilangan perubahan (Urungkan tugas offline, error 429/5xx tidak diantre); auto-hapus 7 hari tidak jalan di native. Belum ada keputusan, tidak ada perubahan kode. Putaran 2 (arah produk, `arah-opus.md` + `arah-agy.md`): pendekatan berbeda dan uji 5 hari (tugas punya jam vs menyangkut file) ditambahkan ke sintesa.md.
 - **2026-12-23:** Audit instruksi: `AGENTS.md` aturan 1 diperbarui (app native yang dirilis, Tauri berhenti di v0.5.0). Tidak ada perubahan kode.
 - **2026-12-23:** Merapikan catatan: riwayat dipindah ke `PROGRESS_ARCHIVE.md`, `AGENTS.md`/`CLAUDE.md` diperbarui. Tidak ada perubahan kode.
