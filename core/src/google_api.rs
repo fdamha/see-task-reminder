@@ -5821,7 +5821,7 @@ mod tests {
         assert_eq!(updated.projects[0].title, "Baru");
 
         let _ = std::fs::remove_dir_all(&dir);
-    }
+    }
     #[test]
     fn move_keeps_a_queued_tick() {
         let dir = make_temp_dir("move_behind_edit");
