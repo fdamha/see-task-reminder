@@ -360,7 +360,7 @@ src/
 * **Ikon:** persis Konsep #10 (`agent_analysis/2026-12-22_fase16-ikon/referensi-konsep-10.jpg`): tiga blok (kuning berlubang, biru, oranye; diganti user dari pink/mint/peach) dengan warna pekat yang dikalemkan (saturasi 0,78; disetujui user), membentuk "S", tanpa kotak gelap, latar transparan. Gambar dibuat lewat AGY Gemini Neon (`gemini-neon-kbo.jpg`, hasil transparan `see.ico`). Ikon tray tetap, tanpa penanda status.
 * **Teknis:** `.ico` berisi 16, 20, 24, 32, 40, 48, 64, 256 px; ikon ditanam ke exe; tray memuat ukuran sesuai DPI. Diuji di 16 px pada taskbar gelap dan terang sebelum disetujui.
 
-### Fase 17: v0.8.0 — Pengingat Deadline + Ingatan File (`/grill-me`) — *(Disahkan user 2026-12-23; 17.1 dan 17.2 dikerjakan, 17.3 belum)*
+### Fase 17: v0.8.0 — Pengingat Deadline + Ingatan File (`/grill-me`) — *(Disahkan user 2026-12-23; dirilis di v0.8.0, 2026-12-24)*
 
 Konsep See sekarang dipertahankan; ini tambahan. **Tanpa AI dan tanpa API berbayar.**
 
