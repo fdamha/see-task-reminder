@@ -1,4 +1,4 @@
-//! Calendar popover for one task's due date (webview: ProjectList.tsx date picker).
+//! Calendar popover for one task's due date (webview: ProjectList.tsx date picker) and its time.
 
 use std::time::Instant;
 
@@ -26,6 +26,12 @@ const CELL_H: f32 = 24.0;
 const GAP: f32 = 2.0;
 /// Everything above the day grid: padding, two chip rows, divider, month row, weekday row.
 const GRID_TOP: f32 = PAD + CHIP_H * 2.0 + 4.0 + 8.0 + 9.0 + NAV + 6.0 + WEEKDAY_H + 4.0;
+const TIME_H: f32 = 22.0;
+/// Below the day grid: divider and the "Jam" row.
+const TIME_BLOCK: f32 = 8.0 + 9.0 + TIME_H;
+/// Minutes per press; the first press on a task without a time gives `TIME_FIRST`.
+const TIME_STEP: u32 = 30;
+const TIME_FIRST: u32 = 9 * 60;
 const SELECTED_BG: u32 = 0xf4d18c;
 
 const HIT_CHIP: u8 = 2;
@@ -33,6 +39,9 @@ const HIT_PREV: u8 = 3;
 const HIT_NEXT: u8 = 4;
 /// `a` = days from CE.
 const HIT_DAY: u8 = 5;
+/// `a` = 0 earlier, 1 later.
+const HIT_TIME: u8 = 6;
+const HIT_NO_TIME: u8 = 7;
 
 const CHIPS: [&str; 5] = ["Hari ini", "Besok", "Senin", "+1 minggu", "Hapus tanggal"];
 const WEEKDAYS: [&str; 7] = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
@@ -73,13 +82,45 @@ fn month_grid(day: NaiveDate) -> Vec<NaiveDate> {
 }
 
 fn height(weeks: usize) -> f32 {
-    GRID_TOP + weeks as f32 * (CELL_H + GAP) - GAP + PAD
+    GRID_TOP + weeks as f32 * (CELL_H + GAP) - GAP + TIME_BLOCK + PAD
+}
+
+/// "HH:MM" to minutes after midnight.
+fn minutes(s: &str) -> Option<u32> {
+    let (h, m) = s.split_once(':')?;
+    let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
+    (h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+/// The next half hour earlier or later, staying within the day.
+fn step_time(current: Option<u32>, later: bool) -> u32 {
+    let Some(m) = current else { return TIME_FIRST };
+    if later {
+        ((m / TIME_STEP + 1) * TIME_STEP).min(24 * 60 - TIME_STEP)
+    } else {
+        (m.div_ceil(TIME_STEP).max(1) - 1) * TIME_STEP
+    }
 }
 
 impl DatePicker {
     fn pick(&mut self, due: Option<String>) -> Option<Action> {
         let o = self.open.take()?;
         Some(Action::SetDue { project_id: o.project_id, task_id: o.task_id, due })
+    }
+
+    fn time(&self, data: &Shared) -> Option<u32> {
+        let o = self.open.as_ref()?;
+        data.cache.task_times.get(&o.task_id).and_then(|t| minutes(t))
+    }
+
+    /// Change the time and stay open. A time needs a date: the app gives a task without one today's.
+    fn set_time(&mut self, time: Option<u32>, data: &Shared) -> Option<Action> {
+        let o = self.open.as_mut()?;
+        if time.is_some() && o.current.is_none() {
+            o.current = parse(&data.today);
+        }
+        let time = time.map(|m| format!("{:02}:{:02}", m / 60, m % 60));
+        Some(Action::SetTime { task_id: o.task_id.clone(), time })
     }
 
     fn cursor(&self, data: &Shared) -> Option<NaiveDate> {
@@ -124,6 +165,7 @@ impl Feature for DatePicker {
 
     fn draw(&mut self, f: &mut Frame, data: &Shared) -> Result<()> {
         let Some(cursor) = self.cursor(data) else { return Ok(()) };
+        let time = self.time(data);
         let Some(o) = self.open.as_ref() else { return Ok(()) };
         let t = f.theme;
         let days = month_grid(cursor);
@@ -249,6 +291,35 @@ impl Feature for DatePicker {
             text(f, if selected { &fmt_sel } else { &fmt_day }, &day.day().to_string(), r, color);
         }
 
+        // time row: "Jam" [-] value [+] ... "Tanpa jam"
+        let time_line = bottom - PAD - TIME_H - 9.0;
+        // SAFETY: as above.
+        unsafe {
+            f.brush.SetColor(&rgba(t.hairline.0, t.hairline.1 * progress));
+            f.dc.DrawLine(Vector2 { X: inner_l, Y: time_line + 0.5 }, Vector2 { X: inner_r, Y: time_line + 0.5 }, &f.brush, 1.0, None);
+        }
+        let (ty, tb) = (bottom - PAD - TIME_H, bottom - PAD);
+        text(f, &fmt_month, "Jam", [inner_l, ty, inner_l + 28.0, tb], t.ink);
+        let minus_x = inner_l + 32.0;
+        let plus_x = minus_x + TIME_H + 44.0;
+        for (i, x, label, tip) in [(0, minus_x, "-", "30 menit lebih awal"), (1, plus_x, "+", "30 menit lebih lambat")] {
+            let r = [x, ty, x + TIME_H, tb];
+            f.hit(HIT_TIME, i, 0, r);
+            f.tip(tip);
+            let hot = hover == Some((HIT_TIME, i, 0));
+            fill(f, r, 8.0, if hot { t.surface_hover } else { t.surface_strong });
+            text(f, &fmt_month, label, r, t.ink);
+        }
+        let value = time.map_or_else(|| "\u{2014}".to_owned(), |m| format!("{:02}.{:02}", m / 60, m % 60));
+        text(f, &fmt_month, &value, [minus_x + TIME_H, ty, plus_x, tb], if time.is_some() { t.ink } else { t.muted });
+        let r = [inner_r - 72.0, ty + 2.0, inner_r, tb - 2.0];
+        if time.is_some() {
+            f.hit(HIT_NO_TIME, 0, 0, r);
+        }
+        let hot = time.is_some() && hover == Some((HIT_NO_TIME, 0, 0));
+        fill(f, r, CHIP_H * 0.5, if hot { t.surface_hover } else { t.surface_strong });
+        text(f, &fmt_chip, "Tanpa jam", r, if time.is_some() { t.ink } else { t.muted_2 });
+
         popover::end_anim(f, prev);
         Ok(())
     }
@@ -256,6 +327,11 @@ impl Feature for DatePicker {
     fn click(&mut self, hit: Hit, _rect: [f32; 4], data: &Shared) -> Option<Action> {
         match hit.kind {
             HIT_BACKDROP => self.dismiss(),
+            HIT_TIME => {
+                let next = step_time(self.time(data), hit.a == 1);
+                return self.set_time(Some(next), data);
+            }
+            HIT_NO_TIME => return self.set_time(None, data),
             HIT_PREV | HIT_NEXT => {
                 let c = self.cursor(data)?;
                 let next = if hit.kind == HIT_PREV {
@@ -321,6 +397,11 @@ impl Feature for DatePicker {
 
     fn char_input(&mut self, c: char, data: &Shared) -> Option<Option<Action>> {
         let cursor = self.cursor(data);
+        self.open.as_ref()?;
+        if matches!(c, '+' | '-') {
+            let next = step_time(self.time(data), c == '+');
+            return Some(self.set_time(Some(next), data));
+        }
         let o = self.open.as_mut()?;
         let month = Months::new(1);
         let next = match c {
@@ -338,6 +419,19 @@ impl Feature for DatePicker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn half_hour_steps() {
+        assert_eq!(step_time(None, true), 9 * 60);
+        assert_eq!(step_time(None, false), 9 * 60);
+        assert_eq!(step_time(minutes("09:00"), true), 9 * 60 + 30);
+        assert_eq!(step_time(minutes("09:00"), false), 8 * 60 + 30);
+        // a typed time snaps to the half hour
+        assert_eq!(step_time(minutes("14:15"), true), 14 * 60 + 30);
+        assert_eq!(step_time(minutes("14:15"), false), 14 * 60);
+        assert_eq!(step_time(minutes("00:00"), false), 0);
+        assert_eq!(step_time(minutes("23:30"), true), 23 * 60 + 30);
+    }
 
     #[test]
     fn grid() {

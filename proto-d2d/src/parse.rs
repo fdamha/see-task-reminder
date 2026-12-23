@@ -1,4 +1,4 @@
-//! Pure quick-add parsers for notes, to-dos, and Indonesian trailing date tokens.
+//! Pure quick-add parsers for notes, to-dos, and Indonesian trailing date and time tokens.
 
 use chrono::{Datelike, Duration, NaiveDate};
 
@@ -11,6 +11,7 @@ const SHORT_MONTHS_ID: [&str; 12] = [
 pub struct Dismiss {
     pub project: bool,
     pub date: bool,
+    pub time: bool,
     pub star: bool,
 }
 
@@ -22,6 +23,7 @@ pub struct Tokens {
     /// Index into the `projects` titles given to `parse_line`.
     pub project: Option<usize>,
     pub date: Option<ParsedTodoDateToken>,
+    pub time: Option<ParsedTime>,
     pub starred: bool,
 }
 
@@ -29,6 +31,7 @@ pub struct Tokens {
 enum SpanKind {
     Project,
     Date,
+    Time,
     Star,
 }
 
@@ -80,20 +83,23 @@ fn match_project_by_tag(raw_tag: &str, projects: &[&str]) -> Option<usize> {
     None
 }
 
-/// Read trailing `!`, `#category` (trailing or inline) and (when `parse_date`) date tokens.
+/// Read trailing `!`, `#category` (trailing or inline) and (when `parse_date`) date and time tokens.
 pub fn parse_line(line: &str, projects: &[&str], today: &str, parse_date: bool, dismiss: Dismiss) -> Tokens {
     let trimmed = line.trim();
     if trimmed.is_empty() {
-        return Tokens { title: String::new(), project: None, date: None, starred: false };
+        return Tokens { title: String::new(), project: None, date: None, time: None, starred: false };
     }
 
     let mut working = trimmed;
     let mut project: Option<usize> = None;
     let mut date: Option<ParsedTodoDateToken> = None;
+    let mut time: Option<ParsedTime> = None;
     let mut starred = false;
+    // a timed task needs a date, so no time without a valid `today`
+    let parse_time = parse_date && NaiveDate::parse_from_str(today, "%Y-%m-%d").is_ok();
     let mut spans: Vec<(SpanKind, usize, usize)> = Vec::new();
 
-    for _ in 0..3 {
+    for _ in 0..4 {
         if !starred {
             if let Some((before, "!", tok_start)) = split_last_token(working) {
                 starred = true;
@@ -126,6 +132,15 @@ pub fn parse_line(line: &str, projects: &[&str], today: &str, parse_date: bool, 
                 date = Some(parsed_date);
                 spans.push((SpanKind::Date, start, end));
                 working = &trimmed[..next_len];
+                continue;
+            }
+        }
+
+        if parse_time && time.is_none() {
+            if let Some((parsed_time, start)) = parse_time_token(working) {
+                spans.push((SpanKind::Time, start, working.len()));
+                time = Some(parsed_time);
+                working = working[..start].trim_end();
                 continue;
             }
         }
@@ -169,6 +184,7 @@ pub fn parse_line(line: &str, projects: &[&str], today: &str, parse_date: bool, 
     spans.retain(|&(kind, _, _)| match kind {
         SpanKind::Project => !dismiss.project,
         SpanKind::Date => !dismiss.date,
+        SpanKind::Time => !dismiss.time,
         SpanKind::Star => !dismiss.star,
     });
     spans.sort_unstable_by(|a, b| b.1.cmp(&a.1));
@@ -184,6 +200,7 @@ pub fn parse_line(line: &str, projects: &[&str], today: &str, parse_date: bool, 
         title,
         project: if dismiss.project { None } else { project },
         date: if dismiss.date { None } else { date },
+        time: if dismiss.time { None } else { time },
         starred: if dismiss.star { false } else { starred },
     }
 }
@@ -208,6 +225,48 @@ pub struct ParsedTodoDateToken {
     pub due_date: String,
     pub label: String,
     pub raw_token: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedTime {
+    /// 24-hour "HH:MM".
+    pub hhmm: String,
+    /// "14.30"
+    pub label: String,
+    pub raw_token: String,
+}
+
+/// A trailing "jam 14", "jam 14.30" or "pukul 9:05" with a title before it, and where it starts.
+fn parse_time_token(line: &str) -> Option<(ParsedTime, usize)> {
+    let (before, clock, _) = split_last_token(line)?;
+    let (_, word, start) = split_last_token(before)?;
+    if !word.eq_ignore_ascii_case("jam") && !word.eq_ignore_ascii_case("pukul") {
+        return None;
+    }
+    let (h, m) = clock.split_once(['.', ':']).unwrap_or((clock, "00"));
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    if !(1..=2).contains(&h.len()) || m.len() != 2 || !digits(h) || !digits(m) {
+        return None;
+    }
+    let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
+    if h > 23 || m > 59 {
+        return None;
+    }
+    let token = ParsedTime {
+        hhmm: format!("{h:02}:{m:02}"),
+        label: format!("{h:02}.{m:02}"),
+        raw_token: line[start..].trim_end().to_owned(),
+    };
+    Some((token, start))
+}
+
+/// Text of the date pill: the date, or "Besok · 14.00" when a time was typed.
+pub fn when_label(date: Option<&ParsedTodoDateToken>, time: Option<&ParsedTime>) -> Option<String> {
+    let Some(time) = time else {
+        return date.map(|d| d.label.clone());
+    };
+    let day = date.map_or("Hari ini", |d| d.label.split(" · ").next().unwrap_or(&d.label));
+    Some(format!("{day} · {}", time.label))
 }
 
 fn weekday_id(lower: &str) -> Option<(u32, &'static str)> {
@@ -492,8 +551,9 @@ mod tests {
     fn parse_line_inline_and_prefix_and_ambiguous_tags() {
         let projects = ["Kerja", "Keluarga", "Daftar Belanja"];
         let inline = parse_line("Rapat #kerja jam 10", &projects, TODAY, true, Dismiss::default());
-        assert_eq!(inline.title, "Rapat jam 10");
+        assert_eq!(inline.title, "Rapat");
         assert_eq!(inline.project, Some(0));
+        assert_eq!(inline.time.as_ref().unwrap().hhmm, "10:00");
 
         let leading = parse_line("#daftarbelanja Beli roti", &projects, TODAY, false, Dismiss::default());
         assert_eq!(leading.title, "Beli roti");
@@ -534,11 +594,65 @@ mod tests {
             &projects,
             TODAY,
             true,
-            Dismiss { project: true, date: false, star: true },
+            Dismiss { project: true, star: true, ..Dismiss::default() },
         );
         assert_eq!(d.title, "Kirim laporan #kerja !");
         assert_eq!(d.project, None);
         assert_eq!(d.date.as_ref().unwrap().due_date, "2026-12-21");
         assert!(!d.starred);
+    }
+
+    fn line(text: &str) -> Tokens {
+        parse_line(text, &["Kerja"], TODAY, true, Dismiss::default())
+    }
+
+    #[test]
+    fn time_token_forms() {
+        for (text, hhmm) in [
+            ("Rapat jam 14", "14:00"),
+            ("Rapat jam 14.30", "14:30"),
+            ("Rapat JAM 14:30", "14:30"),
+            ("Rapat Pukul 9", "09:00"),
+            ("Rapat jam 0.05", "00:05"),
+            ("Rapat jam 23:59", "23:59"),
+        ] {
+            let t = line(text);
+            assert_eq!(t.title, "Rapat", "{text}");
+            assert_eq!(t.time.unwrap().hhmm, hhmm, "{text}");
+        }
+        assert_eq!(line("Rapat pukul 9").time.unwrap().label, "09.00");
+    }
+
+    #[test]
+    fn time_token_invalid_stays_in_title() {
+        for text in ["Rapat jam 24", "Rapat jam 14.60", "Rapat jam 14.5", "Rapat jam 123", "Rapat 14.30"] {
+            let t = line(text);
+            assert_eq!(t.title, text);
+            assert!(t.time.is_none(), "{text}");
+        }
+        assert!(line("jam 14").time.is_none());
+        assert_eq!(line("jam 14").title, "jam 14");
+        assert!(parse_line("Ide jam 14", &[], TODAY, false, Dismiss::default()).time.is_none());
+        assert!(parse_line("Ide jam 14", &[], "", true, Dismiss::default()).time.is_none());
+    }
+
+    #[test]
+    fn time_token_any_order_and_dismiss() {
+        for text in ["Rapat jam 14 besok #kerja !", "Rapat ! #kerja besok jam 14"] {
+            let t = line(text);
+            assert_eq!(t.title, "Rapat", "{text}");
+            assert_eq!(t.project, Some(0));
+            assert!(t.starred);
+            assert_eq!(t.date.as_ref().unwrap().due_date, "2026-12-21");
+            assert_eq!(when_label(t.date.as_ref(), t.time.as_ref()).unwrap(), "Besok · 14.00");
+        }
+        let today = line("Rapat jam 14");
+        assert_eq!(when_label(today.date.as_ref(), today.time.as_ref()).unwrap(), "Hari ini · 14.00");
+
+        let dismiss = Dismiss { time: true, ..Dismiss::default() };
+        let d = parse_line("Rapat besok jam 14", &[], TODAY, true, dismiss);
+        assert_eq!(d.title, "Rapat jam 14");
+        assert!(d.time.is_none());
+        assert_eq!(d.date.unwrap().due_date, "2026-12-21");
     }
 }

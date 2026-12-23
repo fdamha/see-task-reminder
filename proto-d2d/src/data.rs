@@ -80,6 +80,8 @@ pub struct Shared {
     pub done_today: usize,
     pub open_count: usize,
     pub urgency: Urgency,
+    /// Unanswered deadline reminders, shown in the notch and the panel.
+    pub reminder: Vec<crate::reminder::Alert>,
     /// Text of the undo toast; `None` = no toast.
     pub toast: Option<String>,
     /// The cache as received; `cache` is it minus `hidden`.
@@ -130,6 +132,7 @@ impl Shared {
             done_today: 0,
             open_count: 0,
             urgency: Urgency::None,
+            reminder: Vec::new(),
             toast: None,
             source: AppCache::default(),
             hidden: Vec::new(),
@@ -275,6 +278,16 @@ impl Shared {
             }
         }
         self.compute_stats();
+    }
+
+    /// Local reminder time, ahead of the cache write.
+    pub fn set_time(&mut self, task_id: &str, time: Option<String>) {
+        for c in [&mut self.source, &mut self.cache] {
+            match &time {
+                Some(t) => c.task_times.insert(task_id.to_owned(), t.clone()),
+                None => c.task_times.remove(task_id),
+            };
+        }
     }
 
     pub fn set_card(&mut self, task_id: &str, title: Option<&str>, notes: Option<&str>) {
@@ -505,7 +518,7 @@ mod tests {
     fn typed_task_shows_at_once_and_is_replaced_not_doubled() {
         let mut d = Shared::new(600.0);
         d.set_data(&AppCache::default(), "2026-01-01");
-        let new = NewTask { project_id: "p".into(), title: "Baru".into(), notes: None, due: None, subtasks: Vec::new(), raw: "Baru".into(), starred: false };
+        let new = NewTask { project_id: "p".into(), title: "Baru".into(), notes: None, due: None, time: None, subtasks: Vec::new(), raw: "Baru".into(), starred: false };
         d.add_pending(&new);
         assert_eq!(d.cache.tasks.len(), 1);
         // an unrelated update keeps it
@@ -570,6 +583,7 @@ mod tests {
             title: title.into(),
             notes: None,
             due: None,
+            time: None,
             subtasks: Vec::new(),
             raw: title.into(),
             starred: false,

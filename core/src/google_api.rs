@@ -3060,6 +3060,39 @@ mod tests {
     }
 
     #[test]
+    fn flushing_offline_create_moves_time_and_created_stamp_to_real_id() {
+        let dir = make_temp_dir("flush_task_time");
+        let id = create_offline_task(&dir, "Berjam", None);
+        storage::set_task_time_in_dir(&dir, id.clone(), Some("14:30".to_string()))
+            .expect("set time");
+        storage::stamp_task_created_in_dir(&dir, "2026-12-23T10:00").expect("stamp");
+
+        block_on(flush_offline_queue_with(&dir, |op| {
+            let answer = match op {
+                OfflineOp::CreateTask {
+                    project_id, title, ..
+                } => Some(TaskItem {
+                    title,
+                    ..make_api_test_task("real-1", &project_id, None)
+                }),
+                _ => None,
+            };
+            async move { Ok(answer) }
+        }))
+        .expect("flush");
+
+        let after = storage::load_cache_from_dir(&dir).expect("reload");
+        assert_eq!(after.task_times.get("real-1").map(String::as_str), Some("14:30"));
+        assert_eq!(
+            after.task_created.get("real-1").map(String::as_str),
+            Some("2026-12-23T10:00")
+        );
+        assert!(!after.task_times.contains_key(&id));
+        assert!(!after.task_created.contains_key(&id));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn flush_stopped_after_create_keeps_tick_and_edit_under_real_id() {
         let dir = make_temp_dir("flush_stop_after_create");
         let id = create_offline_task(&dir, "Judul lama", None);

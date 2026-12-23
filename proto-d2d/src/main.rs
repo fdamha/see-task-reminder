@@ -13,6 +13,7 @@ mod icons;
 mod menu;
 mod paint;
 mod parse;
+mod reminder;
 mod settings;
 mod snooze;
 mod sync;
@@ -353,6 +354,11 @@ fn panel_span(data: &Shared, scale: f32) -> (i32, i32) {
 fn set_due(data: &mut Shared, list: &mut [Box<dyn Feature>], project_id: String, task_id: String, due: Option<String>, tx: &Sender<Cmd>) {
     lock_size(data, &task_id, None, Some(due.as_deref()), tx);
     data.set_due(&task_id, due.clone());
+    // a time means nothing without a date
+    if due.is_none() && data.cache.task_times.contains_key(&task_id) {
+        data.set_time(&task_id, None);
+        let _ = tx.send(Cmd::SetTime { task_id: task_id.clone(), time: None });
+    }
     data_changed(data, list);
     let _ = tx.send(Cmd::SetDue { project_id, task_id, due });
 }
@@ -470,6 +476,12 @@ fn main() -> Result<()> {
         place,
         notch_y,
         settings,
+        reminder: reminder::Reminder::load(),
+        loaded: false,
+        away: false,
+        locked: false,
+        waiting: Some(std::time::Instant::now() + app::SETTLE_LIMIT),
+        wake_due: false,
     };
 
     let mut msg = MSG::default();

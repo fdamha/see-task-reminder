@@ -1,6 +1,7 @@
-//! Collapsed screen-edge notch showing the open task count and urgency color.
+//! Collapsed screen-edge notch: open task count and urgency color, or the deadline reminder.
 
 use windows::core::Result;
+use windows_numerics::{Matrix3x2, Vector2};
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
 };
@@ -10,6 +11,41 @@ use crate::features::{Face, Feature, Frame};
 use crate::icons::{self, Icon};
 use crate::paint::{draw_text, rect_f, rgba, rrect};
 use crate::ui;
+
+const REMIND: u32 = 0xfacc15;
+
+/// First task's name top to bottom, with "+N" under it, in place of the open-task number.
+fn draw_reminder(f: &mut Frame, data: &Shared, nx: f32, body_top: f32, body_bot: f32, a: f32) -> Result<()> {
+    let Some(first) = data.reminder.first() else { return Ok(()) };
+    let fmt = f.format(
+        Face::Display,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        10.5,
+        DWRITE_TEXT_ALIGNMENT_CENTER,
+        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+        false,
+        true,
+    )?;
+    let more = data.reminder.len() - 1;
+    let top = body_top + 31.0;
+    let bot = body_bot - if more > 0 { 33.0 } else { 20.0 };
+    let (cx, cy, half) = (nx + ui::NOTCH_W * 0.5, (top + bot) * 0.5, (bot - top) * 0.5);
+    let mut prev = Matrix3x2::default();
+    // SAFETY: f.dc is valid inside BeginDraw/EndDraw; restored right after the text.
+    unsafe {
+        f.dc.GetTransform(&mut prev);
+        f.dc.SetTransform(&(Matrix3x2::rotation_around(90.0, Vector2 { X: cx, Y: cy }) * prev));
+    }
+    let r = rect_f(cx - half, cy - ui::NOTCH_W * 0.5, cx + half, cy + ui::NOTCH_W * 0.5);
+    draw_text(f.dc, &f.brush, &fmt, &first.title, r, rgba(REMIND, a));
+    // SAFETY: f.dc is valid.
+    unsafe { f.dc.SetTransform(&prev) };
+    if more > 0 {
+        let label = if more > 99 { "99+".to_string() } else { format!("+{more}") };
+        draw_text(f.dc, &f.brush, &fmt, &label, rect_f(nx, body_bot - 32.0, ui::WIN_W, body_bot - 19.0), rgba(REMIND, a));
+    }
+    Ok(())
+}
 
 #[derive(Default)]
 pub struct Notch;
@@ -48,12 +84,16 @@ impl Feature for Notch {
         icons::draw(f.dc, &f.brush, Icon::FilletTop, ui::WIN_W - ui::NOTCH_FILLET, body_top - 13.0, ui::NOTCH_FILLET);
         icons::draw(f.dc, &f.brush, Icon::FilletBottom, ui::WIN_W - ui::NOTCH_FILLET, body_bot - 1.0, ui::NOTCH_FILLET);
 
-        // Top document icon (py-3 = 12px padding).
+        // Top icon (py-3 = 12px padding).
+        let remind = !data.reminder.is_empty();
+        let (icon, tint) = if remind { (Icon::Clock, rgba(REMIND, a)) } else { (Icon::Note, fg) };
         // SAFETY: f.brush is valid.
-        unsafe { f.brush.SetColor(&fg) };
-        icons::draw(f.dc, &f.brush, Icon::Note, nx + (ui::NOTCH_W - 14.0) * 0.5, body_top + 13.0, 14.0);
+        unsafe { f.brush.SetColor(&tint) };
+        icons::draw(f.dc, &f.brush, icon, nx + (ui::NOTCH_W - 14.0) * 0.5, body_top + 13.0, 14.0);
 
-        if data.open_count > 0 {
+        if remind {
+            draw_reminder(f, data, nx, body_top, body_bot, a)?;
+        } else if data.open_count > 0 {
             let label = if data.open_count > 99 {
                 "99+".to_string()
             } else {

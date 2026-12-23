@@ -28,6 +28,7 @@ mod header;
 mod notch;
 mod popover;
 mod quickadd;
+mod reminder;
 mod settings;
 mod tabs;
 mod toast;
@@ -36,6 +37,7 @@ mod toast;
 pub fn all() -> Vec<Box<dyn Feature>> {
     vec![
         Box::new(header::Header::default()),
+        Box::new(reminder::Banner::default()),
         Box::new(focus::Focus::default()),
         Box::new(tabs::Tabs::default()),
         // quickadd before cards: it reserves the bottom row; toast after: it draws on top
@@ -132,6 +134,12 @@ pub enum Action {
     RenameProject { project_id: String, title: String },
     SetProjectColor { project_id: String, color: String },
     SetDue { project_id: String, task_id: String, due: Option<String> },
+    /// Set or clear (`None`) the HH:MM of one task.
+    SetTime { task_id: String, time: Option<String> },
+    /// "Nanti" on the reminder: all of it, until the next moment.
+    RemindLater,
+    /// "Sudah tahu" for one task.
+    RemindAck(String),
     /// Open the calendar for one task.
     PickDate { project_id: String, task_id: String, current: Option<String> },
     OpenPalette,
@@ -186,6 +194,8 @@ pub struct NewTask {
     pub notes: Option<String>,
     /// Local YYYY-MM-DD.
     pub due: Option<String>,
+    /// Local HH:MM, kept on this laptop only.
+    pub time: Option<String>,
     pub subtasks: Vec<String>,
     /// The text as typed, to give it back if the write is refused.
     pub raw: String,

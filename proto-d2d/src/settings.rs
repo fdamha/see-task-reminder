@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use crate::reminder::Times;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Settings {
     /// Resting on the notch also opens the panel; off (default) = click only.
@@ -10,13 +12,15 @@ pub struct Settings {
     pub effects: bool,
     /// Size of the whole panel in percent: one of `ZOOMS`.
     pub zoom: u8,
+    /// When reminders sound.
+    pub times: Times,
 }
 
 pub const ZOOMS: [u8; 3] = [100, 115, 130];
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { hover_open: false, effects: true, zoom: 100 }
+        Self { hover_open: false, effects: true, zoom: 100, times: Times::default() }
     }
 }
 
@@ -32,11 +36,26 @@ fn parse(text: &str) -> Settings {
         .filter(|z| ZOOMS.contains(z))
         .unwrap_or(100);
     let hover_open = text.lines().any(|l| l.trim() == "hover_peek=1");
-    Settings { hover_open, effects: on("effects"), zoom }
+    let def = Times::default();
+    let time = |key: &str, fallback: u16| {
+        text.lines().find_map(|l| l.trim().strip_prefix(key)?.strip_prefix('=')?.parse().ok()).filter(|m| *m < 24 * 60).unwrap_or(fallback)
+    };
+    let times = Times {
+        day_before: time("day_before", def.day_before),
+        morning: time("morning", def.morning),
+        noon: time("noon", def.noon),
+        afternoon: time("afternoon", def.afternoon),
+        evening: time("evening", def.evening),
+    };
+    Settings { hover_open, effects: on("effects"), zoom, times }
 }
 
 fn serialize(s: Settings) -> String {
-    format!("hover_peek={}\neffects={}\nzoom={}\n", s.hover_open as u8, s.effects as u8, s.zoom)
+    let t = s.times;
+    format!(
+        "hover_peek={}\neffects={}\nzoom={}\nday_before={}\nmorning={}\nnoon={}\nafternoon={}\nevening={}\n",
+        s.hover_open as u8, s.effects as u8, s.zoom, t.day_before, t.morning, t.noon, t.afternoon, t.evening
+    )
 }
 
 pub fn load() -> Settings {
@@ -55,7 +74,7 @@ mod tests {
 
     #[test]
     fn roundtrip() {
-        for s in [Settings::default(), Settings { hover_open: true, effects: false, zoom: 130 }] {
+        for s in [Settings::default(), Settings { hover_open: true, effects: false, zoom: 130, times: Times { morning: 8 * 60, ..Times::default() } }] {
             assert_eq!(parse(&serialize(s)), s);
         }
         assert_eq!(parse(""), Settings::default());

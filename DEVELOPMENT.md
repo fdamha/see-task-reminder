@@ -385,6 +385,8 @@ Konsep See sekarang dipertahankan; ini tambahan. **Tanpa AI dan tanpa API berbay
 * Titik waktu hanya untuk tugas bertanggal hari itu; tanpa tanggal tidak diingatkan.
 * Tugas di titik yang sama digabung; bila laptop mati, muncul sekali saat dinyalakan. "Nanti" menunda semua; "Sudah tahu" per tugas dari panel.
 * Di notch, deadline menang atas catatan file (ikon jam + nama tugas); catatan file tetap di panel.
+* **Keputusan pemilik (2026-12-23):** tanggal masih nanti: H-1 jam 16.00, hari H jam 09.00, keduanya bisa diubah di Pengaturan. Pengingat yang tidak ditanggapi muncul lagi di titik berikutnya sampai "Sudah tahu", tugas dicentang, atau titik terakhir (09.00 besoknya).
+* **Penerapan:** tugas berjam mendapat titik yang sama dengan tugas tanpa jam, ditambah 1 jam sebelumnya (jadi tetap muncul sesudah jamnya lewat sampai dijawab). "Sudah tahu" mendiamkan semua titik kecuali "1 jam sebelumnya". Jam yang diisi kurang dari 1 jam ke depan langsung diingatkan.
 
 **17.3 Ingatan File**
 * **Gerbang:** sebelum membangun, uji di laptop user 3 aplikasi utama dengan file asli, termasuk ganti file tanpa menutup aplikasi: apakah nama file (dan folder) bisa diketahui. Aplikasi utama gagal → 17.3 tidak dibangun, v0.8.0 rilis dengan 17.1 + 17.2.

@@ -26,12 +26,14 @@ const PILL_H: f32 = 22.0;
 const PILL_PAD_X: f32 = 8.0;
 const MAX_PROJECT_PILL_W: f32 = 100.0;
 const MAX_DATE_PILL_W: f32 = 96.0;
+/// Date and time in one pill, e.g. "Hari ini · 14.00".
+const MAX_WHEN_PILL_W: f32 = 112.0;
 const DEFAULT_FILL: u32 = 0xd9e3ac;
 const TODO_FILL: u32 = 0xd9e3ac;
 const STAR_PILL_W: f32 = 24.0;
 const STAR_FILL: u32 = 0xf4d18c;
 const MAX_LEN: usize = 1024;
-const HINT_TEXT: &str = "Enter simpan · Esc batal";
+const HINT_TEXT: &str = "Enter simpan · Esc batal · jam 14";
 
 const HIT_INPUT: u8 = 1;
 const HIT_PROJECT: u8 = 2;
@@ -248,9 +250,10 @@ impl Feature for Capture {
             right = x0 - GAP;
         }
 
-        if let Some(tok) = tokens.date {
-            let (_, tw, _) = measure_text(f.dw, &pill_fmt, &tok.label, 140.0)?;
-            let pw = (tw + PILL_PAD_X * 2.0).min(MAX_DATE_PILL_W);
+        if let Some(label) = parse::when_label(tokens.date.as_ref(), tokens.time.as_ref()) {
+            let (_, tw, _) = measure_text(f.dw, &pill_fmt, &label, 140.0)?;
+            let max_w = if tokens.time.is_some() { MAX_WHEN_PILL_W } else { MAX_DATE_PILL_W };
+            let pw = (tw + PILL_PAD_X * 2.0).min(max_w);
             let x0 = right - pw;
             // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
             unsafe {
@@ -261,7 +264,7 @@ impl Feature for Capture {
                 f.dc,
                 &f.brush,
                 &pill_fmt,
-                &tok.label,
+                &label,
                 rect_f(x0 + PILL_PAD_X * 0.5, row_y0, right - PILL_PAD_X * 0.5, row_y1),
                 rgba(t.on_card, 1.0),
             );
@@ -340,6 +343,7 @@ impl Feature for Capture {
         self.dismiss = parse::Dismiss::default();
         self.picked_id = None;
         Some(Action::Add(NewTask {
+            time: tokens.time.map(|t| t.hhmm),
             project_id,
             title,
             notes: None,
@@ -447,6 +451,14 @@ mod tests {
         };
         assert_eq!(dated.title, "Kirim laporan");
         assert_eq!(dated.due.as_deref(), Some("2026-12-21"));
+        assert!(dated.time.is_none());
+
+        let Some(Action::Add(timed)) = cap.draft("Telepon Budi jam 14", true, &data) else {
+            panic!("expected Add action");
+        };
+        assert_eq!(timed.title, "Telepon Budi");
+        assert_eq!(timed.due.as_deref(), Some("2026-12-20"));
+        assert_eq!(timed.time.as_deref(), Some("14:00"));
     }
 
     #[test]
