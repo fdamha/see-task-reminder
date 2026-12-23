@@ -4,8 +4,9 @@ Single entrypoint for all coding agents (Antigravity, Claude Code, Codex, etc.).
 
 ## Context Pointers
 
-- **Product spec, UI behavior, module boundaries & 5-phase roadmap** → read [`DEVELOPMENT.md`](DEVELOPMENT.md) before designing, adding features, or changing behavior.
-- **Current phase, completed work & next task** → read [`PROGRESS.md`](PROGRESS.md) at the start of every execution session, and update it before committing.
+- **Product spec, UI behavior, module boundaries & roadmap** → [`DEVELOPMENT.md`](DEVELOPMENT.md). It is long: before designing or changing behavior, find and read only the sections that cover the task.
+- **Current phase, completed work & next task** → read [`PROGRESS.md`](PROGRESS.md) at the start of every execution session, and update it before committing. Older history is in [`PROGRESS_ARCHIVE.md`](PROGRESS_ARCHIVE.md); search it only when needed.
+- **Tests** → `cargo test --release` in `core/` and in `proto-d2d/`. Tauri app fixes: `package.json` scripts.
 
 ## Hard Invariants
 
@@ -17,10 +18,19 @@ Single entrypoint for all coding agents (Antigravity, Claude Code, Codex, etc.).
    - *Discussion session*: decide architecture/specs and record outcomes in `DEVELOPMENT.md`.
    - *Execution session*: implement one scoped task, verify it builds/runs, update `PROGRESS.md`, and `git commit`.
 
+## Pull Request Rule (decided 2026-12-22)
+
+The owner does not code: the agent decides whether a change needs a PR, without asking.
+
+- **Use a PR**: any change to app code, installer, updater, login, task data, or CI/release workflows. Work on a branch, open the PR yourself, wait for CI.
+- **No PR**: docs and notes only (`*.md`).
+- **Unsure**: use a PR.
+- **Never merge without the owner's yes.** Report in plain Indonesian, no jargon: what changed, whether the checks passed, what to try, then ask whether to install it (merge).
+
 ## Execution Completion Criteria
 
 Before finishing an execution task, confirm every item:
 - Target behavior works (build/typecheck/test passes with zero new errors).
-- Edits stay within the intended module(s) and preserve Tauri v2 compatibility.
+- Edits stay within the intended module(s) (Tauri app fixes also stay Tauri v2 compatible).
 - `PROGRESS.md` reflects what was completed and what comes next.
 - Changes are committed with a clear message (or ready for commit if the user asked to review first).
