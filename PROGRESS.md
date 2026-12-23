@@ -43,6 +43,23 @@ Keep this file short (status + next step). Move finished history to [`PROGRESS_A
 
 Tambahkan entri pendek di atas; yang lama pindah ke arsip.
 
+- **2026-12-24 (temuan review notch 17.2, di PR #8):** kartu ditutup sesudah dijawab dan klik kedua diabaikan; Esc menahan kartu sampai kursor keluar; mode Fokus menahan hover; region benar saat ganti layar; animasi kartu jalan. Sesudah gabung PR #7: app 138 lulus (1 diabaikan), core 109. Belum dicek di layar.
+- **2026-12-24 (eksekusi 17.3):** Ingatan File di app native (`filemem.rs`, `recent.rs`, `features/filebox`, `features/notch/file.rs`, tombol 📎 di ketik cepat dan Quick Capture). Sudah direview (PR #8) dan temuannya diperbaiki. Tes lulus (app 145, 1 diabaikan; core 109). **Belum dicek di layar sama sekali**, belum dicoba dengan SketchUp/PDF-XChange asli.
+
+## Keputusan agen (cek pemilik)
+
+- Folder dibaca dari pintasan `Recent` Windows (hanya dibaca), diingat per jendela dan per file, dicek tiap 2 detik. Folder dianggap **pasti** hanya bila pintasannya ditulis < 2 menit; kalau tidak pasti (atau folder itu tak punya catatan, mis. folder dipindah), catatan bernama sama di folder lain ikut tampil dengan nama folder dan proyeknya. Pil 📎 menulis "nama · folder" supaya tebakan yang salah kelihatan.
+- PDF di satu tingkat subfolder model (mis. coretan klien) ikut menempel ke modelnya; subfolder lain tidak.
+- Kata yang diabaikan selain versi: coretan, klien, client, markup, koreksi, komentar.
+- Napas berhenti setelah 60 detik tanpa mouse/keyboard, saat mode fokus, atau efek animasi mati.
+- Set waktu: "Tahan dan Geser" (6 px per 15 menit) atau dua kali klik; tanpa jalur keyboard dan tanpa batal lewat Esc.
+- Saat deadline aktif, baris catatan file ada di bagian bawah kartu (tinggi kartu tidak ditambah).
+- Tidak ada tombol lepas tautan: catatan hilang dari file saat dicentang atau dihapus. Menjawab hanya dari notch, bukan dari panel.
+- "Sudah tahu"/"Nanti"/"Set waktu" berlaku per catatan (bukan per judul jendela).
+- Setelah cahaya mati dan tak ada deadline, notch biasa lagi (klik membuka panel, tanpa kartu saat disorot); catatan tetap ada di panel.
+- Huruf "v" yang berdiri sendiri tidak lagi dianggap versi ("Lantai V", "Blok V 3"); "v2", "v3" tetap diabaikan.
+- **Belum diuji:** aplikasi ketiga, SketchUp/PDF-XChange asli, dan tampilan 17.3 di layar. PDF-XChange bisa saja menampilkan judul dokumen, bukan nama file.
+
 - **2026-12-23 (eksekusi 17.2):** pengingat deadline di app native (`proto-d2d/src/reminder.rs`, banner di panel, notch, jam di ketik cepat/kalender/Pengaturan; jam disimpan lokal di `cache.json`, status pengingat di `reminders.json`). `cargo test --release` lulus (core 107, native 114, 1 diabaikan). Dicek visual dengan salinan uji berdata palsu: notch, banner, "Sudah tahu", Pengaturan, kalender. Belum dicek: notifikasi Windows saat diklik, sleep/kunci layar sungguhan, akun Google asli. Batas yang diketahui: "jam 2" dibaca 02.00; jam bisa hilang bila hapus gagal lalu dibuang atau tugas berulang.
 - **2026-12-23 (permintaan user):** mulai 17.2, maksimalkan agent paralel (satu penulis per file; yang berbagi file berurutan).
 - **2026-12-23 (eksekusi 17.1):** dua jalur kehilangan data diperbaiki di `core/`: tugas offline yang dicentang tetap di antrean (bisa diurungkan); 429/5xx pada centang, urungkan, edit, dan refresh token masuk antrean; tulisan baru antre di belakang op lama tugas yang sama. `cargo test --release` lulus (core 102, native 85, 1 diabaikan). Belum dicoba di app terpasang atau akun Google asli.

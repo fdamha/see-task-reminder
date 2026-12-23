@@ -1,6 +1,7 @@
 //! Collapsed screen-edge notch: open task count and urgency color, or the deadline reminder.
 
 mod card;
+mod file;
 
 use windows::core::Result;
 use windows_numerics::{Matrix3x2, Vector2};
@@ -50,7 +51,16 @@ fn draw_reminder(f: &mut Frame, data: &Shared, nx: f32, body_top: f32, body_bot:
 }
 
 #[derive(Default)]
-pub struct Notch;
+pub struct Notch {
+    file: file::Card,
+}
+
+impl Notch {
+    /// The file's notes own the card: there is no deadline, or their line was clicked.
+    fn file_front(&self, data: &Shared) -> bool {
+        data.file.as_ref().is_some_and(|v| !v.notes.is_empty()) && (data.reminder.is_empty() || self.file.front)
+    }
+}
 
 impl Feature for Notch {
     fn collapsed(&self) -> bool {
@@ -58,7 +68,23 @@ impl Feature for Notch {
     }
 
     fn click(&mut self, hit: Hit, _rect: [f32; 4], data: &Shared) -> Option<Action> {
-        card::click(hit, data)
+        if hit.kind >= file::FIRST_HIT {
+            self.file.click(hit, data)
+        } else {
+            card::click(hit, data)
+        }
+    }
+
+    fn press(&mut self, hit: Hit, _x: f32, y: f32, _data: &Shared) -> bool {
+        self.file.press(hit, y)
+    }
+
+    fn drag(&mut self, _x: f32, y: f32) -> bool {
+        self.file.drag(y)
+    }
+
+    fn release(&mut self, _x: f32, _y: f32, _data: &Shared) -> Option<Action> {
+        self.file.release()
     }
 
     fn draw(&mut self, f: &mut Frame, data: &Shared) -> Result<()> {
@@ -75,16 +101,34 @@ impl Feature for Notch {
         let ny = data.notch_y;
         let body_top = ny + ui::NOTCH_FILLET;
         let body_bot = body_top + ui::NOTCH_BODY_H;
-        // Focus mode dims the whole notch.
-        let a = if data.dim { 0.45 } else { 1.0 };
+        // Focus mode dims the closed notch; a card that was opened is read at full strength.
+        let a = if data.dim { 0.45 + 0.55 * data.card } else { 1.0 };
         let bg = rgba(ui::NOTCH_BG, a);
         let fg = rgba(0xf5f1e8, a);
 
         let remind = !data.reminder.is_empty();
-        if remind {
-            card::shape(f, data, a)?;
+        if data.card <= 0.0 {
+            self.file.closed();
+        }
+        let notes = data.file.as_ref().filter(|v| !v.notes.is_empty());
+        let front = self.file_front(data);
+        let lit = notes.map(|v| file::color(data, v));
+        if remind || (notes.is_some() && (data.card > 0.0 || data.glow > 0.0)) {
+            let hovered = f.hovered().and_then(|(kind, ..)| {
+                let button = if front { kind.checked_sub(file::FIRST_HIT) } else { Some(kind) };
+                card::BTN_YS.get(button? as usize).copied()
+            });
+            let (color, glow) = match (front, lit) {
+                // grown, the card is readable: its line stays even when the light is out
+                (true, Some(color)) => (color, if data.card > 0.0 { data.glow.max(0.6) } else { data.glow }),
+                _ => (RED, 1.0),
+            };
+            card::shape(f, data, a, color, glow, hovered)?;
             if data.card > 0.0 {
-                return card::content(f, data, a);
+                return match notes.filter(|_| front) {
+                    Some(view) => self.file.content(f, data, view, a),
+                    None => card::content(f, data, a),
+                };
             }
         } else {
             // Extend right edge by radius so only left corners round.
@@ -99,7 +143,11 @@ impl Feature for Notch {
         }
 
         // Top icon (py-3 = 12px padding).
-        let (icon, tint) = if remind { (Icon::Clock, rgba(RED, a)) } else { (Icon::Note, fg) };
+        let (icon, tint) = match lit.filter(|_| data.glow > 0.0) {
+            _ if remind => (Icon::Clock, rgba(RED, a)),
+            Some(color) => (Icon::Clip, rgba(color, a)),
+            None => (Icon::Note, fg),
+        };
         // SAFETY: f.brush is valid.
         unsafe { f.brush.SetColor(&tint) };
         icons::draw(f.dc, &f.brush, icon, nx + (ui::NOTCH_W - 14.0) * 0.5, body_top + 13.0, 14.0);
@@ -134,6 +182,13 @@ impl Feature for Notch {
             body_bot - 12.0,
             2.0,
         );
+        // a deadline wins the tab; a paperclip says the file has notes too
+        if let Some(color) = lit.filter(|_| remind) {
+            // SAFETY: f.brush is valid.
+            unsafe { f.brush.SetColor(&rgba(color, a)) };
+            icons::draw(f.dc, &f.brush, Icon::Clip, nx + (ui::NOTCH_W - 11.0) * 0.5, body_bot - 19.0, 11.0);
+            return Ok(());
+        }
         // SAFETY: f.dc and f.brush are valid.
         unsafe {
             f.brush.SetColor(&rgba(0xf5f1e8, 0.35 * a));

@@ -9,16 +9,17 @@ use windows::Win32::Foundation::{
 use windows::Win32::System::RemoteDesktop::{
     WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
 };
+use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, MOD_ALT, MOD_NOREPEAT, MOD_SHIFT, VK_N, VK_Y,
+    GetLastInputInfo, RegisterHotKey, LASTINPUTINFO, MOD_ALT, MOD_NOREPEAT, MOD_SHIFT, VK_N, VK_Y,
 };
 use windows::Win32::UI::Shell::SHQueryUserNotificationState;
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, FindWindowW, GetAncestor, GetClassNameW, GetCursorPos,
     GetForegroundWindow, GetWindowThreadProcessId, IsWindow, PostMessageW, SetForegroundWindow,
-    SystemParametersInfoW, WindowFromPoint, GA_ROOT, SPI_GETCLIENTAREAANIMATION,
+    SystemParametersInfoW, WindowFromPoint, GetWindowTextW, IsIconic, GA_ROOT, GA_ROOTOWNER, SPI_GETCLIENTAREAANIMATION,
     SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
 };
 
@@ -68,6 +69,32 @@ pub fn watch_foreground() {
 /// Null when nothing has been seen yet.
 pub fn last_app() -> HWND {
     HWND(LAST_APP.load(Ordering::Relaxed) as *mut _)
+}
+
+/// Title of the last app window; `None` when it is gone or minimised.
+pub fn last_app_title() -> Option<(isize, String)> {
+    // an app's Open or Save dialog stands for the window that owns it
+    // SAFETY: a stale or null hwnd gives null, which IsWindow rejects.
+    let hwnd = unsafe { GetAncestor(last_app(), GA_ROOTOWNER) };
+    // SAFETY: both accept a stale or null hwnd.
+    if unsafe { !IsWindow(Some(hwnd)).as_bool() || IsIconic(hwnd).as_bool() } {
+        return None;
+    }
+    let mut buf = [0u16; 512];
+    // SAFETY: buf is a writable UTF-16 slice. Windows reads another process's caption without messaging it.
+    let len = unsafe { GetWindowTextW(hwnd, &mut buf) };
+    Some((hwnd.0 as isize, String::from_utf16_lossy(&buf[..len.max(0) as usize])))
+}
+
+/// Seconds since the last mouse or keyboard input.
+pub fn idle_secs() -> u64 {
+    let mut info = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    // SAFETY: info is writable and carries its own size.
+    if !unsafe { GetLastInputInfo(&mut info) }.as_bool() {
+        return 0;
+    }
+    // SAFETY: GetTickCount has no preconditions.
+    u64::from(unsafe { GetTickCount() }.wrapping_sub(info.dwTime) / 1000)
 }
 
 const WM_POWERBROADCAST_ID: u32 = 0x0218;

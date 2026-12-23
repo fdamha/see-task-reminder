@@ -20,7 +20,8 @@ use crate::ui;
 pub const RED: u32 = 0xf87171;
 const INK: u32 = 0xf5f1e8;
 /// Buttons down the left edge: icon, name, centre below the body top.
-const BUTTONS: [(Icon, &str, f32); 3] = [(Icon::Check, "Selesai", 26.0), (Icon::Snooze, "Nanti", 58.0), (Icon::Eye, "Sudah tahu", 90.0)];
+const BUTTONS: [(Icon, &str); 3] = [(Icon::Check, "Selesai"), (Icon::Snooze, "Nanti"), (Icon::Eye, "Sudah tahu")];
+pub const BTN_YS: [f32; 3] = [26.0, 58.0, 90.0];
 const BTN_DONE: u8 = 0;
 const BTN_LATER: u8 = 1;
 const BTN_ACK: u8 = 2;
@@ -63,30 +64,41 @@ fn contour(f: &Frame, left: f32, top: f32, bot: f32, bulge: Option<(f32, f32)>) 
     }
 }
 
-/// Glow, body and contour line of the tab (`grow` 0) through the card (`grow` 1).
-pub fn shape(f: &mut Frame, data: &Shared, a: f32) -> Result<()> {
+/// Glow, body and contour line of the tab (`grow` 0) through the card (`grow` 1), in `color`;
+/// `glow` is 0..1. `bulge` = the hovered button's centre below the body top.
+pub fn shape(f: &mut Frame, data: &Shared, a: f32, color: u32, glow: f32, bulge: Option<f32>) -> Result<()> {
     let grow = data.card;
     let top = data.notch_y + ui::NOTCH_FILLET;
     let bot = top + ui::NOTCH_BODY_H;
     let left = ui::WIN_W - (ui::NOTCH_W + (ui::PANEL_W - ui::NOTCH_W) * grow);
-    let bulge = f
-        .hovered()
-        .and_then(|(kind, ..)| BUTTONS.get(kind as usize))
-        .map(|b| (top + b.2, BULGE * data.hover_t));
+    let bulge = bulge.map(|dy| (top + dy, BULGE * data.hover_t));
     let geo = contour(f, left, top, bot, bulge)?;
     // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw; geo belongs to dc's factory.
     unsafe {
         // the fill below covers the inner half of each stroke, so the glow only spreads outwards
-        f.brush.SetColor(&rgba(RED, 0.08 * a));
+        f.brush.SetColor(&rgba(color, 0.08 * a * glow));
         for width in [20.0, 15.0, 10.0, 6.0] {
             f.dc.DrawGeometry(&geo, &f.brush, width, None);
         }
         f.brush.SetColor(&rgba(ui::NOTCH_BG, a));
         f.dc.FillGeometry(&geo, &f.brush, None);
-        f.brush.SetColor(&rgba(RED, 0.75 * a));
+        f.brush.SetColor(&rgba(color, 0.75 * a * glow));
         f.dc.DrawGeometry(&geo, &f.brush, 1.2, None);
     }
     Ok(())
+}
+
+/// One icon button down the left edge, centred on `at`.
+pub fn button(f: &mut Frame, data: &Shared, icon: Icon, (cx, cy): (f32, f32), color: u32, on: bool, a: f32) {
+    // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
+    unsafe {
+        if on {
+            f.brush.SetColor(&rgba(INK, 0.12 * a * data.hover_t));
+            f.dc.FillRoundedRectangle(&rrect(cx - 14.0, cy - 14.0, cx + 14.0, cy + 14.0, 14.0), &f.brush);
+        }
+        f.brush.SetColor(&rgba(color, if on { a } else { 0.8 * a }));
+    }
+    icons::draw(f.dc, &f.brush, icon, cx - 8.0, cy - 8.0, 16.0);
 }
 
 /// The card's words and buttons; they fade in over the second half of the growth.
@@ -119,29 +131,24 @@ pub fn content(f: &mut Frame, data: &Shared, a: f32) -> Result<()> {
     }
     draw_text(f.dc, &f.brush, &title, &first.title, rect_f(x0, top + 40.0, x1, top + 82.0), rgba(INK, a));
     let more = data.reminder.len() - 1;
+    // one set of buttons at a time: the file's notes wait in one line
+    if let Some(view) = data.file.as_ref().filter(|v| !v.notes.is_empty()) {
+        let end = if more > 0 { x1 - 84.0 } else { x1 };
+        super::file::row(f, data, view, [x0, top + 90.0, end, top + 108.0], a)?;
+    }
     if more > 0 {
         draw_text(f.dc, &f.brush, &side, &format!("+{more} lagi"), rect_f(x0, top + 90.0, x1, top + 108.0), rgba(RED, a));
     }
 
-    for (i, (icon, _, dy)) in BUTTONS.iter().enumerate() {
-        let (cx, cy) = (left + 20.0, top + dy);
+    for (i, ((icon, _), dy)) in BUTTONS.iter().zip(BTN_YS).enumerate() {
         let on = hov.is_some_and(|h| h.0 == i as u8);
-        if on {
-            // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
-            unsafe {
-                f.brush.SetColor(&rgba(INK, 0.12 * a * data.hover_t));
-                f.dc.FillRoundedRectangle(&rrect(cx - 14.0, cy - 14.0, cx + 14.0, cy + 14.0, 14.0), &f.brush);
-            }
-        }
         let color = if i == BTN_DONE as usize { RED } else { INK };
-        // SAFETY: f.brush is valid.
-        unsafe { f.brush.SetColor(&rgba(color, if on { a } else { 0.8 * a })) };
-        icons::draw(f.dc, &f.brush, *icon, cx - 8.0, cy - 8.0, 16.0);
+        button(f, data, *icon, (left + 20.0, top + dy), color, on, a);
     }
 
     // clickable only once fully grown, so nothing is hit while it moves
     if data.card >= 1.0 {
-        for (i, (.., dy)) in BUTTONS.iter().enumerate() {
+        for (i, dy) in BTN_YS.iter().enumerate() {
             f.hit(i as u8, i, 0, [left, top + dy - 16.0, left + 40.0, top + dy + 16.0]);
         }
         f.hit(HIT_SHOW, 3, 0, [x0, top + 34.0, x1, top + 86.0]);

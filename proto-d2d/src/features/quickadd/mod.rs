@@ -36,6 +36,7 @@ const MAX_DATE_PILL_W: f32 = 96.0;
 const MAX_WHEN_PILL_W: f32 = 108.0;
 const MAX_STAR_PILL_W: f32 = 64.0;
 const STAR_ICON_SZ: f32 = 10.0;
+const MAX_FILE_PILL_W: f32 = 220.0;
 const DEFAULT_FILL: u32 = 0xd9e3ac;
 const NOTE_FILL: u32 = 0xf4d18c;
 const TODO_FILL: u32 = 0xd9e3ac;
@@ -49,6 +50,7 @@ const HIT_PROJECT: u8 = 4;
 const HIT_TAG_PROJECT: u8 = 5;
 const HIT_STAR: u8 = 6;
 const HIT_SUGGEST: u8 = 7;
+const HIT_CLIP: u8 = 8;
 const ROW_H: f32 = 22.0;
 /// shortcut: no scrolling in the category list; typing more narrows it.
 const MAX_SUGGEST: usize = 6;
@@ -74,6 +76,12 @@ pub struct QuickAdd {
     list_closed: bool,
     /// Rejected drafts waiting for an empty box.
     rejected: VecDeque<String>,
+    /// (id, name) of the file the next task is attached to, taken when the clip was turned on.
+    file: Option<(String, String)>,
+    /// The line last sent with a file, in case it comes back.
+    sent: Option<(String, (String, String))>,
+    /// `data.drafting` at the last draw: the clip turns off when the editor closes.
+    was_drafting: bool,
 }
 
 fn normalize_newlines(s: &str) -> String {
@@ -203,7 +211,11 @@ fn draw_pill(
         );
     }
     f.hit(chip.hit, 0, 0, [x0, y0, x1, y1]);
-    f.tip(if chip.hit == HIT_PROJECT { "Klik: ganti kategori" } else { "Klik: batalkan token" });
+    f.tip(match chip.hit {
+        HIT_PROJECT => "Klik: ganti kategori",
+        HIT_CLIP => "Klik: lepas dari file",
+        _ => "Klik: batalkan token",
+    });
 }
 
 impl QuickAdd {
@@ -318,6 +330,12 @@ impl QuickAdd {
         }
     }
 
+    /// The file's id for the line being sent; it is kept until the write is known to have worked.
+    fn send_file(&mut self, raw: &str) -> Option<String> {
+        self.sent = self.file.take().map(|f| (raw.to_owned(), f));
+        self.sent.as_ref().map(|s| s.1 .0.clone())
+    }
+
     fn clear_draft(&mut self) {
         self.draft.clear();
         self.dismissed_date = None;
@@ -374,6 +392,37 @@ impl Feature for QuickAdd {
 
         // Reserve bottom row before cards draw.
         f.bottom = top - GAP;
+
+        if self.was_drafting && !data.drafting {
+            self.file = None;
+        }
+        self.was_drafting = data.drafting;
+
+        let pill_fmt = f.format(
+            Face::Body,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            9.5,
+            DWRITE_TEXT_ALIGNMENT_CENTER,
+            DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+            false,
+            true,
+        )?;
+
+        // The attached file's name has its own row, so the editor keeps its width.
+        if let Some((_, name)) = &self.file {
+            let chip = Chip {
+                hit: HIT_CLIP,
+                label: name.clone(),
+                fill: NOTE_FILL,
+                icon: Some(Icon::Clip),
+                max_w: MAX_FILE_PILL_W,
+            };
+            let (_, tw, _) = measure_text(f.dw, &pill_fmt, name, MAX_FILE_PILL_W)?;
+            let w = (tw + STAR_ICON_SZ + 3.0 + PILL_PAD_X * 2.0).min(chip.max_w);
+            let y0 = f.bottom - PILL_H;
+            draw_pill(f, &pill_fmt, &chip, x1 - w, x1, y0, y0 + PILL_H);
+            f.bottom = y0 - GAP;
+        }
 
         // Category list above the bar. It takes its own room, so cards never cover it.
         let matches = self.suggestions(data);
@@ -455,16 +504,6 @@ impl Feature for QuickAdd {
         f.hit(HIT_MODE, 0, 0, [bx0, by0, bx0 + BTN_SZ, by0 + BTN_SZ]);
         f.tip(if self.note_mode { "Mode catatan. Klik: mode tugas" } else { "Mode tugas. Klik: mode catatan" });
 
-        let pill_fmt = f.format(
-            Face::Body,
-            DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            9.5,
-            DWRITE_TEXT_ALIGNMENT_CENTER,
-            DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-            false,
-            true,
-        )?;
-
         let active = self.parse_active(data);
         let mut chips: Vec<Chip> = Vec::new();
         // Drawn right-to-left: target project pill (hidden when #tag overrides), #tag, date, star.
@@ -527,6 +566,25 @@ impl Feature for QuickAdd {
         // Leftmost edge taken on the right side of the box.
         let mut right = in_x1 - INSET;
         let mut text_end = in_x1 - 8.0;
+        // Paperclip: rightmost, only when there is a file to attach to (or one already is).
+        let mut clip_w = 0.0;
+        if data.file.is_some() || self.file.is_some() {
+            let (cx0, cy0) = (right - BTN_SZ, row + INSET);
+            let on = self.file.is_some();
+            let wash = wash_alpha(f, HIT_CLIP);
+            // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
+            unsafe {
+                f.brush.SetColor(&if on { rgba(NOTE_FILL, 1.0) } else { rgba(0xffffff, wash) });
+                f.dc.FillRoundedRectangle(&rrect(cx0, cy0, right, cy0 + BTN_SZ, BTN_SZ * 0.5), &f.brush);
+                f.brush.SetColor(&rgba(t.on_card, 1.0));
+            }
+            icons::draw(f.dc, &f.brush, Icon::Clip, cx0 + (BTN_SZ - 13.0) * 0.5, cy0 + (BTN_SZ - 13.0) * 0.5, 13.0);
+            f.hit(HIT_CLIP, 0, 0, [cx0, cy0, right, cy0 + BTN_SZ]);
+            f.tip(if on { "Klik: lepas dari file" } else { "Tempelkan ke file yang terbuka" });
+            clip_w = BTN_SZ + GAP;
+            right = cx0 - GAP;
+            text_end = right;
+        }
         if !chips.is_empty() {
             let mut desired = Vec::with_capacity(chips.len());
             for chip in &chips {
@@ -578,7 +636,7 @@ impl Feature for QuickAdd {
         }
 
         let text_x0 = bx0 + BTN_SZ + GAP;
-        let edit_x1 = (in_x1 - INSET - PILL_AREA - GAP).max(text_x0 + 8.0);
+        let edit_x1 = (in_x1 - INSET - clip_w - PILL_AREA - GAP).max(text_x0 + 8.0);
         // one text line, centred: the editor draws from the top of this rect
         self.text_rect = [text_x0, row + 6.0, edit_x1, in_y1 - 6.0];
         let first_line = self.draft.split('\n').next().unwrap_or("");
@@ -650,6 +708,13 @@ impl Feature for QuickAdd {
                 }
                 None
             }
+            HIT_CLIP => {
+                self.file = match self.file.take() {
+                    Some(_) => None,
+                    None => data.file.as_ref().map(|v| (v.id.clone(), v.label())),
+                };
+                None
+            }
             HIT_INPUT => Some(self.edit_request(data)),
             _ => None,
         }
@@ -702,6 +767,7 @@ impl Feature for QuickAdd {
             // `main` reopens the empty box
             self.editing = true;
             Some(Action::Add(NewTask {
+                file: self.send_file(&normalized),
                 time: None,
                 project_id,
                 title,
@@ -725,6 +791,7 @@ impl Feature for QuickAdd {
             // `main` reopens the empty box
             self.editing = true;
             Some(Action::Add(NewTask {
+                file: self.send_file(&normalized),
                 time: active.time.map(|tok| tok.hhmm),
                 project_id,
                 title,
@@ -760,12 +827,19 @@ impl Feature for QuickAdd {
     }
 
     fn keeps_editor(&self, hit: Hit) -> bool {
-        hit.kind == HIT_SUGGEST
+        matches!(hit.kind, HIT_SUGGEST | HIT_CLIP)
+    }
+
+    fn panel_opened(&mut self) {
+        self.file = None;
     }
 
     fn draft_rejected(&mut self, raw: &str) {
         if self.draft.is_empty() {
             self.draft = raw.to_owned();
+            if self.sent.as_ref().is_some_and(|s| s.0 == raw) {
+                self.file = self.sent.take().map(|s| s.1);
+            }
         } else {
             self.rejected.push_back(raw.to_owned());
         }
@@ -845,6 +919,36 @@ mod tests {
     }
 
     #[test]
+    fn a_task_is_attached_only_when_the_clip_is_on() {
+        let mut cache = see_core::models::AppCache::default();
+        cache.projects = vec![see_core::models::Project { id: "p1".into(), title: "Kerja".into() }];
+        let mut data = Shared::new(600.0);
+        data.set_data(&cache, "2026-12-20");
+        data.file = Some(crate::filemem::FileView {
+            id: "D:/RS TUV/denah.dwg".into(),
+            name: "denah.dwg".into(),
+            folder: Some("RS TUV".into()),
+            notes: Vec::new(),
+            from: Vec::new(),
+            glow: crate::filemem::Glow::Off,
+        });
+        let mut qa = QuickAdd::default();
+        let clip = Hit { owner: 0, kind: HIT_CLIP, a: 0, b: 0 };
+        let send = |qa: &mut QuickAdd, data: &Shared| match qa.draft("Cek pintu", true, data) {
+            Some(Action::Add(task)) => task.file,
+            _ => panic!("expected Add action"),
+        };
+
+        assert_eq!(send(&mut qa, &data), None);
+
+        qa.click(clip, [0.0; 4], &data);
+        // another window in front afterwards does not retarget the note
+        data.file = None;
+        assert_eq!(send(&mut qa, &data).as_deref(), Some("D:/RS TUV/denah.dwg"));
+        assert_eq!(send(&mut qa, &data), None);
+    }
+
+    #[test]
     fn rejected_drafts_wait_in_queue_until_empty() {
         let mut qa = QuickAdd::default();
         qa.draft = "sedang ketik".into();
@@ -859,5 +963,14 @@ mod tests {
             qa.draft("", false, &data);
             assert_eq!(qa.draft, want);
         }
+    }
+
+    #[test]
+    fn a_rejected_line_gets_its_file_back() {
+        let mut qa = QuickAdd::default();
+        qa.file = Some((r"D:\Waduk Sari\Denah.skp".into(), "Denah · Waduk Sari".into()));
+        assert!(qa.send_file("revisi atap").is_some());
+        qa.draft_rejected("revisi atap");
+        assert!(qa.file.is_some());
     }
 }

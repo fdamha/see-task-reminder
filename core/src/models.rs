@@ -155,6 +155,9 @@ pub struct AppCache {
     /// Task id -> local "YYYY-MM-DDTHH:MM" when it was made (or first seen here).
     #[serde(default)]
     pub task_created: HashMap<String, String>,
+    /// Task id -> name of the work file the note is attached to. Kept on this laptop only.
+    #[serde(default)]
+    pub task_files: HashMap<String, String>,
     #[serde(default)]
     pub card_layouts: HashMap<String, HashMap<String, CardLayout>>,
     #[serde(default)]
@@ -184,6 +187,7 @@ impl Default for AppCache {
             starred_task_ids: Vec::new(),
             task_times: HashMap::new(),
             task_created: HashMap::new(),
+            task_files: HashMap::new(),
             card_layouts: HashMap::new(),
             all_tab_order: Vec::new(),
             theme_mode: default_theme_mode(),

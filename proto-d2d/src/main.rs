@@ -7,6 +7,7 @@ mod behavior;
 mod data;
 mod editor;
 mod features;
+mod filemem;
 mod fonts;
 mod gate;
 mod gfx;
@@ -15,6 +16,7 @@ mod menu;
 mod paint;
 mod parse;
 mod peek;
+mod recent;
 mod reminder;
 mod settings;
 mod snooze;
@@ -30,6 +32,8 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use app::App;
+use features::FileAnswer;
+use filemem::Glow;
 use behavior::{Behavior, ManualFocus, OpenReason};
 use data::{Shared, TaskChange};
 use see_core::models::CardLayout;
@@ -481,6 +485,9 @@ fn main() -> Result<()> {
         notch_y,
         settings,
         reminder: reminder::Reminder::load(),
+        files: filemem::Memory::load(),
+        breathing: false,
+        breath_from: std::time::Instant::now(),
         loaded: false,
         gate: gate::Gate::starting(std::time::Instant::now()),
     };
@@ -504,7 +511,7 @@ fn main() -> Result<()> {
 
         // SAFETY: msg is a valid MSG owned by this thread.
         unsafe {
-            if app.panel.anim.is_running() || app.height.running() || app.dirty || app.settle || app.data.hover_t < 1.0 {
+            if app.panel.anim.is_running() || app.height.running() || app.dirty || app.settle || app.peek.moving() || app.data.hover_t < 1.0 {
                 while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                     if msg.message == WM_QUIT {
                         return Ok(());

@@ -14,13 +14,15 @@ pub struct Settings {
     pub zoom: u8,
     /// When reminders sound.
     pub times: Times,
+    /// A file note answered with "Sudah tahu" lights up again every hour. Default off.
+    pub relight: bool,
 }
 
 pub const ZOOMS: [u8; 3] = [100, 115, 130];
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { hover_open: false, effects: true, zoom: 100, times: Times::default() }
+        Self { hover_open: false, effects: true, zoom: 100, times: Times::default(), relight: false }
     }
 }
 
@@ -36,6 +38,7 @@ fn parse(text: &str) -> Settings {
         .filter(|z| ZOOMS.contains(z))
         .unwrap_or(100);
     let hover_open = text.lines().any(|l| l.trim() == "hover_peek=1");
+    let relight = text.lines().any(|l| l.trim() == "relight=1");
     let def = Times::default();
     let time = |key: &str, fallback: u16| {
         text.lines().find_map(|l| l.trim().strip_prefix(key)?.strip_prefix('=')?.parse().ok()).filter(|m| *m < 24 * 60).unwrap_or(fallback)
@@ -47,14 +50,14 @@ fn parse(text: &str) -> Settings {
         afternoon: time("afternoon", def.afternoon),
         evening: time("evening", def.evening),
     };
-    Settings { hover_open, effects: on("effects"), zoom, times }
+    Settings { hover_open, effects: on("effects"), zoom, times, relight }
 }
 
 fn serialize(s: Settings) -> String {
     let t = s.times;
     format!(
-        "hover_peek={}\neffects={}\nzoom={}\nday_before={}\nmorning={}\nnoon={}\nafternoon={}\nevening={}\n",
-        s.hover_open as u8, s.effects as u8, s.zoom, t.day_before, t.morning, t.noon, t.afternoon, t.evening
+        "hover_peek={}\neffects={}\nzoom={}\nday_before={}\nmorning={}\nnoon={}\nafternoon={}\nevening={}\nrelight={}\n",
+        s.hover_open as u8, s.effects as u8, s.zoom, t.day_before, t.morning, t.noon, t.afternoon, t.evening, s.relight as u8
     )
 }
 
@@ -74,7 +77,7 @@ mod tests {
 
     #[test]
     fn roundtrip() {
-        for s in [Settings::default(), Settings { hover_open: true, effects: false, zoom: 130, times: Times { morning: 8 * 60, ..Times::default() } }] {
+        for s in [Settings::default(), Settings { hover_open: true, effects: false, zoom: 130, times: Times { morning: 8 * 60, ..Times::default() }, relight: true }] {
             assert_eq!(parse(&serialize(s)), s);
         }
         assert_eq!(parse(""), Settings::default());

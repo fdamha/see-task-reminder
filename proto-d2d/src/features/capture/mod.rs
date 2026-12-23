@@ -8,6 +8,7 @@ use windows::Win32::Graphics::DirectWrite::{
 
 use crate::data::Shared;
 use crate::features::{Action, EditRequest, EditTarget, Face, Feature, Frame, Hit, NewTask};
+use crate::icons::{self, Icon};
 use crate::paint::{draw_text, measure_text, rect_f, rgba, rrect, GAP};
 use crate::parse;
 use crate::ui::{BOUNCE, PANEL_PAD, PANEL_W};
@@ -32,11 +33,16 @@ const DEFAULT_FILL: u32 = 0xd9e3ac;
 const TODO_FILL: u32 = 0xd9e3ac;
 const STAR_PILL_W: f32 = 24.0;
 const STAR_FILL: u32 = 0xf4d18c;
+const MAX_FILE_PILL_W: f32 = 120.0;
+const CLIP_ICON_SZ: f32 = 12.0;
 const MAX_LEN: usize = 1024;
 const HINT_TEXT: &str = "Enter simpan · Esc batal · jam 14";
 
 const HIT_INPUT: u8 = 1;
 const HIT_PROJECT: u8 = 2;
+const HIT_CLIP: u8 = 3;
+/// The bar itself, so that every click inside it is seen before the editor reopens.
+const HIT_BAR: u8 = 4;
 
 #[derive(Default)]
 pub struct Capture {
@@ -45,6 +51,11 @@ pub struct Capture {
     picked_id: Option<String>,
     last_project_id: Option<String>,
     rejected: Option<String>,
+    /// (id, name) of the file the next task is attached to, taken when the clip was turned on.
+    file: Option<(String, String)>,
+    /// The line last sent with a file, in case it comes back.
+    sent: Option<(String, (String, String))>,
+    rejected_file: Option<(String, String)>,
 }
 
 fn normalize_line(s: &str) -> String {
@@ -141,6 +152,7 @@ impl Feature for Capture {
             return None;
         }
         let source = if prefill.is_empty() {
+            self.file = self.rejected_file.take().or(self.file.take());
             self.rejected.take().unwrap_or_default()
         } else {
             self.rejected = None;
@@ -170,6 +182,8 @@ impl Feature for Capture {
             f.brush.SetColor(&rgba(t.canvas, 1.0));
             f.dc.FillRoundedRectangle(&rrect(px0, top, px1, bot, PANEL_R), &f.brush);
         }
+        // registered first: everything inside the bar wins
+        f.hit(HIT_BAR, 0, 0, [px0, top, px1, bot]);
 
         let tokens = self.parse_draft(data);
         let target_idx = self.resolve_project_index(tokens.project, data);
@@ -282,6 +296,39 @@ impl Feature for Capture {
             right = x0 - GAP;
         }
 
+        // Paperclip: a round button, or a pill naming the file once it is on.
+        if let Some((_, name)) = &self.file {
+            let (_, tw, _) = measure_text(f.dw, &pill_fmt, name, MAX_FILE_PILL_W)?;
+            let pw = (tw + CLIP_ICON_SZ + 3.0 + PILL_PAD_X * 2.0).min(MAX_FILE_PILL_W);
+            let x0 = right - pw;
+            let ix = x0 + PILL_PAD_X * 0.75;
+            // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
+            unsafe {
+                f.brush.SetColor(&rgba(STAR_FILL, 1.0));
+                f.dc.FillRoundedRectangle(&rrect(x0, row_y0, right, row_y1, PILL_H * 0.5), &f.brush);
+                f.brush.SetColor(&rgba(t.on_card, 1.0));
+            }
+            icons::draw(f.dc, &f.brush, Icon::Clip, ix, row_y0 + (PILL_H - CLIP_ICON_SZ) * 0.5, CLIP_ICON_SZ);
+            let text = rect_f(ix + CLIP_ICON_SZ + 3.0, row_y0, right - PILL_PAD_X * 0.5, row_y1);
+            draw_text(f.dc, &f.brush, &pill_fmt, name, text, rgba(t.on_card, 1.0));
+            f.hit(HIT_CLIP, 0, 0, [x0, row_y0, right, row_y1]);
+            f.tip("Klik: lepas dari file");
+            right = x0 - GAP;
+        } else if data.file.is_some() {
+            let x0 = right - PILL_H;
+            let inset = (PILL_H - CLIP_ICON_SZ) * 0.5;
+            // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
+            unsafe {
+                f.brush.SetColor(&rgba(if hov == Some((HIT_CLIP, 0, 0)) { t.surface_hover } else { t.surface }, 1.0));
+                f.dc.FillRoundedRectangle(&rrect(x0, row_y0, right, row_y1, PILL_H * 0.5), &f.brush);
+                f.brush.SetColor(&rgba(t.ink, 1.0));
+            }
+            icons::draw(f.dc, &f.brush, Icon::Clip, x0 + inset, row_y0 + inset, CLIP_ICON_SZ);
+            f.hit(HIT_CLIP, 0, 0, [x0, row_y0, right, row_y1]);
+            f.tip("Tempelkan ke file yang terbuka");
+            right = x0 - GAP;
+        }
+
         let hint_fmt = f.format(
             Face::Body,
             DWRITE_FONT_WEIGHT_NORMAL,
@@ -304,6 +351,13 @@ impl Feature for Capture {
 
     fn click(&mut self, hit: Hit, _rect: [f32; 4], data: &Shared) -> Option<Action> {
         match hit.kind {
+            HIT_CLIP => {
+                self.file = match self.file.take() {
+                    Some(_) => None,
+                    None => data.file.as_ref().map(|v| (v.id.clone(), v.label())),
+                };
+                None
+            }
             HIT_PROJECT => {
                 let projects = &data.cache.projects;
                 if !projects.is_empty() {
@@ -342,7 +396,9 @@ impl Feature for Capture {
         let raw = std::mem::take(&mut self.draft);
         self.dismiss = parse::Dismiss::default();
         self.picked_id = None;
+        self.sent = self.file.take().map(|f| (raw.clone(), f));
         Some(Action::Add(NewTask {
+            file: self.sent.as_ref().map(|s| s.1 .0.clone()),
             time: tokens.time.map(|t| t.hhmm),
             project_id,
             title,
@@ -357,7 +413,13 @@ impl Feature for Capture {
     fn draft_rejected(&mut self, raw: &str) {
         if !raw.is_empty() {
             self.rejected = Some(raw.to_owned());
+            self.rejected_file = self.sent.take().filter(|s| s.0 == raw).map(|s| s.1);
         }
+    }
+
+    /// The bar is opened anew: the last capture's file is not this one's.
+    fn dismiss(&mut self) {
+        self.file = None;
     }
 }
 
@@ -462,10 +524,62 @@ mod tests {
     }
 
     #[test]
+    fn a_task_is_attached_only_when_the_clip_is_on() {
+        let mut cap = Capture::default();
+        let mut data = shared_with_projects();
+        data.file = Some(crate::filemem::FileView {
+            id: "D:/Waduk Sari/denah.dwg".into(),
+            name: "denah.dwg".into(),
+            folder: Some("Waduk Sari".into()),
+            notes: Vec::new(),
+            from: Vec::new(),
+            glow: crate::filemem::Glow::Off,
+        });
+        let clip = Hit { owner: 0, kind: HIT_CLIP, a: 0, b: 0 };
+        let send = |cap: &mut Capture, data: &Shared| match cap.draft("Cek pintu", true, data) {
+            Some(Action::Add(task)) => task.file,
+            _ => panic!("expected Add action"),
+        };
+
+        assert_eq!(send(&mut cap, &data), None);
+
+        // a click reopens the editor and keeps the clip on
+        cap.click(clip, [0.0; 4], &data);
+        cap.open_capture("", &data);
+        assert_eq!(send(&mut cap, &data).as_deref(), Some("D:/Waduk Sari/denah.dwg"));
+        assert_eq!(send(&mut cap, &data), None);
+
+        // closed without sending: the next capture starts off
+        cap.click(clip, [0.0; 4], &data);
+        cap.dismiss();
+        cap.open_capture("", &data);
+        assert_eq!(send(&mut cap, &data), None);
+    }
+
+    #[test]
     fn normalize_line_flattens_and_clamps() {
         let long = format!("a\r\nb\n{}", "x".repeat(MAX_LEN + 20));
         let norm = normalize_line(&long);
         assert!(!norm.contains('\n') && !norm.contains('\r'));
         assert_eq!(norm.chars().count(), MAX_LEN);
+    }
+
+    #[test]
+    fn the_file_stays_until_the_bar_is_opened_anew() {
+        let mut data = Shared::new(600.0);
+        data.cache.projects.push(Project { id: "p".into(), title: "RS TUV".into() });
+        let file = (r"D:\Waduk Sari\Denah.skp".to_owned(), "Denah · Waduk Sari".to_owned());
+        let mut cap = Capture { file: Some(file.clone()), ..Capture::default() };
+        // the button released elsewhere: the bar reopens without a click
+        cap.open_capture("", &data);
+        assert_eq!(cap.file, Some(file.clone()));
+        // a rejected line comes back with its file, even after the bar was closed
+        assert!(matches!(cap.draft("revisi atap", true, &data), Some(Action::Add(t)) if t.file.is_some()));
+        cap.draft_rejected("revisi atap");
+        cap.dismiss();
+        cap.open_capture("", &data);
+        assert_eq!(cap.file, Some(file));
+        cap.dismiss();
+        assert_eq!(cap.file, None);
     }
 }

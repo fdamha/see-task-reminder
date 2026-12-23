@@ -966,6 +966,7 @@ fn prune_local_task_dates(cache: &mut AppCache) {
     }
     cache.task_times.retain(|id, _| keep.contains(id.as_str()));
     cache.task_created.retain(|id, _| keep.contains(id.as_str()));
+    cache.task_files.retain(|id, _| keep.contains(id.as_str()));
 }
 
 pub fn remap_local_ui_state_task_id(cache: &mut AppCache, old_id: &str, new_id: &str) {
@@ -974,7 +975,7 @@ pub fn remap_local_ui_state_task_id(cache: &mut AppCache, old_id: &str, new_id: 
     }
     remap_starred_task_id(&mut cache.starred_task_ids, old_id, new_id);
 
-    for map in [&mut cache.task_times, &mut cache.task_created] {
+    for map in [&mut cache.task_times, &mut cache.task_created, &mut cache.task_files] {
         if let Some(value) = map.remove(old_id) {
             map.insert(new_id.to_string(), value);
         }
@@ -1152,6 +1153,12 @@ pub fn set_task_time_in_dir(
     })
 }
 
+pub fn set_task_file_in_dir(dir: &Path, task_id: String, file: String) -> Result<AppCache, String> {
+    update_cache_in_dir(dir, |cache| {
+        cache.task_files.insert(task_id, file);
+    })
+}
+
 /// Gives every task without a creation stamp the value `now`. Ok(None) means nothing was written.
 pub fn stamp_task_created_in_dir(dir: &Path, now: &str) -> Result<Option<AppCache>, String> {
     let _guard = CACHE_WRITE_LOCK
@@ -1268,6 +1275,11 @@ pub fn set_task_time(task_id: String, time: Option<String>) -> Result<AppCache, 
     set_task_time_in_dir(&dir, task_id, time)
 }
 
+pub fn set_task_file(task_id: String, file: String) -> Result<AppCache, String> {
+    let dir = app_data_dir()?;
+    set_task_file_in_dir(&dir, task_id, file)
+}
+
 pub fn stamp_task_created(now: &str) -> Result<Option<AppCache>, String> {
     let dir = app_data_dir()?;
     stamp_task_created_in_dir(&dir, now)
@@ -1343,6 +1355,7 @@ mod tests {
             starred_task_ids: vec![],
             task_times: HashMap::from([("t1".to_string(), "09:30".to_string())]),
             task_created: HashMap::from([("t1".to_string(), "2026-11-28T08:00".to_string())]),
+            task_files: HashMap::from([("t1".to_string(), "Waduk Sari".to_string())]),
             card_layouts: HashMap::new(),
             all_tab_order: vec![],
             theme_mode: crate::models::DEFAULT_THEME_MODE.to_string(),
@@ -3206,10 +3219,11 @@ mod tests {
             }],
             task_times: map.clone(),
             task_created: map.clone(),
+            task_files: map.clone(),
             ..AppCache::default()
         };
         prune_local_ui_state(&mut cache);
-        for pruned in [&cache.task_times, &cache.task_created] {
+        for pruned in [&cache.task_times, &cache.task_created, &cache.task_files] {
             assert_eq!(pruned.len(), 3);
             assert!(!pruned.contains_key("gone"));
         }

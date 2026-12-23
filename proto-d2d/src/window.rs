@@ -62,6 +62,9 @@ const FOCUS_TIMER: usize = 2;
 const DELETE_TIMER: usize = 3;
 const TIP_TIMER: usize = 4;
 const EXPIRE_TIMER: usize = 5;
+const BREATH_TIMER: usize = 6;
+/// Frame step of the breathing glow: slow light needs no more.
+const BREATH_MS: u32 = 66;
 const TIP_DELAY_MS: u32 = 500;
 /// How long a delete / a check can be undone.
 pub const UNDO_DELETE_MS: u32 = 4000;
@@ -107,6 +110,8 @@ pub enum Event {
     TipDue,
     /// Something shown for a limited time ran out.
     Expired,
+    /// Next step of the breathing glow.
+    Breath,
     /// Watch timer while the panel is open (auto-hide).
     Tick,
     /// Horizontal wheel/touchpad; positive = right.
@@ -306,6 +311,18 @@ pub fn start_focus_poll(hwnd: HWND) {
     }
 }
 
+/// Start or stop the breathing glow.
+pub fn breath_timer(hwnd: HWND, on: bool) {
+    // SAFETY: hwnd is our window; timer id 6 is only used here.
+    unsafe {
+        if on {
+            SetTimer(Some(hwnd), BREATH_TIMER, BREATH_MS, None);
+        } else {
+            let _ = KillTimer(Some(hwnd), BREATH_TIMER);
+        }
+    }
+}
+
 /// (Re)start the undo countdown, or cancel it.
 pub fn undo_timer(hwnd: HWND, ms: Option<u32>) {
     // SAFETY: hwnd is our window; timer id 3 is only used here.
@@ -480,6 +497,7 @@ unsafe extern "system" fn wndproc(
                 FOCUS_TIMER => Event::FocusPoll,
                 DELETE_TIMER => Event::DeleteDue,
                 TIP_TIMER => Event::TipDue,
+                BREATH_TIMER => Event::Breath,
                 EXPIRE_TIMER => {
                     // SAFETY: one-shot; hwnd is this window.
                     unsafe {
