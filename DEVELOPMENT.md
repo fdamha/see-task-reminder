@@ -399,6 +399,13 @@ src/
 * Titik waktu hanya untuk tugas bertanggal hari itu; tanpa tanggal tidak diingatkan.
 * Tugas di titik yang sama digabung jadi satu pengingat; bila laptop mati, muncul sekali saat dinyalakan. "Nanti" menunda semua; "Sudah tahu" per tugas dari panel.
 
+**Grilling putaran 4 (diputuskan user; menggantikan yang bertentangan di atas/bawah):**
+* v0.8.0: catatan menempel ke **satu file saja**. Dua lapis lain (semua file sejenis, seluruh proyek) → **v0.8.1**. **Agen: sesudah v0.8.0 rilis, ingatkan user tentang v0.8.1 ini.**
+* Tautan file disimpan **hanya di See (lokal)**, tidak ditulis ke catatan Google Tasks. Konsekuensi: tidak terlihat di HP dan tidak ikut bila ganti laptop.
+* Nyala diam bertahan **5 menit lalu mati**. Opsi "nyala lagi tiap jam", default mati.
+* PDF bernapas sama kuat dengan model.
+* Panel menampilkan nama file yang dikenali ("File: lantai 2") walau belum ada catatan.
+
 **Usulan, belum disetujui user:**
 * Satu mode, bukan dua: tautan file hanya keterangan tambahan pada tugas; satu sakelar "Ingatkan saat file dibuka".
 * Lapisan tautan: file ini (default, paling sempit) → semua file sejenis → seluruh proyek. File di luar daftar jenis kerja (mis. `.txt`) tidak memicu.
