@@ -78,6 +78,8 @@ pub struct QuickAdd {
     rejected: VecDeque<String>,
     /// (id, name) of the file the next task is attached to, taken when the clip was turned on.
     file: Option<(String, String)>,
+    /// The line last sent with a file, in case it comes back.
+    sent: Option<(String, (String, String))>,
     /// `data.drafting` at the last draw: the clip turns off when the editor closes.
     was_drafting: bool,
 }
@@ -326,6 +328,12 @@ impl QuickAdd {
         if self.dismissed_star && !raw.starred {
             self.dismissed_star = false;
         }
+    }
+
+    /// The file's id for the line being sent; it is kept until the write is known to have worked.
+    fn send_file(&mut self, raw: &str) -> Option<String> {
+        self.sent = self.file.take().map(|f| (raw.to_owned(), f));
+        self.sent.as_ref().map(|s| s.1 .0.clone())
     }
 
     fn clear_draft(&mut self) {
@@ -703,7 +711,7 @@ impl Feature for QuickAdd {
             HIT_CLIP => {
                 self.file = match self.file.take() {
                     Some(_) => None,
-                    None => data.file.as_ref().map(|v| (v.id.clone(), v.name.clone())),
+                    None => data.file.as_ref().map(|v| (v.id.clone(), v.label())),
                 };
                 None
             }
@@ -759,7 +767,7 @@ impl Feature for QuickAdd {
             // `main` reopens the empty box
             self.editing = true;
             Some(Action::Add(NewTask {
-                file: self.file.take().map(|f| f.0),
+                file: self.send_file(&normalized),
                 time: None,
                 project_id,
                 title,
@@ -783,7 +791,7 @@ impl Feature for QuickAdd {
             // `main` reopens the empty box
             self.editing = true;
             Some(Action::Add(NewTask {
-                file: self.file.take().map(|f| f.0),
+                file: self.send_file(&normalized),
                 time: active.time.map(|tok| tok.hhmm),
                 project_id,
                 title,
@@ -829,6 +837,9 @@ impl Feature for QuickAdd {
     fn draft_rejected(&mut self, raw: &str) {
         if self.draft.is_empty() {
             self.draft = raw.to_owned();
+            if self.sent.as_ref().is_some_and(|s| s.0 == raw) {
+                self.file = self.sent.take().map(|s| s.1);
+            }
         } else {
             self.rejected.push_back(raw.to_owned());
         }
@@ -918,6 +929,7 @@ mod tests {
             name: "denah.dwg".into(),
             folder: Some("RS TUV".into()),
             notes: Vec::new(),
+            from: Vec::new(),
             glow: crate::filemem::Glow::Off,
         });
         let mut qa = QuickAdd::default();
@@ -951,5 +963,14 @@ mod tests {
             qa.draft("", false, &data);
             assert_eq!(qa.draft, want);
         }
+    }
+
+    #[test]
+    fn a_rejected_line_gets_its_file_back() {
+        let mut qa = QuickAdd::default();
+        qa.file = Some((r"D:\Waduk Sari\Denah.skp".into(), "Denah · Waduk Sari".into()));
+        assert!(qa.send_file("revisi atap").is_some());
+        qa.draft_rejected("revisi atap");
+        assert!(qa.file.is_some());
     }
 }

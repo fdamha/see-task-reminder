@@ -65,10 +65,14 @@ impl Feature for FileBox {
             let ry = y + HEAD_H + i as f32 * ROW_H;
             let project = data.tabs.iter().find(|tab| tab.id == note.project_id);
             let alpha = if hov == Some((0, i, 0)) { 1.0 - 0.2 * f.hover_t } else { 1.0 };
-            draw_text(f.dc, &f.brush, &line, &note.title, rect_f(x0 + 12.0, ry, x1 - 100.0, ry + ROW_H), rgba(t.ink, alpha));
-            if let Some(p) = project {
-                draw_text(f.dc, &f.brush, &side, &p.title, rect_f(x1 - 94.0, ry, x1 - 10.0, ry + ROW_H), rgba(p.color, 1.0));
-            }
+            // a note from a namesake elsewhere says which folder it came from, and gets more room for it
+            let from = view.from.get(i).and_then(Option::as_deref);
+            let tag_x = if from.is_some() { x1 - 154.0 } else { x1 - 94.0 };
+            draw_text(f.dc, &f.brush, &line, &note.title, rect_f(x0 + 12.0, ry, tag_x - 6.0, ry + ROW_H), rgba(t.ink, alpha));
+            let title = project.map(|p| p.title.as_str());
+            let tag: Vec<&str> = from.into_iter().chain(title).collect();
+            let color = project.map_or(t.muted, |p| p.color);
+            draw_text(f.dc, &f.brush, &side, &tag.join(" · "), rect_f(tag_x, ry, x1 - 10.0, ry + ROW_H), rgba(color, 1.0));
             f.hit(0, i, 0, [x0 + 6.0, ry, x1 - 6.0, ry + ROW_H]);
             f.tip("Buka tugas");
             self.ids.push(note.id.clone());

@@ -183,7 +183,15 @@ impl Card {
         for (i, note) in view.notes.iter().take(shown).enumerate() {
             let r = [x0, y, x1, y + NOTE_H];
             let alpha = if hov == Some((HIT_NOTE, i, 0)) { a * (1.0 - 0.2 * data.hover_t) } else { a };
-            draw_text(f.dc, &f.brush, &line, &note.title, rect_f(r[0], r[1], r[2], r[3]), rgba(INK, alpha));
+            let mut title_end = r[2];
+            if let Some(from) = view.from.get(i).and_then(Option::as_deref) {
+                let tab = data.tabs.iter().find(|tab| tab.id == note.project_id);
+                let tag = tab.map_or_else(|| from.to_owned(), |p| format!("{from} · {}", p.title));
+                title_end -= 106.0;
+                let color = tab.map_or(INK, |p| p.color);
+                draw_text(f.dc, &f.brush, &side, &tag, rect_f(title_end + 6.0, r[1], r[2], r[3]), rgba(color, a));
+            }
+            draw_text(f.dc, &f.brush, &line, &note.title, rect_f(r[0], r[1], title_end, r[3]), rgba(INK, alpha));
             if ready {
                 f.hit(HIT_NOTE, i, 0, r);
             }

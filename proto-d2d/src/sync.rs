@@ -359,8 +359,9 @@ fn worker_loop(
                             (Some(pid), Some(time)) => storage::set_task_time(pid.clone(), Some(time)).map_err(|_| time_failed = true).ok(),
                             _ => None,
                         };
+                        let mut file_failed = false;
                         let filed = match (&parent_id, task.file) {
-                            (Some(pid), Some(file)) => storage::set_task_file(pid.clone(), file).ok(),
+                            (Some(pid), Some(file)) => storage::set_task_file(pid.clone(), file).map_err(|_| file_failed = true).ok(),
                             _ => None,
                         };
                         // the later write holds both
@@ -372,6 +373,9 @@ fn worker_loop(
                             }
                         }
                         if time_failed && !send(last_cache.clone(), "Gagal simpan jam".into(), needs_login) {
+                            return;
+                        }
+                        if file_failed && !send(last_cache.clone(), "Gagal simpan tautan file".into(), needs_login) {
                             return;
                         }
                         if let Some(pid) = parent_id.clone().filter(|_| task.starred) {

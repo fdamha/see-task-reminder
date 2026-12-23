@@ -53,8 +53,9 @@ pub struct Capture {
     rejected: Option<String>,
     /// (id, name) of the file the next task is attached to, taken when the clip was turned on.
     file: Option<(String, String)>,
-    /// A click is about to reopen the editor: that `open_capture` is not a new capture.
-    reopening: bool,
+    /// The line last sent with a file, in case it comes back.
+    sent: Option<(String, (String, String))>,
+    rejected_file: Option<(String, String)>,
 }
 
 fn normalize_line(s: &str) -> String {
@@ -147,13 +148,11 @@ impl Feature for Capture {
     }
 
     fn open_capture(&mut self, prefill: &str, data: &Shared) -> Option<Action> {
-        if !std::mem::take(&mut self.reopening) {
-            self.file = None;
-        }
         if data.cache.projects.is_empty() {
             return None;
         }
         let source = if prefill.is_empty() {
+            self.file = self.rejected_file.take().or(self.file.take());
             self.rejected.take().unwrap_or_default()
         } else {
             self.rejected = None;
@@ -351,13 +350,11 @@ impl Feature for Capture {
     }
 
     fn click(&mut self, hit: Hit, _rect: [f32; 4], data: &Shared) -> Option<Action> {
-        // these leave the editor closed, so `main` calls `open_capture` right after
-        self.reopening = matches!(hit.kind, HIT_PROJECT | HIT_CLIP | HIT_BAR);
         match hit.kind {
             HIT_CLIP => {
                 self.file = match self.file.take() {
                     Some(_) => None,
-                    None => data.file.as_ref().map(|v| (v.id.clone(), v.name.clone())),
+                    None => data.file.as_ref().map(|v| (v.id.clone(), v.label())),
                 };
                 None
             }
@@ -399,8 +396,9 @@ impl Feature for Capture {
         let raw = std::mem::take(&mut self.draft);
         self.dismiss = parse::Dismiss::default();
         self.picked_id = None;
+        self.sent = self.file.take().map(|f| (raw.clone(), f));
         Some(Action::Add(NewTask {
-            file: self.file.take().map(|f| f.0),
+            file: self.sent.as_ref().map(|s| s.1 .0.clone()),
             time: tokens.time.map(|t| t.hhmm),
             project_id,
             title,
@@ -415,7 +413,13 @@ impl Feature for Capture {
     fn draft_rejected(&mut self, raw: &str) {
         if !raw.is_empty() {
             self.rejected = Some(raw.to_owned());
+            self.rejected_file = self.sent.take().filter(|s| s.0 == raw).map(|s| s.1);
         }
+    }
+
+    /// The bar is opened anew: the last capture's file is not this one's.
+    fn dismiss(&mut self) {
+        self.file = None;
     }
 }
 
@@ -528,6 +532,7 @@ mod tests {
             name: "denah.dwg".into(),
             folder: Some("Waduk Sari".into()),
             notes: Vec::new(),
+            from: Vec::new(),
             glow: crate::filemem::Glow::Off,
         });
         let clip = Hit { owner: 0, kind: HIT_CLIP, a: 0, b: 0 };
@@ -546,7 +551,7 @@ mod tests {
 
         // closed without sending: the next capture starts off
         cap.click(clip, [0.0; 4], &data);
-        cap.open_capture("", &data);
+        cap.dismiss();
         cap.open_capture("", &data);
         assert_eq!(send(&mut cap, &data), None);
     }
@@ -557,5 +562,24 @@ mod tests {
         let norm = normalize_line(&long);
         assert!(!norm.contains('\n') && !norm.contains('\r'));
         assert_eq!(norm.chars().count(), MAX_LEN);
+    }
+
+    #[test]
+    fn the_file_stays_until_the_bar_is_opened_anew() {
+        let mut data = Shared::new(600.0);
+        data.cache.projects.push(Project { id: "p".into(), title: "RS TUV".into() });
+        let file = (r"D:\Waduk Sari\Denah.skp".to_owned(), "Denah · Waduk Sari".to_owned());
+        let mut cap = Capture { file: Some(file.clone()), ..Capture::default() };
+        // the button released elsewhere: the bar reopens without a click
+        cap.open_capture("", &data);
+        assert_eq!(cap.file, Some(file.clone()));
+        // a rejected line comes back with its file, even after the bar was closed
+        assert!(matches!(cap.draft("revisi atap", true, &data), Some(Action::Add(t)) if t.file.is_some()));
+        cap.draft_rejected("revisi atap");
+        cap.dismiss();
+        cap.open_capture("", &data);
+        assert_eq!(cap.file, Some(file));
+        cap.dismiss();
+        assert_eq!(cap.file, None);
     }
 }

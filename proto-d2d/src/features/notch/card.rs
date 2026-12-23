@@ -20,7 +20,7 @@ use crate::ui;
 pub const RED: u32 = 0xf87171;
 const INK: u32 = 0xf5f1e8;
 /// Buttons down the left edge: icon, name, centre below the body top.
-const BUTTONS: [(Icon, &str, f32); 3] = [(Icon::Check, "Selesai", 26.0), (Icon::Snooze, "Nanti", 58.0), (Icon::Eye, "Sudah tahu", 90.0)];
+const BUTTONS: [(Icon, &str); 3] = [(Icon::Check, "Selesai"), (Icon::Snooze, "Nanti"), (Icon::Eye, "Sudah tahu")];
 pub const BTN_YS: [f32; 3] = [26.0, 58.0, 90.0];
 const BTN_DONE: u8 = 0;
 const BTN_LATER: u8 = 1;
@@ -140,7 +140,7 @@ pub fn content(f: &mut Frame, data: &Shared, a: f32) -> Result<()> {
         draw_text(f.dc, &f.brush, &side, &format!("+{more} lagi"), rect_f(x0, top + 90.0, x1, top + 108.0), rgba(RED, a));
     }
 
-    for (i, (icon, _, dy)) in BUTTONS.iter().enumerate() {
+    for (i, ((icon, _), dy)) in BUTTONS.iter().zip(BTN_YS).enumerate() {
         let on = hov.is_some_and(|h| h.0 == i as u8);
         let color = if i == BTN_DONE as usize { RED } else { INK };
         button(f, data, *icon, (left + 20.0, top + dy), color, on, a);
@@ -148,7 +148,7 @@ pub fn content(f: &mut Frame, data: &Shared, a: f32) -> Result<()> {
 
     // clickable only once fully grown, so nothing is hit while it moves
     if data.card >= 1.0 {
-        for (i, (.., dy)) in BUTTONS.iter().enumerate() {
+        for (i, dy) in BTN_YS.iter().enumerate() {
             f.hit(i as u8, i, 0, [left, top + dy - 16.0, left + 40.0, top + dy + 16.0]);
         }
         f.hit(HIT_SHOW, 3, 0, [x0, top + 34.0, x1, top + 86.0]);

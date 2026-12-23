@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use crate::recent::Found;
+
 /// Breathing stops after this long without mouse or keyboard input.
 pub const IDLE_PAUSE_SEC: u64 = 60;
 /// One breath.
@@ -58,7 +60,7 @@ pub fn key(name: &str) -> String {
         if std::mem::take(&mut after_version) && number(word) {
             continue;
         }
-        if ["v", "ver", "versi", "rev", "revisi"].contains(&word) {
+        if ["ver", "versi", "rev", "revisi"].contains(&word) {
             after_version = true;
         } else if !(["final", "fix", "coretan", "klien", "client", "markup", "koreksi", "komentar", "comment", "comments"].contains(&word)
             || ["revisi", "rev", "versi", "ver", "final", "fix", "v"].iter().any(|p| word.strip_prefix(p).is_some_and(number)))
@@ -109,71 +111,81 @@ pub struct FileView {
     /// Name of the folder it was opened from.
     pub folder: Option<String>,
     pub notes: Vec<TaskItem>,
+    /// Per note: the folder it was attached in, when that is not surely this file's.
+    pub from: Vec<Option<String>>,
     pub glow: Glow,
 }
 
-/// Answers are per file: folder and name, whatever the version.
-fn answer_key(id: &str) -> String {
-    let (folder, name) = identity(id);
-    format!("{}|{name}", folder.unwrap_or_default())
+impl FileView {
+    /// "name · folder", so a wrong guess of the folder can be seen.
+    pub fn label(&self) -> String {
+        match &self.folder {
+            Some(folder) => format!("{} · {folder}", self.name),
+            None => self.name.clone(),
+        }
+    }
 }
 
+/// Answers are per note, keyed by task id.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 struct Answer {
     at: String,
     /// "Nanti" or "Set waktu"; `None` = "Sudah tahu".
     until: Option<String>,
-    /// Notes there were then: a new one lights up again.
-    seen: Vec<String>,
+    /// Find the note again when the server gives it its real id.
+    project: String,
+    title: String,
 }
 
-/// The longest a folder is looked for again after a title appears (the shortcut may come late).
-const FOLDER_TRIES: u8 = 5;
+fn folder_name(path: &str) -> Option<String> {
+    Path::new(path).parent()?.file_name().map(|f| f.to_string_lossy().into_owned())
+}
 
 #[derive(Default)]
 pub struct Memory {
     answers: BTreeMap<String, Answer>,
     path: Option<PathBuf>,
-    /// Folder of the title last looked at: (title, path, tries).
-    found: Option<(String, Option<PathBuf>, u8)>,
+    /// Where the file of each window lives: (window, lowercase name, extension).
+    folders: BTreeMap<(isize, String, &'static str), Found>,
 }
 
 impl Memory {
     pub fn load() -> Self {
         let path = see_core::storage::app_data_dir().ok().map(|d| d.join("files.json"));
         let answers = path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Self { answers, path, found: None }
+        Self { answers, path, ..Self::default() }
     }
 
-    /// `view` for a window title; `find` looks the folder up and is asked only while it is unknown.
-    pub fn look(
-        &mut self,
-        cache: &AppCache,
-        title: &str,
-        now: NaiveDateTime,
-        hourly: bool,
-        find: impl Fn(&str, &str) -> Option<PathBuf>,
-    ) -> Option<FileView> {
+    /// Ask `find` where the file of this window is, and keep the answer.
+    pub fn resolve(&mut self, win: isize, title: &str, find: impl Fn(&str, &str) -> Option<Found>) {
+        let Some((name, ext)) = parse_title(title) else { return };
+        let Some(mut new) = find(&name, ext) else { return };
+        let slot = (win, name.to_lowercase(), ext);
+        if let Some(old) = self.folders.get(&slot) {
+            // a later shortcut replaces the folder, unless another window already took it
+            let taken = self.folders.iter().any(|(s, f)| *s != slot && f.path == new.path && f.written >= new.written);
+            if new.written <= old.written || taken {
+                return;
+            }
+            new.fresh |= old.fresh && old.path == new.path;
+        }
+        self.folders.insert(slot, new);
+    }
+
+    /// `view` for a window, with what `resolve` last learnt about it.
+    pub fn look(&self, cache: &AppCache, win: isize, title: &str, now: NaiveDateTime, hourly: bool) -> Option<FileView> {
         let (name, ext) = parse_title(title)?;
-        if self.found.as_ref().is_none_or(|f| f.0 != title) {
-            self.found = Some((title.to_owned(), None, 0));
-        }
-        let found = self.found.as_mut()?;
-        if found.1.is_none() && found.2 < FOLDER_TRIES {
-            found.1 = find(&name, ext);
-            found.2 += 1;
-        }
-        let path = found.1.clone();
-        self.view(cache, &name, path.as_deref(), now, hourly)
+        let found = self.folders.get(&(win, name.to_lowercase(), ext));
+        self.view(cache, &name, found.map(|f| f.path.as_path()), found.is_some_and(|f| f.fresh), now, hourly)
     }
 
-    fn glow(&self, key: &str, notes: &[TaskItem], now: NaiveDateTime, hourly: bool) -> Glow {
-        if notes.is_empty() {
-            return Glow::Off;
-        }
-        let Some(a) = self.answers.get(key).filter(|a| notes.iter().all(|n| a.seen.contains(&n.id))) else {
-            return Glow::Breathe;
-        };
+    fn glow(&self, cache: &AppCache, note: &TaskItem, now: NaiveDateTime, hourly: bool) -> Glow {
+        let answer = self.answers.get(&note.id).or_else(|| {
+            let gone = |id: &str| !cache.tasks.iter().any(|t| t.id == id);
+            let same = |a: &Answer| a.project == note.project_id && a.title == note.title;
+            self.answers.iter().find(|(id, a)| same(a) && gone(id)).map(|(_, a)| a)
+        });
+        let Some(a) = answer else { return Glow::Breathe };
         let parse = |s: &str| NaiveDateTime::parse_from_str(s, STAMP).ok();
         let Some(at) = parse(&a.at) else { return Glow::Breathe };
         let since = now - at;
@@ -187,22 +199,39 @@ impl Memory {
         if quiet { Glow::Off } else { Glow::Breathe }
     }
 
-    /// What the file in front asks to show. `name` comes from the window title, `path` is
-    /// where it was opened from, if that could be found out.
-    pub fn view(&self, cache: &AppCache, name: &str, path: Option<&Path>, now: NaiveDateTime, hourly: bool) -> Option<FileView> {
-        if key(name).is_empty() {
+    /// What the file in front asks to show. `name` comes from the window title, `path` is where
+    /// it was opened from, if that could be found out; `certain` says the path is not a guess.
+    pub fn view(
+        &self,
+        cache: &AppCache,
+        name: &str,
+        path: Option<&Path>,
+        certain: bool,
+        now: NaiveDateTime,
+        hourly: bool,
+    ) -> Option<FileView> {
+        let wanted = key(name);
+        if wanted.is_empty() {
             return None;
         }
         let id = path.map_or_else(|| name.to_owned(), |p| p.to_string_lossy().into_owned());
-        let folder = path.and_then(|p| p.parent()?.file_name()).map(|f| f.to_string_lossy().into_owned());
-        let notes: Vec<TaskItem> = cache
+        let folder = folder_name(&id);
+        let named: Vec<(&TaskItem, &String)> = cache
             .tasks
             .iter()
-            .filter(|t| !t.completed && cache.task_files.get(&t.id).is_some_and(|f| same_file(f, &id)))
-            .cloned()
+            .filter(|t| !t.completed)
+            .filter_map(|t| Some((t, cache.task_files.get(&t.id)?)))
+            .filter(|(_, f)| identity(f).1 == wanted)
             .collect();
-        let glow = self.glow(&answer_key(&id), &notes, now, hourly);
-        Some(FileView { id, name: name.to_owned(), folder, notes, glow })
+        // Only a certain folder may hide namesakes elsewhere, and only if it has notes of its own.
+        let narrow = certain && named.iter().any(|(_, f)| same_file(f, &id));
+        let shown = named.into_iter().filter(|(_, f)| !narrow || same_file(f, &id));
+        let (notes, from): (Vec<TaskItem>, Vec<Option<String>>) = shown
+            .map(|(t, f)| (t.clone(), folder_name(f).filter(|_| folder.is_none() || !same_file(f, &id))))
+            .unzip();
+        let glows: Vec<Glow> = notes.iter().map(|n| self.glow(cache, n, now, hourly)).collect();
+        let glow = [Glow::Breathe, Glow::Steady].into_iter().find(|g| glows.contains(g)).unwrap_or(Glow::Off);
+        Some(FileView { id, name: name.to_owned(), folder, notes, from, glow })
     }
 
     /// "Sudah tahu": quiet until tomorrow, or a new note.
@@ -222,16 +251,20 @@ impl Memory {
 
     fn answer(&mut self, view: &FileView, now: NaiveDateTime, until: Option<NaiveDateTime>) {
         let stamp = |t: NaiveDateTime| t.format(STAMP).to_string();
-        self.answers.insert(
-            answer_key(&view.id),
-            Answer { at: stamp(now), until: until.map(stamp), seen: view.notes.iter().map(|n| n.id.clone()).collect() },
-        );
+        for n in &view.notes {
+            let answer = Answer { at: stamp(now), until: until.map(stamp), project: n.project_id.clone(), title: n.title.clone() };
+            self.answers.insert(n.id.clone(), answer);
+        }
         // yesterday's "Sudah tahu" says nothing any more
         let today = now.date().format("%Y-%m-%d").to_string();
         let ahead = stamp(now);
         self.answers.retain(|_, a| a.at.starts_with(&today) || a.until.as_ref().is_some_and(|u| *u > ahead));
         if let (Some(p), Ok(json)) = (&self.path, serde_json::to_vec(&self.answers)) {
-            let _ = std::fs::write(p, json);
+            // whole or not at all: a half-written file would forget every answer
+            let tmp = p.with_extension("tmp");
+            if std::fs::write(&tmp, json).is_ok() {
+                let _ = std::fs::rename(&tmp, p);
+            }
         }
     }
 }
@@ -310,7 +343,7 @@ mod tests {
         assert!(!same_file(model, r"D:\Waduk Sari\Lama\Denah.skp"));
         let c = cache(&[("a", model, false), ("b", r"D:\RS TUV\Denah.skp", false)]);
         let ids = |path: Option<&str>| {
-            let v = Memory::default().view(&c, "Denah", path.map(Path::new), dt("2026-12-24T10:00:00"), false).unwrap();
+            let v = Memory::default().view(&c, "Denah", path.map(Path::new), true, dt("2026-12-24T10:00:00"), false).unwrap();
             (v.folder, v.notes.into_iter().map(|n| n.id).collect::<Vec<_>>())
         };
         assert_eq!(ids(Some(model)), (Some("Waduk Sari".into()), vec!["a".into()]));
@@ -327,15 +360,18 @@ mod tests {
         assert_ne!(key("RS TUV Lantai 3"), base);
         assert_ne!(key("RS TUV Lt.3"), key("RS TUV Lt.2"));
         assert_eq!(key("final v2"), "");
+        // a lone "V" can be the name of a floor or a block
+        assert_ne!(key("RS TUV Lantai V"), key("RS TUV Lantai"));
+        assert_ne!(key("Blok V 3"), key("Blok"));
     }
 
     #[test]
     fn only_open_notes_of_this_file_are_shown() {
         let c = cache(&[("a", "Waduk Sari V1", false), ("b", "Waduk Sari", true), ("c", "RS TUV", false)]);
-        let v = Memory::default().view(&c, "Waduk Sari final", None, dt("2026-12-24T10:00:00"), false).unwrap();
+        let v = Memory::default().view(&c, "Waduk Sari final", None, true, dt("2026-12-24T10:00:00"), false).unwrap();
         assert_eq!(v.notes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["a"]);
         assert_eq!(v.glow, Glow::Breathe);
-        let empty = Memory::default().view(&c, "Lain", None, dt("2026-12-24T10:00:00"), false).unwrap();
+        let empty = Memory::default().view(&c, "Lain", None, true, dt("2026-12-24T10:00:00"), false).unwrap();
         assert!(empty.notes.is_empty() && empty.glow == Glow::Off);
     }
 
@@ -352,26 +388,97 @@ mod tests {
         assert_eq!(at(dragged(dt("2026-12-24T14:15:00"), 1), now), "14.30");
     }
 
+    const SKP: &str = "Denah - SketchUp 2026";
+    const IN_A: &str = r"D:\Waduk Sari\Denah.skp";
+    const IN_B: &str = r"D:\RS TUV\Denah.skp";
+
+    /// A shortcut to `path` written `secs` after some start.
+    fn found(path: &str, secs: u64, fresh: bool) -> Option<Found> {
+        let written = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        Some(Found { path: path.into(), written, fresh })
+    }
+
+    fn twins() -> AppCache {
+        cache(&[("a", IN_A, false), ("b", IN_B, false)])
+    }
+
+    fn ids(v: &FileView) -> Vec<&str> {
+        v.notes.iter().map(|n| n.id.as_str()).collect()
+    }
+
+    fn see(m: &Memory, win: isize, title: &str) -> FileView {
+        m.look(&twins(), win, title, dt("2026-12-24T10:00:00"), false).unwrap()
+    }
+
     #[test]
-    fn the_folder_is_looked_up_until_found() {
-        let c = cache(&[]);
-        let asked = std::cell::Cell::new(0);
+    fn a_newer_shortcut_moves_the_window_to_the_other_folder() {
         let mut m = Memory::default();
-        let now = dt("2026-12-24T10:00:00");
-        let mut see = |title: &str, hit: bool| {
-            m.look(&c, title, now, false, |_, _| {
-                asked.set(asked.get() + 1);
-                hit.then(|| PathBuf::from(r"D:\Waduk Sari\Denah.skp"))
-            })
-        };
-        for _ in 0..9 {
-            assert_eq!(see("Denah - SketchUp 2026", false).unwrap().folder, None);
+        m.resolve(1, SKP, |_, _| found(IN_A, 10, true));
+        assert_eq!(see(&m, 1, SKP).folder.as_deref(), Some("Waduk Sari"));
+        m.resolve(1, SKP, |_, _| found(IN_B, 20, true));
+        assert_eq!(see(&m, 1, SKP).folder.as_deref(), Some("RS TUV"));
+    }
+
+    #[test]
+    fn another_window_keeps_its_own_folder() {
+        let mut m = Memory::default();
+        m.resolve(1, SKP, |_, _| found(IN_A, 10, true));
+        m.resolve(2, SKP, |_, _| found(IN_B, 20, true));
+        m.resolve(1, SKP, |_, _| found(IN_B, 20, true));
+        assert_eq!(see(&m, 1, SKP).folder.as_deref(), Some("Waduk Sari"));
+        assert_eq!(see(&m, 2, SKP).folder.as_deref(), Some("RS TUV"));
+    }
+
+    #[test]
+    fn an_uncertain_folder_hides_no_twin() {
+        let mut m = Memory::default();
+        m.resolve(1, SKP, |_, _| found(IN_A, 10, false));
+        let v = see(&m, 1, SKP);
+        assert_eq!(ids(&v), ["a", "b"]);
+        assert_eq!(v.from, [None, Some("RS TUV".into())]);
+        assert_eq!(v.label(), "Denah · Waduk Sari");
+        m.resolve(2, SKP, |_, _| found(IN_A, 10, true));
+        assert_eq!(ids(&see(&m, 2, SKP)), ["a"]);
+    }
+
+    #[test]
+    fn a_moved_folder_still_finds_its_notes() {
+        let mut m = Memory::default();
+        m.resolve(1, SKP, |_, _| found(r"D:\Arsip\Denah.skp", 10, true));
+        let v = see(&m, 1, SKP);
+        assert_eq!(ids(&v), ["a", "b"]);
+        assert_eq!(v.from, [Some("Waduk Sari".into()), Some("RS TUV".into())]);
+    }
+
+    #[test]
+    fn redraws_do_not_use_up_the_lookup() {
+        let mut m = Memory::default();
+        for _ in 0..30 {
+            assert_eq!(see(&m, 1, SKP).folder, None);
         }
-        assert_eq!(asked.get(), 5);
-        assert!(see("Berita - Mozilla Firefox", true).is_none());
-        assert_eq!(see("RS TUV - SketchUp 2026", true).unwrap().folder.as_deref(), Some("Waduk Sari"));
-        see("RS TUV - SketchUp 2026", true);
-        assert_eq!(asked.get(), 6);
+        for _ in 0..30 {
+            m.resolve(1, SKP, |_, _| None);
+        }
+        m.resolve(1, SKP, |_, _| found(IN_A, 10, true));
+        assert_eq!(see(&m, 1, SKP).folder.as_deref(), Some("Waduk Sari"));
+    }
+
+    #[test]
+    fn an_answer_survives_unsaved_marks_and_the_real_task_id() {
+        let t0 = dt("2026-12-24T10:00:00");
+        let mut m = Memory::default();
+        m.resolve(1, SKP, |_, _| found(IN_A, 10, true));
+        let v = see(&m, 1, SKP);
+        m.acknowledge(&v, t0);
+        let unsaved = "Denah* - SketchUp 2026";
+        m.resolve(1, unsaved, |_, _| None);
+        assert_eq!((see(&m, 1, unsaved).folder.as_deref(), see(&m, 1, unsaved).glow), (Some("Waduk Sari"), Glow::Steady));
+        // the server gave the task its real id
+        let mut synced = cache(&[("real", IN_A, false)]);
+        synced.tasks[0].title = "a".into();
+        assert_eq!(m.look(&synced, 1, SKP, t0, false).unwrap().glow, Glow::Steady);
+        // the same note seen without a folder is the same answer
+        assert_eq!(m.view(&cache(&[("a", IN_A, false)]), "Denah", None, false, t0, false).unwrap().glow, Glow::Steady);
     }
 
     #[test]
@@ -379,9 +486,9 @@ mod tests {
         let c = cache(&[("a", "Waduk Sari", false)]);
         let title = "Waduk Sari";
         let t0 = dt("2026-12-24T10:00:00");
-        let glow = |m: &Memory, c: &AppCache, at: &str, hourly| m.view(c, title, None, dt(at), hourly).unwrap().glow;
+        let glow = |m: &Memory, c: &AppCache, at: &str, hourly| m.view(c, title, None, true, dt(at), hourly).unwrap().glow;
         let mut m = Memory::default();
-        let v = m.view(&c, title, None, t0, false).unwrap();
+        let v = m.view(&c, title, None, true, t0, false).unwrap();
 
         m.acknowledge(&v, t0);
         assert_eq!(glow(&m, &c, "2026-12-24T10:04:59", false), Glow::Steady);

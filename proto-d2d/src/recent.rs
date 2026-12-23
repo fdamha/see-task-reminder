@@ -13,8 +13,16 @@ use windows::Win32::UI::Shell::{IShellLinkW, ShellLink, SLGP_RAWPATH};
 /// A shortcut written this recently marks the file that was just opened.
 const FRESH: Duration = Duration::from_secs(120);
 
-/// Full path of the document called `name`.`ext`; `None` when unknown or not certain.
-pub fn find(name: &str, ext: &str) -> Option<PathBuf> {
+/// A shortcut to the file in front.
+pub struct Found {
+    pub path: PathBuf,
+    pub written: SystemTime,
+    /// Written just now: this is the file that was opened, not a namesake from another day.
+    pub fresh: bool,
+}
+
+/// The document called `name`.`ext`; `None` when there is nothing to go by or nothing to choose.
+pub fn find(name: &str, ext: &str) -> Option<Found> {
     let dir = PathBuf::from(std::env::var_os("APPDATA")?).join(r"Microsoft\Windows\Recent");
     pick(&candidates(&dir, name, ext), SystemTime::now())
 }
@@ -60,16 +68,14 @@ fn candidates(dir: &Path, name: &str, ext: &str) -> Vec<(PathBuf, SystemTime)> {
         .collect()
 }
 
-/// One folder: that one. Several: only a single freshly written shortcut settles it.
-fn pick(found: &[(PathBuf, SystemTime)], now: SystemTime) -> Option<PathBuf> {
+/// One folder: its newest shortcut. Several: only a single freshly written one settles it.
+fn pick(found: &[(PathBuf, SystemTime)], now: SystemTime) -> Option<Found> {
     let folder = |p: &Path| p.parent().map(|d| d.to_string_lossy().to_lowercase());
-    let (first, _) = found.first()?;
-    if found.iter().all(|(p, _)| folder(p) == folder(first)) {
-        return Some(first.clone());
-    }
-    let mut fresh = found.iter().filter(|(_, at)| now.duration_since(*at).map_or(true, |age| age < FRESH));
-    let one = fresh.next()?;
-    fresh.all(|(p, _)| folder(p) == folder(&one.0)).then(|| one.0.clone())
+    let is_fresh = |at: SystemTime| now.duration_since(at).map_or(true, |age| age < FRESH);
+    let newest = found.iter().max_by_key(|(_, at)| *at)?;
+    let one_folder = found.iter().all(|(p, _)| folder(p) == folder(&newest.0));
+    let chosen = one_folder || found.iter().filter(|(_, at)| is_fresh(*at)).all(|(p, _)| folder(p) == folder(&newest.0)) && is_fresh(newest.1);
+    chosen.then(|| Found { path: newest.0.clone(), written: newest.1, fresh: is_fresh(newest.1) })
 }
 
 #[cfg(test)]
@@ -81,11 +87,13 @@ mod tests {
         let now = SystemTime::now();
         let old = now - Duration::from_secs(3600);
         let at = |p: &str, t| (PathBuf::from(p), t);
-        assert_eq!(pick(&[], now), None);
-        assert_eq!(pick(&[at(r"C:\a\x.skp", old)], now), Some(PathBuf::from(r"C:\a\x.skp")));
-        assert_eq!(pick(&[at(r"C:\a\x.skp", old), at(r"C:\b\x.skp", now)], now), Some(PathBuf::from(r"C:\b\x.skp")));
-        assert_eq!(pick(&[at(r"C:\a\x.skp", old), at(r"C:\b\x.skp", old)], now), None);
-        assert_eq!(pick(&[at(r"C:\a\x.skp", now), at(r"C:\b\x.skp", now)], now), None);
+        let got = |list: &[(PathBuf, SystemTime)]| pick(list, now).map(|f| (f.path.to_string_lossy().into_owned(), f.fresh));
+        assert_eq!(got(&[]), None);
+        // one old shortcut names a path, but not surely the file in front
+        assert_eq!(got(&[at(r"C:\a\x.skp", old)]), Some((r"C:\a\x.skp".into(), false)));
+        assert_eq!(got(&[at(r"C:\a\x.skp", old), at(r"C:\b\x.skp", now)]), Some((r"C:\b\x.skp".into(), true)));
+        assert_eq!(got(&[at(r"C:\a\x.skp", old), at(r"C:\b\x.skp", old)]), None);
+        assert_eq!(got(&[at(r"C:\a\x.skp", now), at(r"C:\b\x.skp", now)]), None);
     }
 
     #[test]

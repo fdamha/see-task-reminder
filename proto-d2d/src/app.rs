@@ -87,7 +87,8 @@ impl App {
 
     /// Something for the card: a deadline, or notes on the file in front.
     fn has_card(&self) -> bool {
-        !self.data.reminder.is_empty() || self.data.file.as_ref().is_some_and(|f| !f.notes.is_empty())
+        // notes that were answered stop taking the notch over: only the panel lists them
+        !self.data.reminder.is_empty() || self.data.file.as_ref().is_some_and(|f| f.glow != Glow::Off)
     }
 
     /// The closed card changed under the pointer: a press on the old one is not a click on the new.
@@ -97,11 +98,23 @@ impl App {
         }
     }
 
+    /// The last app window and its title, while somebody can be looking at it.
+    fn front_window(&self) -> Option<(isize, String)> {
+        (self.loaded && self.gate.here()).then(system::last_app_title).flatten()
+    }
+
+    /// Where the file in front lives. Reads the disk, so only the two second timer asks.
+    fn find_folder(&mut self) {
+        if let Some((win, title)) = self.front_window() {
+            self.files.resolve(win, &title, recent::find);
+        }
+    }
+
     /// Look at the file in front again and light the notch for it.
     fn poll_file(&mut self) {
         let now = chrono::Local::now().naive_local();
-        let title = (self.loaded && self.gate.here()).then(system::last_app_title).flatten();
-        let view = title.and_then(|t| self.files.look(&self.data.cache, &t, now, self.data.settings.relight, recent::find));
+        let front = self.front_window();
+        let view = front.and_then(|(win, t)| self.files.look(&self.data.cache, win, &t, now, self.data.settings.relight));
         if view != self.data.file {
             let had = self.has_card();
             self.data.file = view;
@@ -316,6 +329,7 @@ impl App {
                     // the editor opens before the next update(): drop the open panel's size now
                     (self.data.panel_h, self.data.panel_y) = (self.data.win_h, 0.0);
                     window::set_region(self.hwnd, &ui::capture_region(self.place.scale, self.data.notch_y, self.data.win_h));
+                    self.list.iter_mut().filter(|f| f.capture()).for_each(|f| f.dismiss());
                     let prefill = menu::paste(self.hwnd);
                     self.capture_prev = system::take_focus(self.hwnd);
                     action = self.list.iter_mut().filter(|f| f.capture()).find_map(|f| f.open_capture(&prefill, &self.data));
@@ -459,6 +473,7 @@ impl App {
             window::Event::FocusPoll => {
                 self.panel.behavior.set_fullscreen(system::fullscreen_busy());
                 self.poll_reminders();
+                self.find_folder();
                 self.poll_file();
             }
             window::Event::Breath => self.glow_step(),
