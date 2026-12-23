@@ -9,6 +9,7 @@ mod editor;
 mod features;
 mod filemem;
 mod fonts;
+mod gate;
 mod gfx;
 mod icons;
 mod menu;
@@ -361,8 +362,8 @@ fn set_due(data: &mut Shared, list: &mut [Box<dyn Feature>], project_id: String,
     data.set_due(&task_id, due.clone());
     // a time means nothing without a date
     if due.is_none() && data.cache.task_times.contains_key(&task_id) {
+        // only on screen for now: the worker drops the stored time once the date is saved
         data.set_time(&task_id, None);
-        let _ = tx.send(Cmd::SetTime { task_id: task_id.clone(), time: None });
     }
     data_changed(data, list);
     let _ = tx.send(Cmd::SetDue { project_id, task_id, due });
@@ -488,10 +489,7 @@ fn main() -> Result<()> {
         breathing: false,
         breath_from: std::time::Instant::now(),
         loaded: false,
-        away: false,
-        locked: false,
-        waiting: Some(std::time::Instant::now() + app::SETTLE_LIMIT),
-        wake_due: false,
+        gate: gate::Gate::starting(std::time::Instant::now()),
     };
 
     let mut msg = MSG::default();
@@ -535,6 +533,16 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{split_card_text, MAX_NOTES_CHARS, MAX_TITLE_CHARS};
+
+    #[test]
+    fn clearing_a_date_leaves_the_time_to_the_worker() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut data = crate::data::Shared::new(700.0);
+        data.cache.task_times.insert("t1".into(), "09:00".into());
+        super::set_due(&mut data, &mut [], "p".into(), "t1".into(), None, &tx);
+        assert!(!data.cache.task_times.contains_key("t1"));
+        assert!(rx.try_iter().all(|c| !matches!(c, crate::sync::Cmd::SetTime { .. })));
+    }
 
     #[test]
     fn split_card_title_and_notes() {

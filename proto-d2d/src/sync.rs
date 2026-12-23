@@ -262,13 +262,27 @@ fn worker_loop(
                 if !guard_old_app(&mut last_cache, &mut needs_login, &send) {
                     continue;
                 }
+                let cleared = due.is_none();
                 let patch = UpdateTaskPatch {
                     title: None,
                     notes: None,
                     due: Some(due),
                 };
-                let res = rt.block_on(google_api::update_task(project_id, task_id, patch));
+                let mut time_failed = false;
+                let res = rt.block_on(google_api::update_task(project_id, task_id.clone(), patch)).map(|mut wr| {
+                    // a time means nothing without a date, and goes only once the date is saved or queued
+                    if cleared {
+                        match storage::set_task_time(task_id, None) {
+                            Ok(c) => wr.cache = c,
+                            Err(_) => time_failed = true,
+                        }
+                    }
+                    wr
+                });
                 if !handle_write_result(res, &mut last_cache, &mut needs_login, &send) {
+                    return;
+                }
+                if time_failed && !send(last_cache.clone(), "Gagal simpan jam".into(), needs_login) {
                     return;
                 }
             }
@@ -340,8 +354,9 @@ fn worker_loop(
                             return;
                         }
                         // the time and the moment of creation only exist on this laptop
+                        let mut time_failed = false;
                         let timed = match (&parent_id, task.time) {
-                            (Some(pid), Some(time)) => storage::set_task_time(pid.clone(), Some(time)).ok(),
+                            (Some(pid), Some(time)) => storage::set_task_time(pid.clone(), Some(time)).map_err(|_| time_failed = true).ok(),
                             _ => None,
                         };
                         let filed = match (&parent_id, task.file) {
@@ -355,6 +370,9 @@ fn worker_loop(
                             if !send(last_cache.clone(), status, needs_login) {
                                 return;
                             }
+                        }
+                        if time_failed && !send(last_cache.clone(), "Gagal simpan jam".into(), needs_login) {
+                            return;
                         }
                         if let Some(pid) = parent_id.clone().filter(|_| task.starred) {
                             // newest star wins; the store keeps three
