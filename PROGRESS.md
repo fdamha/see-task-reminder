@@ -4,22 +4,23 @@ Keep this file short (status + next step). Move finished history to [`PROGRESS_A
 
 ## Current Status
 
-- **Rilis terbaru: v0.7.0** (native, 2026-12-22, PR #3): nama "See" + ikon baru, scope `calendar.readonly` dihapus, exe `See.exe`, installer `See_<versi>_x64-setup.exe`. `cargo test --release` lulus (core 88, native 85, 1 diabaikan).
+- **Rilis terbaru: v0.8.0** (2026-12-24, terbit; PR #4–#9): perbaikan kehilangan data, pengingat deadline di notch, Ingatan File. Tes: app 145 (1 diabaikan), core 109. Uji jalan dengan data palsu lolos. **Belum dicoba:** pasang/update dari v0.7.0, klik di kartu notch, SketchUp/PDF-XChange asli, kunci/tidur laptop, banyak monitor.
+- Rilis sebelumnya: v0.7.0 (native, 2026-12-22, PR #3): nama "See" + ikon baru, scope `calendar.readonly` dihapus, exe `See.exe`, installer `See_<versi>_x64-setup.exe`. `cargo test --release` lulus (core 88, native 85, 1 diabaikan).
 - **Fase aktif:** Phase 15 (native Direct2D), 15.1–15.7 dirilis; Fase 16 (nama + ikon) masuk v0.7.0. App Tauri berhenti di v0.5.0.
 - **Halaman beranda + privasi:** live di https://fdamha.github.io/see-task-reminder/ (branch `gh-pages`, desain ulang commit d9b8efc). Meta tag Search Console jangan dihapus. Sumber: `agent_analysis/2026-12-23_todoist-referensi/contoh.py` (`--publish`); `build.py` lama hanya untuk `privacy.html`. Sumber halaman belum di-commit.
 
 ## Next
 
-- [ ] Perbaikan hasil review 17.1+17.2 di branch `claude/fase17-review-fixes` (di atas `claude/notch-kantilever`): merge sesudah PR notch, menunggu "ya" pemilik.
-- [ ] **17.2 pengingat deadline: tampilan lama sudah di-merge (PR #5); bentuk baru (tab merah, kartu Kantilever, tombol ikon Kuncup Kontur) di branch `claude/notch-kantilever`, menunggu "ya" pemilik untuk merge.** Belum dirilis, nomor versi belum naik. Belum diuji: tahan-geser notch selagi ada pengingat, Esc/klik luar menutup kartu terkunci, animasi dengan mata (uji lewat tangkapan layar). Sesudah terpasang, user coba: tugas berjam "jam 14", arahkan ke tab merah, tombol Selesai/Nanti/Sudah tahu.
-- [ ] 17.3 Ingatan File (mulai dari uji gerbang judul jendela). Bentuk catatan file + "Tahan dan Geser" sudah dipilih (DEVELOPMENT.md Fase 17); kartu di `features/notch/card.rs` dan `peek.rs` bisa dipakai ulang. Mulai dari branch `claude/notch-kantilever` bila belum di-merge.
-- [ ] Sesudah v0.8.0 terpasang: user coba offline → buat, centang, Urungkan → tugas ada di See dan HP (17.1, PR #4).
-- [ ] User memperbarui laptop ke v0.7.0 dan cek ikon di taskbar (gelap dan terang).
+- [ ] User: perbarui ke v0.8.0 lalu coba: tugas berjam "jam 14" (arahkan ke notch merah: Selesai/Nanti/Sudah tahu); 📎 di SketchUp dan PDF-XChange, termasuk dua file bernama sama di folder berbeda; offline → buat, centang, Urungkan.
+- [ ] **Ingatkan user soal v0.8.1** (tautan berlapis: file mirip dan seluruh proyek).
+- [ ] Aplikasi ketiga untuk Ingatan File belum disebut dan belum diuji.
+- [ ] Uji sukses 2 minggu Ingatan File (DEVELOPMENT.md Fase 17).
 - [ ] Hapus teks Calendar di halaman `gh-pages` dan scope Calendar di Data Access Google Cloud.
 - [ ] Verifikasi branding Google: tugas terjadwal `see-verifikasi-dan-build` (2026-12-24 01:00).
 
 ## Keputusan agen (cek pemilik)
 
+- 2026-12-24: PR #6–#9 di-merge dan v0.8.0 diterbitkan tanpa uji pasang manual, berdasar target "sampai rilis" + "Terbitkan langsung". Temuan review langsung diperbaiki sebelum rilis.
 - 2026-12-24: pengingat yang tidak dijawab berhenti tampil di banner dan notch setelah hari titik terakhirnya (sehari sesudah tanggal tugas); tugasnya tetap ada.
 - 2026-12-24: memindahkan tugas yang centang/edit-nya masih antre tetap langsung dikirim, teks dan centang di laptop yang dipertahankan.
 - Dicatat, tidak dikerjakan (review Fase 17): app Tauri v0.5.0 menghapus jam bila dibuka; `step_time` ganda; `follow_new_ids` menebak dari judul.
