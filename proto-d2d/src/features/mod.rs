@@ -23,6 +23,7 @@ mod category;
 mod ctxmenu;
 mod datepicker;
 mod palette;
+mod filebox;
 mod focus;
 mod header;
 mod notch;
@@ -38,6 +39,7 @@ pub fn all() -> Vec<Box<dyn Feature>> {
     vec![
         Box::new(header::Header::default()),
         Box::new(reminder::Banner::default()),
+        Box::new(filebox::FileBox::default()),
         Box::new(focus::Focus::default()),
         Box::new(tabs::Tabs::default()),
         // quickadd before cards: it reserves the bottom row; toast after: it draws on top
@@ -140,6 +142,8 @@ pub enum Action {
     RemindLater,
     /// "Sudah tahu" for one task.
     RemindAck(String),
+    /// An answer to the notes of the file in front.
+    File(FileAnswer),
     /// Open the calendar for one task.
     PickDate { project_id: String, task_id: String, current: Option<String> },
     OpenPalette,
@@ -149,6 +153,16 @@ pub enum Action {
     CheckUpdate,
     /// Category popover: `None` = new category, else colour and delete for that project.
     CategoryMenu(Option<String>),
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum FileAnswer {
+    /// "Sudah tahu".
+    Ack,
+    /// "Nanti".
+    Later,
+    /// "Set waktu".
+    Until(chrono::NaiveDateTime),
 }
 
 /// An entry of the card menu.

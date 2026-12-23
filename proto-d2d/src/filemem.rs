@@ -127,17 +127,44 @@ struct Answer {
     seen: Vec<String>,
 }
 
+/// The longest a folder is looked for again after a title appears (the shortcut may come late).
+const FOLDER_TRIES: u8 = 5;
+
 #[derive(Default)]
 pub struct Memory {
     answers: BTreeMap<String, Answer>,
     path: Option<PathBuf>,
+    /// Folder of the title last looked at: (title, path, tries).
+    found: Option<(String, Option<PathBuf>, u8)>,
 }
 
 impl Memory {
     pub fn load() -> Self {
         let path = see_core::storage::app_data_dir().ok().map(|d| d.join("files.json"));
         let answers = path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Self { answers, path }
+        Self { answers, path, found: None }
+    }
+
+    /// `view` for a window title; `find` looks the folder up and is asked only while it is unknown.
+    pub fn look(
+        &mut self,
+        cache: &AppCache,
+        title: &str,
+        now: NaiveDateTime,
+        hourly: bool,
+        find: impl Fn(&str, &str) -> Option<PathBuf>,
+    ) -> Option<FileView> {
+        let (name, ext) = parse_title(title)?;
+        if self.found.as_ref().is_none_or(|f| f.0 != title) {
+            self.found = Some((title.to_owned(), None, 0));
+        }
+        let found = self.found.as_mut()?;
+        if found.1.is_none() && found.2 < FOLDER_TRIES {
+            found.1 = find(&name, ext);
+            found.2 += 1;
+        }
+        let path = found.1.clone();
+        self.view(cache, &name, path.as_deref(), now, hourly)
     }
 
     fn glow(&self, key: &str, notes: &[TaskItem], now: NaiveDateTime, hourly: bool) -> Glow {
@@ -209,6 +236,39 @@ impl Memory {
     }
 }
 
+/// Where "Tahan dan Geser" lands `steps` quarter hours from the start (1 = the first quarter at
+/// least 15 minutes away); past 23:45 it is tomorrow 09:00.
+pub fn dragged(now: NaiveDateTime, steps: u32) -> NaiveDateTime {
+    let soon = now + Duration::minutes(15);
+    let quarter = 15 * 60;
+    let secs = soon.and_utc().timestamp();
+    let first = soon + Duration::seconds((quarter - secs.rem_euclid(quarter)) % quarter);
+    today_or_tomorrow(now, first + Duration::minutes(15 * i64::from(steps.max(1) - 1)))
+}
+
+/// Double click: two hours on.
+pub fn in_two_hours(now: NaiveDateTime) -> NaiveDateTime {
+    today_or_tomorrow(now, now + Duration::minutes(120))
+}
+
+fn today_or_tomorrow(now: NaiveDateTime, at: NaiveDateTime) -> NaiveDateTime {
+    match now.date().succ_opt() {
+        Some(tomorrow) if at.date() > now.date() => tomorrow.and_hms_opt(9, 0, 0).unwrap_or(at),
+        _ => at,
+    }
+}
+
+/// "15.10", or "bsk 09.00".
+pub fn when_label(now: NaiveDateTime, at: NaiveDateTime) -> String {
+    let day = if at.date() > now.date() { "bsk " } else { "" };
+    format!("{day}{}", at.format("%H.%M"))
+}
+
+/// Strength of the breathing glow `t` seconds into it: 0.25..1.
+pub fn breath(t: f32) -> f32 {
+    0.625 - 0.375 * (t / BREATH_SEC * std::f32::consts::TAU).cos()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,6 +337,41 @@ mod tests {
         assert_eq!(v.glow, Glow::Breathe);
         let empty = Memory::default().view(&c, "Lain", None, dt("2026-12-24T10:00:00"), false).unwrap();
         assert!(empty.notes.is_empty() && empty.glow == Glow::Off);
+    }
+
+    #[test]
+    fn dragging_counts_quarter_hours_and_rolls_to_tomorrow() {
+        let at = |t: NaiveDateTime, now| when_label(now, t);
+        let now = dt("2026-12-24T14:10:00");
+        assert_eq!(at(dragged(now, 1), now), "14.30");
+        assert_eq!(at(dragged(now, 3), now), "15.00");
+        assert_eq!(at(in_two_hours(now), now), "16.10");
+        assert_eq!(at(dragged(now, 99), now), "bsk 09.00");
+        let late = dt("2026-12-24T23:00:00");
+        assert_eq!(at(in_two_hours(late), late), "bsk 09.00");
+        assert_eq!(at(dragged(dt("2026-12-24T14:15:00"), 1), now), "14.30");
+    }
+
+    #[test]
+    fn the_folder_is_looked_up_until_found() {
+        let c = cache(&[]);
+        let asked = std::cell::Cell::new(0);
+        let mut m = Memory::default();
+        let now = dt("2026-12-24T10:00:00");
+        let mut see = |title: &str, hit: bool| {
+            m.look(&c, title, now, false, |_, _| {
+                asked.set(asked.get() + 1);
+                hit.then(|| PathBuf::from(r"D:\Waduk Sari\Denah.skp"))
+            })
+        };
+        for _ in 0..9 {
+            assert_eq!(see("Denah - SketchUp 2026", false).unwrap().folder, None);
+        }
+        assert_eq!(asked.get(), 5);
+        assert!(see("Berita - Mozilla Firefox", true).is_none());
+        assert_eq!(see("RS TUV - SketchUp 2026", true).unwrap().folder.as_deref(), Some("Waduk Sari"));
+        see("RS TUV - SketchUp 2026", true);
+        assert_eq!(asked.get(), 6);
     }
 
     #[test]

@@ -20,6 +20,10 @@ pub(crate) struct App {
     pub faded: Option<(usize, usize)>,
     pub hover_since: Instant,
     pub settle: bool,
+    /// The reminder card over the closed notch.
+    pub peek: peek::Peek,
+    /// The window region is as wide as the card.
+    pub peek_wide: bool,
     pub dirty: bool,
     /// last text of the capture editor, to reopen it after a click on the bar
     pub capture_text: String,
@@ -50,6 +54,9 @@ pub(crate) struct App {
     pub notch_y: f64,
     pub settings: settings::Settings,
     pub reminder: reminder::Reminder,
+    pub files: filemem::Memory,
+    pub breathing: bool,
+    pub breath_from: Instant,
     /// The cache has arrived: before that, reminders would pass over an empty list.
     pub loaded: bool,
     /// Locked or asleep: reminders wait.
@@ -84,6 +91,93 @@ impl App {
 
     fn commit_pending(&mut self) {
         commit_pending(&mut self.pending, &mut self.data, self.hwnd, &self.tx);
+    }
+
+    /// Something for the card: a deadline, or notes on the file in front.
+    fn has_card(&self) -> bool {
+        !self.data.reminder.is_empty() || self.data.file.as_ref().is_some_and(|f| !f.notes.is_empty())
+    }
+
+    /// Look at the file in front again and light the notch for it.
+    fn poll_file(&mut self) {
+        let now = chrono::Local::now().naive_local();
+        let title = (self.loaded && !self.away && !self.locked).then(system::last_app_title).flatten();
+        let view = title.and_then(|t| self.files.look(&self.data.cache, &t, now, self.data.settings.relight, recent::find));
+        if view != self.data.file {
+            let had = self.has_card();
+            self.data.file = view;
+            if had != self.has_card() && !self.panel.is_open() && !self.data.capture && self.value <= 0.0 {
+                self.set_notch_region();
+            }
+            self.dirty = true;
+        }
+        self.glow_step();
+    }
+
+    /// Set the glow's strength now, and keep the timer only while it has to move.
+    fn glow_step(&mut self) {
+        let dim = self.panel.behavior.focus_active(Instant::now());
+        let glow = self.data.file.as_ref().map_or(Glow::Off, |f| f.glow);
+        let breathing = glow == Glow::Breathe
+            && !dim
+            && self.data.animate
+            && !self.panel.is_open()
+            && !self.data.capture
+            && system::idle_secs() < filemem::IDLE_PAUSE_SEC;
+        let strength = match glow {
+            Glow::Off => 0.0,
+            _ if dim => 0.0,
+            Glow::Breathe if breathing => filemem::breath(self.breath_from.elapsed().as_secs_f32()),
+            Glow::Breathe => 0.7,
+            Glow::Steady => 0.45,
+        };
+        if breathing != self.breathing {
+            self.breathing = breathing;
+            self.breath_from = Instant::now();
+            window::breath_timer(self.hwnd, breathing);
+        }
+        if (strength - self.data.glow).abs() > 0.005 {
+            self.data.glow = strength;
+            self.dirty = true;
+        }
+    }
+
+    fn answer_file(&mut self, answer: FileAnswer) {
+        let Some(view) = self.data.file.clone() else { return };
+        let now = chrono::Local::now().naive_local();
+        match answer {
+            FileAnswer::Ack => self.files.acknowledge(&view, now),
+            FileAnswer::Later => self.files.later(&view, now),
+            FileAnswer::Until(at) => self.files.until(&view, now, at),
+        }
+        // after "Set waktu" the card stays to say when
+        if !matches!(answer, FileAnswer::Until(_)) {
+            self.peek.close();
+        }
+        self.hover = None;
+        self.poll_file();
+        self.dirty = true;
+    }
+
+    /// The notch is showing a reminder or a file's notes: hover and click grow the card instead of the panel.
+    fn card_ready(&self) -> bool {
+        self.has_card() && !self.panel.is_open() && !self.data.capture && self.value <= 0.0
+    }
+
+    /// Window pixels on the tab, or on the card as far as it has grown.
+    fn over_card(&self, (x, y): (i32, i32)) -> bool {
+        let s = self.place.scale;
+        ui::on_card(x as f32 / s, y as f32 / s, self.data.notch_y, self.data.card)
+    }
+
+    /// The window region while the panel is closed.
+    fn set_notch_region(&self) {
+        let rects = if !self.has_card() {
+            ui::region_rects(false, self.place.scale, self.data.notch_y, 0.0)
+        } else {
+            ui::card_region(self.place.scale, self.data.notch_y, self.peek.wide())
+        };
+        window::set_region(self.hwnd, &rects);
     }
 
     fn rebuild_gfx(&mut self) -> Result<()> {
@@ -123,7 +217,7 @@ impl App {
             self.finish_edit(false, false);
             self.data.capture = false;
             self.hover = None;
-            window::set_region(self.hwnd, &ui::region_rects(false, self.place.scale, self.data.notch_y, 0.0));
+            self.set_notch_region();
             self.dirty = true;
         }
         // the bar has no open animation: it is fully there
@@ -342,6 +436,20 @@ impl App {
                     self.dirty = true;
                 }
             }
+            // not while the notch is held: that is the start of moving it
+            window::Event::Tick if self.card_ready() && self.grab.is_none() => {
+                let over = window::cursor_client(self.hwnd).is_some_and(|p| self.over_card(p));
+                // a drag from the card may leave it
+                let over = over || self.dragging.is_some();
+                self.peek.tick(Instant::now(), over);
+                // the closed window never has the keyboard: Esc and a click elsewhere are polled
+                if self.peek.pinned() && (window::escape_down() || (!over && window::left_down())) {
+                    self.peek.close();
+                }
+                if !over && self.peek.idle() {
+                    window::watch(self.hwnd, false);
+                }
+            }
             window::Event::Tick => {
                 if self.panel.behavior.peek_due(Instant::now()) {
                     self.panel.open(OpenReason::Peek, self.data.win_h, self.place.scale);
@@ -351,7 +459,9 @@ impl App {
             window::Event::FocusPoll => {
                 self.panel.behavior.set_fullscreen(system::fullscreen_busy());
                 self.poll_reminders();
+                self.poll_file();
             }
+            window::Event::Breath => self.glow_step(),
             window::Event::Power(power @ (system::Power::Pause | system::Power::Lock)) => {
                 match power {
                     system::Power::Lock => self.locked = true,
@@ -403,7 +513,9 @@ impl App {
             window::Event::Leave => {
                 if !self.panel.is_open() {
                     self.panel.behavior.leave_notch();
-                    window::watch(self.hwnd, false);
+                    if self.peek.idle() {
+                        window::watch(self.hwnd, false);
+                    }
                 }
                 self.pointer = None;
                 self.data.tooltip = false;
@@ -471,7 +583,7 @@ impl App {
             self.data.capture = false;
             self.capture_text.clear();
             self.hover = None;
-            window::set_region(self.hwnd, &ui::region_rects(false, self.place.scale, self.data.notch_y, 0.0));
+            self.set_notch_region();
             system::restore_focus(self.hwnd, self.capture_prev);
             self.dirty = true;
         }
@@ -523,17 +635,22 @@ impl App {
         let alerts = self.reminder.alerts(&self.data.cache);
         if alerts != self.data.reminder {
             self.data.reminder = alerts;
+            self.hover = None;
+            if !self.panel.is_open() && !self.data.capture && !self.panel.anim.is_running() {
+                self.set_notch_region();
+            }
             self.dirty = true;
         }
     }
 
     fn on_press(&mut self, x: i32, y: i32, shown: f32) {
+        let shown = if self.peek.open { 1.0 } else { shown };
         if !self.panel.is_open() && !self.data.capture && self.value <= 0.0 && ui::hit_notch(x, y, self.place.scale, self.data.notch_y) {
             self.grab = window::cursor_ratio().map(|(cy, _)| (Instant::now(), cy, false));
             self.panel.behavior.leave_notch();
         }
         self.pressed = None;
-        if self.panel.is_open() || self.data.capture {
+        if self.panel.is_open() || self.data.capture || self.peek.open {
             if let Some((hit, r)) = hit_at(&self.hits, (x, y), shown, self.place.scale) {
                 self.pressed = Some((hit, r));
                 let (px, py) = (x as f32 / self.place.scale, y as f32 / self.place.scale);
@@ -573,6 +690,15 @@ impl App {
         } else if self.grab.is_some_and(|g| g.2) {
             self.grab = None;
             let _ = self.tx.send(Cmd::SetNotchY(self.notch_y));
+        } else if self.card_ready() {
+            self.grab = None;
+            if let Some((hit, r)) = hit_at(&self.hits, (x, y), 1.0, self.place.scale).filter(|h| self.peek.open && pressed == Some(h.0)) {
+                action = self.list[hit.owner].click(hit, r, &self.data);
+                self.dirty = true;
+            } else if self.over_card((x, y)) {
+                self.peek.pin();
+                window::watch(self.hwnd, true);
+            }
         } else if !self.panel.is_open() {
             self.grab = None;
             if self.value <= 0.0 && ui::hit_notch(x, y, self.place.scale, self.data.notch_y) {
@@ -609,22 +735,26 @@ impl App {
             if let Some((cy, ratio)) = window::cursor_ratio() {
                 if moving || (since.elapsed() >= Duration::from_millis(400) && (cy - from).abs() > 3) {
                     self.grab = Some((since, from, true));
+                    self.peek.reset();
+                    self.data.card = 0.0;
                     self.notch_y = ratio;
                     self.place = window::placement(self.settings.zoom as f32 / 100.0, self.notch_y);
                     self.data.notch_y = self.place.notch_y;
                     window::place(self.hwnd, &self.place);
                     // near the ends the window stops and the notch moves inside it
-                    window::set_region(self.hwnd, &ui::region_rects(false, self.place.scale, self.data.notch_y, 0.0));
+                    self.set_notch_region();
                     self.dirty = true;
                 }
             }
         }
-        if self.grab.is_none() && self.data.settings.hover_open && !self.data.capture && !self.panel.is_open() && self.value <= 0.0 {
+        if self.grab.is_none() && self.card_ready() {
+            window::watch(self.hwnd, true);
+        } else if self.grab.is_none() && self.data.settings.hover_open && !self.data.capture && !self.panel.is_open() && self.value <= 0.0 {
             self.panel.behavior.hover_notch(Instant::now());
             window::watch(self.hwnd, true);
         }
         self.pointer = Some((x, y));
-        let now = hit_at(&self.hits, (x, y), if self.data.capture { 1.0 } else { self.value }, self.place.scale).map(|h| h.0);
+        let now = hit_at(&self.hits, (x, y), if self.data.capture || self.peek.open { 1.0 } else { self.value }, self.place.scale).map(|h| h.0);
         if now != self.hover {
             self.dirty = true;
             self.data.tooltip = false;
@@ -782,6 +912,10 @@ impl App {
                 // finished tasks only show under "Selesai"
                 let project = self.data.cache.tasks.iter().find(|t| t.id == id).map(|t| if t.completed { "completed".into() } else { t.project_id.clone() });
                 if let Some(project) = project {
+                    if !self.panel.is_open() {
+                        self.panel.open(OpenReason::Click, self.data.win_h, self.place.scale);
+                        self.dirty = true;
+                    }
                     if (self.data.active != "all" || project == "completed") && self.data.select_tab(&project) {
                         for f in &mut self.list {
                             f.tab_changed(&self.data);
@@ -939,7 +1073,9 @@ impl App {
                 let _ = self.tx.send(Cmd::SetTime { task_id, time });
                 self.dirty = true;
             }
+            Some(Action::File(answer)) => self.answer_file(answer),
             Some(Action::RemindLater) => {
+                self.peek.close();
                 self.reminder.later();
                 self.hover = None;
                 self.dirty = true;
@@ -1096,6 +1232,15 @@ impl App {
         // state the drawing depends on, whatever changed it
         if self.dirty {
             self.show_reminders();
+            self.poll_file();
+        }
+        if !self.card_ready() {
+            self.peek.reset();
+            (self.peek_wide, self.data.card) = (false, 0.0);
+        } else if self.peek.wide() != self.peek_wide {
+            self.peek_wide = self.peek.wide();
+            self.set_notch_region();
+            self.dirty = true;
         }
         let edited = self.editing.as_ref().and_then(|e| match &e.target {
             EditTarget::Title { task_id, .. } | EditTarget::Card { task_id, .. } => Some(task_id.clone()),
@@ -1129,7 +1274,7 @@ impl App {
                 self.height.reset(self.data.win_h);
                 (self.data.panel_h, self.data.panel_y) = (self.data.win_h, 0.0);
                 if !self.data.capture {
-                    window::set_region(self.hwnd, &ui::region_rects(false, self.place.scale, self.data.notch_y, 0.0));
+                    self.set_notch_region();
                 }
                 self.dirty = true;
             }
@@ -1152,13 +1297,14 @@ impl App {
     pub fn frame(&mut self, fading: bool) -> Result<bool> {
         // one more frame after a card animation ends, so it lands on the final spot
         let cards_moving = self.panel.is_open() && self.list.iter().any(|f| f.animating());
-        let animating = self.panel.anim.is_running() || cards_moving || self.settle || fading || self.height.running();
+        let animating = self.panel.anim.is_running() || cards_moving || self.settle || fading || self.height.running() || self.peek.moving();
         self.settle = cards_moving;
         if animating || self.dirty {
             let gfx = self.gfx.as_mut().expect("graphics chain");
             gfx.wait_frame();
             let (v, finished) = self.panel.anim.tick(Instant::now());
             self.value = v;
+            self.data.card = self.peek.step(Instant::now(), self.data.animate);
             let drawn = gfx.draw(|dc, dw| {
                 self.hits = ui::draw(dc, dw, &self.fonts, v, self.place.scale, &self.data, self.hover, &mut self.list)?;
                 Ok(())
@@ -1210,9 +1356,9 @@ impl App {
                 self.hover = now;
             }
             if finished && !self.panel.is_open() {
-                window::set_region(self.hwnd, &ui::region_rects(false, self.place.scale, self.data.notch_y, 0.0));
+                self.set_notch_region();
             }
-            if !self.panel.is_open() && !self.panel.anim.is_running() && !self.data.capture {
+            if !self.panel.is_open() && !self.panel.anim.is_running() && !self.data.capture && !self.peek.wide() {
                 paint::clear_cache();
                 icons::clear_cache();
                 self.gfx.as_mut().expect("graphics chain").trim();

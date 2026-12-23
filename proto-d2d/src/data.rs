@@ -66,6 +66,8 @@ pub struct Shared {
     pub changed: Vec<String>,
     /// Top of the notch inside the window (DIPs).
     pub notch_y: f32,
+    /// How far the reminder card has grown out of the closed notch (0..1).
+    pub card: f32,
     /// The quick-capture bar is up instead of the panel.
     pub capture: bool,
     /// Windows "Animation effects" is on (and not switched off in settings).
@@ -82,6 +84,8 @@ pub struct Shared {
     pub urgency: Urgency,
     /// The work file in front and its notes ("Ingatan File").
     pub file: Option<crate::filemem::FileView>,
+    /// Strength of that file's glow on the closed notch (0 = none).
+    pub glow: f32,
     /// Unanswered deadline reminders, shown in the notch and the panel.
     pub reminder: Vec<crate::reminder::Alert>,
     /// Text of the undo toast; `None` = no toast.
@@ -126,6 +130,7 @@ impl Shared {
             changed: Vec::new(),
             notch_y: (panel_h - crate::ui::NOTCH_H) * 0.5,
             capture: false,
+            card: 0.0,
             animate: true,
             settings: Settings::default(),
             theme_mode: "system".into(),
@@ -135,6 +140,7 @@ impl Shared {
             open_count: 0,
             urgency: Urgency::None,
             file: None,
+            glow: 0.0,
             reminder: Vec::new(),
             toast: None,
             source: AppCache::default(),

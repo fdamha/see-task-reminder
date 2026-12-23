@@ -62,6 +62,9 @@ const FOCUS_TIMER: usize = 2;
 const DELETE_TIMER: usize = 3;
 const TIP_TIMER: usize = 4;
 const EXPIRE_TIMER: usize = 5;
+const BREATH_TIMER: usize = 6;
+/// Frame step of the breathing glow: slow light needs no more.
+const BREATH_MS: u32 = 66;
 const TIP_DELAY_MS: u32 = 500;
 /// How long a delete / a check can be undone.
 pub const UNDO_DELETE_MS: u32 = 4000;
@@ -107,6 +110,8 @@ pub enum Event {
     TipDue,
     /// Something shown for a limited time ran out.
     Expired,
+    /// Next step of the breathing glow.
+    Breath,
     /// Watch timer while the panel is open (auto-hide).
     Tick,
     /// Horizontal wheel/touchpad; positive = right.
@@ -306,6 +311,18 @@ pub fn start_focus_poll(hwnd: HWND) {
     }
 }
 
+/// Start or stop the breathing glow.
+pub fn breath_timer(hwnd: HWND, on: bool) {
+    // SAFETY: hwnd is our window; timer id 6 is only used here.
+    unsafe {
+        if on {
+            SetTimer(Some(hwnd), BREATH_TIMER, BREATH_MS, None);
+        } else {
+            let _ = KillTimer(Some(hwnd), BREATH_TIMER);
+        }
+    }
+}
+
 /// (Re)start the undo countdown, or cancel it.
 pub fn undo_timer(hwnd: HWND, ms: Option<u32>) {
     // SAFETY: hwnd is our window; timer id 3 is only used here.
@@ -361,6 +378,22 @@ pub fn cursor_ratio() -> Option<(i32, f64)> {
         SystemParametersInfoW(SPI_GETWORKAREA, 0, Some((&mut work as *mut RECT).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)).ok()?;
     }
     Some((pt.y, ((pt.y - work.top) as f64 / (work.bottom - work.top).max(1) as f64).clamp(0.0, 1.0)))
+}
+
+/// The cursor in client pixels of `hwnd`.
+pub fn cursor_client(hwnd: HWND) -> Option<(i32, i32)> {
+    let mut pt = POINT::default();
+    // SAFETY: the out-pointer is valid.
+    unsafe {
+        GetCursorPos(&mut pt).ok()?;
+        let _ = ScreenToClient(hwnd, &mut pt);
+    }
+    Some((pt.x, pt.y))
+}
+
+pub fn escape_down() -> bool {
+    // SAFETY: plain key state query; 0x1B = VK_ESCAPE.
+    unsafe { GetAsyncKeyState(0x1B) < 0 }
 }
 
 pub fn left_down() -> bool {
@@ -464,6 +497,7 @@ unsafe extern "system" fn wndproc(
                 FOCUS_TIMER => Event::FocusPoll,
                 DELETE_TIMER => Event::DeleteDue,
                 TIP_TIMER => Event::TipDue,
+                BREATH_TIMER => Event::Breath,
                 EXPIRE_TIMER => {
                     // SAFETY: one-shot; hwnd is this window.
                     unsafe {

@@ -14,6 +14,7 @@ mod icons;
 mod menu;
 mod paint;
 mod parse;
+mod peek;
 mod recent;
 mod reminder;
 mod settings;
@@ -30,6 +31,8 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use app::App;
+use features::FileAnswer;
+use filemem::Glow;
 use behavior::{Behavior, ManualFocus, OpenReason};
 use data::{Shared, TaskChange};
 use see_core::models::CardLayout;
@@ -456,6 +459,8 @@ fn main() -> Result<()> {
         faded: None,
         hover_since: Instant::now(),
         settle: false,
+        peek: Default::default(),
+        peek_wide: false,
         dirty: true,
         capture_text: String::new(),
         capture_prev: HWND::default(),
@@ -479,6 +484,9 @@ fn main() -> Result<()> {
         notch_y,
         settings,
         reminder: reminder::Reminder::load(),
+        files: filemem::Memory::load(),
+        breathing: false,
+        breath_from: std::time::Instant::now(),
         loaded: false,
         away: false,
         locked: false,

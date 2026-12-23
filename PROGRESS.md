@@ -10,9 +10,8 @@ Keep this file short (status + next step). Move finished history to [`PROGRESS_A
 
 ## Next
 
-- [ ] **17.2 pengingat deadline: di-merge ke master (PR #5, 2026-12-24, tampilan lama).** Belum dirilis, nomor versi belum naik. Sesudah terpasang, user coba: tugas berjam lewat "jam 14", pengingat H-1/pagi, kunci layar lalu buka, "Nanti" dan "Sudah tahu".
-- [ ] Bentuk baru notch sudah dipilih pemilik lewat prototipe (2026-12-24, `agent_analysis/2026-12-23_bentuk-pengingat/`, keputusan di DEVELOPMENT.md Fase 17): belum dipasang ke aplikasi; pemilik memilih merge 17.2 dulu, pemasangan sesudahnya (waktunya belum ditentukan).
-- [ ] Sesudah 17.2 di-merge: 17.3 Ingatan File (mulai dari uji gerbang judul jendela).
+- [ ] **17.2 pengingat deadline: tampilan lama sudah di-merge (PR #5); bentuk baru (tab merah, kartu Kantilever, tombol ikon Kuncup Kontur) di branch `claude/notch-kantilever`, menunggu "ya" pemilik untuk merge.** Belum dirilis, nomor versi belum naik. Belum diuji: tahan-geser notch selagi ada pengingat, Esc/klik luar menutup kartu terkunci, animasi dengan mata (uji lewat tangkapan layar). Sesudah terpasang, user coba: tugas berjam "jam 14", arahkan ke tab merah, tombol Selesai/Nanti/Sudah tahu.
+- [ ] 17.3 Ingatan File (mulai dari uji gerbang judul jendela). Bentuk catatan file + "Tahan dan Geser" sudah dipilih (DEVELOPMENT.md Fase 17); kartu di `features/notch/card.rs` dan `peek.rs` bisa dipakai ulang. Mulai dari branch `claude/notch-kantilever` bila belum di-merge.
 - [ ] Sesudah v0.8.0 terpasang: user coba offline → buat, centang, Urungkan → tugas ada di See dan HP (17.1, PR #4).
 - [ ] User memperbarui laptop ke v0.7.0 dan cek ikon di taskbar (gelap dan terang).
 - [ ] Hapus teks Calendar di halaman `gh-pages` dan scope Calendar di Data Access Google Cloud.
@@ -36,6 +35,18 @@ Keep this file short (status + next step). Move finished history to [`PROGRESS_A
 ## Handoff Log
 
 Tambahkan entri pendek di atas; yang lama pindah ke arsip.
+
+- **2026-12-24 (eksekusi 17.3):** Ingatan File di app native (`filemem.rs`, `recent.rs`, `features/filebox`, `features/notch/file.rs`, tombol 📎 di ketik cepat dan Quick Capture). Tes lulus (app 127, 1 diabaikan; core 107). **Belum dicek di layar sama sekali**, belum dicoba dengan SketchUp/PDF-XChange asli, belum direview.
+
+## Keputusan agen (cek pemilik)
+
+- Folder dibaca dari pintasan `Recent` Windows (hanya dibaca, disimpan lokal). Beberapa folder bernama sama: pakai pintasan yang baru ditulis (< 2 menit); kalau tidak pasti, catatan semua kembaran tampil dengan nama proyek. Windows bisa hanya menyimpan satu pintasan per nama file, jadi folder bisa keliru untuk kembaran lama.
+- PDF di satu tingkat subfolder model (mis. coretan klien) ikut menempel ke modelnya; subfolder lain tidak.
+- Kata yang diabaikan selain versi: coretan, klien, client, markup, koreksi, komentar.
+- Napas berhenti setelah 60 detik tanpa mouse/keyboard, saat mode fokus, atau efek animasi mati.
+- Set waktu: "Tahan dan Geser" (6 px per 15 menit) atau dua kali klik; tanpa jalur keyboard dan tanpa batal lewat Esc.
+- Saat deadline aktif, baris catatan file ada di bagian bawah kartu (tinggi kartu tidak ditambah).
+- Tidak ada tombol lepas tautan: catatan hilang dari file saat dicentang atau dihapus. Menjawab hanya dari notch, bukan dari panel.
 
 - **2026-12-23 (eksekusi 17.2):** pengingat deadline di app native (`proto-d2d/src/reminder.rs`, banner di panel, notch, jam di ketik cepat/kalender/Pengaturan; jam disimpan lokal di `cache.json`, status pengingat di `reminders.json`). `cargo test --release` lulus (core 107, native 114, 1 diabaikan). Dicek visual dengan salinan uji berdata palsu: notch, banner, "Sudah tahu", Pengaturan, kalender. Belum dicek: notifikasi Windows saat diklik, sleep/kunci layar sungguhan, akun Google asli. Batas yang diketahui: "jam 2" dibaca 02.00; jam bisa hilang bila hapus gagal lalu dibuang atau tugas berulang.
 - **2026-12-23 (permintaan user):** mulai 17.2, maksimalkan agent paralel (satu penulis per file; yang berbagi file berurutan).
