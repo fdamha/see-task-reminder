@@ -373,6 +373,13 @@ src/
 * Sesudah di-snooze (atau ditanggapi) dan file masih di depan: notch **tetap menyala, tidak bernapas**. Bernapas hanya untuk yang belum ditanggapi.
 * Tautan **hanya ke file**, tidak ke aplikasi.
 
+**Target rilis v0.8.0 (grilling putaran 1, diputuskan user):**
+* Isi: perbaikan kehilangan data (Tahap 0) + pengingat deadline saat sedang bekerja + Ingatan File, dirilis bersama (tidak ada v0.7.1).
+* Gerbang: uji judul jendela 3 aplikasi utama dengan file asli. Bila aplikasi utama gagal, Ingatan File tidak dibangun.
+* Menempel ke file **tidak otomatis**: ada pilihan tempel atau tidak.
+* Tanggapan lewat **tombol**, sebanyak mungkin berupa ikon. (Mockup masih menghentikan napas saat notch diklik; belum diperbarui.)
+* Batas gagal Ingatan File, uji 2 minggu: berhasil bila minimal 3 kali mengingatkan hal yang memang lupa; dirombak bila salah file lebih dari 2 kali atau catatan file kurang dari 5.
+
 **Usulan, belum disetujui user:**
 * Satu mode, bukan dua: tautan file hanya keterangan tambahan pada tugas; satu sakelar "Ingatkan saat file dibuka".
 * Lapisan tautan: file ini (default, paling sempit) → semua file sejenis → seluruh proyek. File di luar daftar jenis kerja (mis. `.txt`) tidak memicu.
