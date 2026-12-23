@@ -1045,6 +1045,7 @@ const QUEUED_BEHIND: &str = "menunggu antrean";
 // Until a queued move flushes, the server still has the task (and its subtasks) in the old list,
 // so a direct write would 404 and be mistaken for "already gone".
 // Before a queued create is sent, the server does not know the task at all.
+// Behind any other queued op, a direct write would be overwritten when the queue flushes.
 fn waits_for_queue(dir: &Path, task_id: &str) -> Result<bool, String> {
     let cache = storage::load_cache_from_dir(dir)?;
     let parent_id = cache
@@ -1053,12 +1054,36 @@ fn waits_for_queue(dir: &Path, task_id: &str) -> Result<bool, String> {
         .find(|t| t.id == task_id)
         .and_then(|t| t.parent_id.as_deref());
     Ok(cache.offline_queue.iter().any(|op| match op {
-        OfflineOp::CreateTask { temp_id, .. } => temp_id == task_id,
         OfflineOp::MoveTask { task_id: moved, .. } => {
             moved == task_id || Some(moved.as_str()) == parent_id
         }
-        _ => false,
+        OfflineOp::CreateTask {
+            temp_id: queued, ..
+        }
+        | OfflineOp::CompleteTask {
+            task_id: queued, ..
+        }
+        | OfflineOp::UncompleteTask {
+            task_id: queued, ..
+        }
+        | OfflineOp::UpdateTask {
+            task_id: queued, ..
+        }
+        | OfflineOp::DeleteTask {
+            task_id: queued, ..
+        } => queued == task_id,
     }))
+}
+
+/// 429 and 5xx mean "try again later", so the write queues exactly as when offline.
+fn queue_if_busy(err: ApiError) -> ApiError {
+    match err {
+        ApiError::Api {
+            status: 429 | 500..=599,
+            message,
+        } => ApiError::Network(message),
+        other => other,
+    }
 }
 
 async fn complete_task_in_dir_with<F, Fut>(
@@ -1086,7 +1111,9 @@ where
     let remote = if waits_for_queue(dir, &task_id)? {
         Err(ApiError::Network(QUEUED_BEHIND.to_string()))
     } else {
-        complete_remote(project_id.clone(), task_id.clone()).await
+        complete_remote(project_id.clone(), task_id.clone())
+            .await
+            .map_err(queue_if_busy)
     };
     match remote {
         Ok(()) => {
@@ -1167,7 +1194,9 @@ where
     let remote = if waits_for_queue(dir, &task_id)? {
         Err(ApiError::Network(QUEUED_BEHIND.to_string()))
     } else {
-        uncomplete_remote(project_id.clone(), task_id.clone()).await
+        uncomplete_remote(project_id.clone(), task_id.clone())
+            .await
+            .map_err(queue_if_busy)
     };
     match remote {
         Ok(()) => {
@@ -1710,6 +1739,7 @@ where
             normalized_due.clone(),
         )
         .await
+        .map_err(queue_if_busy)
     };
     match remote {
         Ok(updated) => {
@@ -3100,6 +3130,323 @@ mod tests {
         let after = storage::load_cache_from_dir(&dir).expect("reload");
         assert!(after.offline_queue.is_empty());
         assert!(after.tasks[0].completed);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    const BUSY_STATUSES: [u16; 4] = [429, 500, 502, 503];
+
+    fn busy(status: u16) -> ApiError {
+        ApiError::Api {
+            status,
+            message: "Backend Error".to_string(),
+        }
+    }
+
+    fn uncomplete_op(task_id: &str) -> OfflineOp {
+        OfflineOp::UncompleteTask {
+            project_id: "list-1".to_string(),
+            task_id: task_id.to_string(),
+        }
+    }
+
+    fn title_op(task_id: &str, title: &str) -> OfflineOp {
+        OfflineOp::UpdateTask {
+            project_id: "list-1".to_string(),
+            task_id: task_id.to_string(),
+            title: Some(title.to_string()),
+            notes: None,
+            due: None,
+        }
+    }
+
+    #[test]
+    fn complete_is_queued_when_google_is_busy() {
+        for status in BUSY_STATUSES {
+            let dir = make_temp_dir("busy_complete");
+            let seed = AppCache {
+                tasks: vec![
+                    make_api_test_task("parent-1", "list-1", None),
+                    make_api_test_task("sub-1", "list-1", Some("parent-1")),
+                ],
+                ..AppCache::default()
+            };
+            storage::save_cache_to_dir(&dir, &seed).expect("save seed");
+
+            let res = block_on(complete_task_in_dir_with(
+                &dir,
+                "list-1".to_string(),
+                "sub-1".to_string(),
+                |_, _| async move { Err(busy(status)) },
+            ))
+            .unwrap_or_else(|e| panic!("HTTP {status} must queue the tick, got: {e}"));
+
+            assert!(res.queued_offline);
+            assert!(!res.cache.auth_expired);
+            assert!(res.cache.failed_ops.is_empty());
+            assert_eq!(res.cache.offline_queue, vec![complete_op("sub-1")]);
+            assert!(!res.cache.tasks[0].completed, "parent stays open");
+            assert!(res.cache.tasks[1].completed);
+            assert!(res.cache.tasks[1].completed_at.is_some());
+            assert_eq!(storage::load_cache_from_dir(&dir).expect("reload"), res.cache);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn uncomplete_is_queued_when_google_is_busy() {
+        for status in BUSY_STATUSES {
+            let dir = make_temp_dir("busy_uncomplete");
+            let mut task = make_api_test_task("remote-1", "list-1", None);
+            task.completed = true;
+            task.completed_at = Some("2026-12-23T00:00:00Z".to_string());
+            let seed = AppCache {
+                tasks: vec![task],
+                ..AppCache::default()
+            };
+            storage::save_cache_to_dir(&dir, &seed).expect("save seed");
+
+            let res = block_on(uncomplete_task_in_dir_with(
+                &dir,
+                "list-1".to_string(),
+                "remote-1".to_string(),
+                |_, _| async move { Err(busy(status)) },
+            ))
+            .unwrap_or_else(|e| panic!("HTTP {status} must queue the undo, got: {e}"));
+
+            assert!(res.queued_offline);
+            assert!(!res.cache.auth_expired);
+            assert!(res.cache.failed_ops.is_empty());
+            assert_eq!(res.cache.offline_queue, vec![uncomplete_op("remote-1")]);
+            assert!(!res.cache.tasks[0].completed);
+            assert_eq!(res.cache.tasks[0].completed_at, None);
+            assert_eq!(storage::load_cache_from_dir(&dir).expect("reload"), res.cache);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn edit_is_queued_when_google_is_busy() {
+        for status in BUSY_STATUSES {
+            let dir = make_temp_dir("busy_edit");
+            let mut task = make_api_test_task("remote-1", "list-1", None);
+            task.due_date = Some("2026-12-24".to_string());
+            let seed = AppCache {
+                tasks: vec![task],
+                ..AppCache::default()
+            };
+            storage::save_cache_to_dir(&dir, &seed).expect("save seed");
+
+            let res = block_on(update_task_in_dir_with(
+                &dir,
+                "list-1".to_string(),
+                "remote-1".to_string(),
+                UpdateTaskPatch {
+                    title: Some("Judul baru".to_string()),
+                    notes: Some("Catatan baru".to_string()),
+                    due: Some(None),
+                },
+                |_, _, _, _, _| async move { Err(busy(status)) },
+            ))
+            .unwrap_or_else(|e| panic!("HTTP {status} must queue the edit, got: {e}"));
+
+            assert!(res.queued_offline);
+            assert!(!res.cache.auth_expired);
+            assert!(res.cache.failed_ops.is_empty());
+            assert_eq!(
+                res.cache.offline_queue,
+                vec![OfflineOp::UpdateTask {
+                    project_id: "list-1".to_string(),
+                    task_id: "remote-1".to_string(),
+                    title: Some("Judul baru".to_string()),
+                    notes: Some("Catatan baru".to_string()),
+                    due: Some(None),
+                }]
+            );
+            assert_eq!(res.cache.tasks[0].title, "Judul baru");
+            assert_eq!(res.cache.tasks[0].notes.as_deref(), Some("Catatan baru"));
+            assert_eq!(res.cache.tasks[0].due_date, None);
+            assert_eq!(storage::load_cache_from_dir(&dir).expect("reload"), res.cache);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn undo_waits_behind_queued_tick_so_flush_cannot_tick_again() {
+        let dir = make_temp_dir("undo_behind_tick");
+        let mut task = make_api_test_task("remote-1", "list-1", None);
+        task.completed = true;
+        let seed = AppCache {
+            tasks: vec![task],
+            offline_queue: vec![complete_op("remote-1")],
+            ..AppCache::default()
+        };
+        storage::save_cache_to_dir(&dir, &seed).expect("save seed");
+
+        let mut remote_called = false;
+        let res = block_on(uncomplete_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            "remote-1".to_string(),
+            |_, _| {
+                remote_called = true;
+                async { Ok(()) }
+            },
+        ))
+        .expect("undo");
+        assert!(!remote_called, "undo must wait for the queued tick");
+        assert!(res.queued_offline);
+        assert_eq!(res.cache.offline_queue, vec![uncomplete_op("remote-1")]);
+
+        let mut executed = Vec::new();
+        block_on(flush_offline_queue_with(&dir, |op| {
+            executed.push(op);
+            async { Ok(None) }
+        }))
+        .expect("flush");
+        assert_eq!(executed, vec![uncomplete_op("remote-1")]);
+        let after = storage::load_cache_from_dir(&dir).expect("reload");
+        assert!(after.offline_queue.is_empty());
+        assert!(!after.tasks[0].completed);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn edit_and_tick_wait_behind_queued_edit_in_order() {
+        let dir = make_temp_dir("edit_behind_edit");
+        let mut task = make_api_test_task("remote-1", "list-1", None);
+        task.title = "Satu".to_string();
+        let seed = AppCache {
+            tasks: vec![task],
+            offline_queue: vec![title_op("remote-1", "Satu")],
+            ..AppCache::default()
+        };
+        storage::save_cache_to_dir(&dir, &seed).expect("save seed");
+
+        let mut remote_called = false;
+        let edited = block_on(update_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            "remote-1".to_string(),
+            UpdateTaskPatch {
+                title: Some("Dua".to_string()),
+                notes: None,
+                due: None,
+            },
+            |_, _, _, _, _| {
+                remote_called = true;
+                async { Ok(make_api_test_task("remote-1", "list-1", None)) }
+            },
+        ))
+        .expect("second edit");
+        assert!(!remote_called, "a newer edit must wait for the queued one");
+        assert!(edited.queued_offline);
+        assert_eq!(edited.cache.tasks[0].title, "Dua");
+
+        let mut tick_called = false;
+        let ticked = block_on(complete_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            "remote-1".to_string(),
+            |_, _| {
+                tick_called = true;
+                async { Ok(()) }
+            },
+        ))
+        .expect("tick");
+        assert!(!tick_called, "the tick must wait for the queued edits");
+        let expected = vec![
+            title_op("remote-1", "Satu"),
+            title_op("remote-1", "Dua"),
+            complete_op("remote-1"),
+        ];
+        assert_eq!(ticked.cache.offline_queue, expected);
+
+        let mut executed = Vec::new();
+        block_on(flush_offline_queue_with(&dir, |op| {
+            executed.push(op);
+            async { Ok(None) }
+        }))
+        .expect("flush");
+        assert_eq!(executed, expected);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn delete_replaces_queued_tick_instead_of_racing_it() {
+        let dir = make_temp_dir("delete_behind_tick");
+        let mut task = make_api_test_task("remote-1", "list-1", None);
+        task.completed = true;
+        let seed = AppCache {
+            tasks: vec![task],
+            offline_queue: vec![complete_op("remote-1")],
+            ..AppCache::default()
+        };
+        storage::save_cache_to_dir(&dir, &seed).expect("save seed");
+
+        let mut remote_called = false;
+        let res = block_on(delete_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            "remote-1".to_string(),
+            |_, _| {
+                remote_called = true;
+                async { Ok(()) }
+            },
+        ))
+        .expect("delete");
+        assert!(!remote_called);
+        assert!(res.queued_offline);
+        assert!(res.cache.tasks.is_empty());
+        assert_eq!(
+            res.cache.offline_queue,
+            vec![OfflineOp::DeleteTask {
+                project_id: "list-1".to_string(),
+                task_id: "remote-1".to_string(),
+            }]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Guard: passes before and after the fix.
+    #[test]
+    fn other_errors_and_other_tasks_do_not_use_the_queue() {
+        let dir = make_temp_dir("busy_guard");
+        let seed = AppCache {
+            tasks: vec![
+                make_api_test_task("remote-1", "list-1", None),
+                make_api_test_task("remote-2", "list-1", None),
+            ],
+            offline_queue: vec![title_op("remote-1", "Antre")],
+            ..AppCache::default()
+        };
+        storage::save_cache_to_dir(&dir, &seed).expect("save seed");
+
+        // 409 is not "busy": it still fails and changes nothing.
+        let err = block_on(complete_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            "remote-2".to_string(),
+            |_, _| async { Err(busy(409)) },
+        ))
+        .expect_err("409 must still fail");
+        assert!(err.starts_with("API_ERROR: HTTP 409"));
+        assert_eq!(storage::load_cache_from_dir(&dir).expect("reload"), seed);
+
+        // A queued op for remote-1 does not hold back remote-2.
+        let mut remote_called = false;
+        let res = block_on(complete_task_in_dir_with(
+            &dir,
+            "list-1".to_string(),
+            "remote-2".to_string(),
+            |_, _| {
+                remote_called = true;
+                async { Ok(()) }
+            },
+        ))
+        .expect("tick another task");
+        assert!(remote_called);
+        assert!(!res.queued_offline);
+        assert_eq!(res.cache.offline_queue, seed.offline_queue);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
