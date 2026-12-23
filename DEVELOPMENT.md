@@ -380,6 +380,12 @@ src/
 * Tanggapan lewat **tombol**, sebanyak mungkin berupa ikon. (Mockup masih menghentikan napas saat notch diklik; belum diperbarui.)
 * Batas gagal Ingatan File, uji 2 minggu: berhasil bila minimal 3 kali mengingatkan hal yang memang lupa; dirombak bila salah file lebih dari 2 kali atau catatan file kurang dari 5.
 
+**Grilling putaran 2 (diputuskan user):**
+* Deadline boleh punya jam, tidak wajib. Tanpa jam, pengingat memakai titik waktu: dibuat pagi → siang, dibuat siang → sore, dibuat sore → malam. Snooze melompat ke titik berikutnya.
+* Mulai H-1, sekali lagi pagi hari H; yang punya jam ditambah 1 jam sebelumnya.
+* Deadline dan catatan file bersamaan: deadline yang tampil (ikon jam + nama tugas), catatan file tetap di panel.
+* Bila uji nama file gagal, v0.8.0 tetap rilis. Urutan kerja: data → deadline → file.
+
 **Usulan, belum disetujui user:**
 * Satu mode, bukan dua: tautan file hanya keterangan tambahan pada tugas; satu sakelar "Ingatkan saat file dibuka".
 * Lapisan tautan: file ini (default, paling sempit) → semua file sejenis → seluruh proyek. File di luar daftar jenis kerja (mis. `.txt`) tidak memicu.
@@ -389,7 +395,7 @@ src/
 * Glow = warna proyek, warna angka = urgensi (seperti sekarang). Deadline dekat menang atas catatan file.
 * Ragu = diam.
 
-**Belum diputuskan:** apakah PDF berkedip sama kuat dengan model atau lebih pelan; arti "diam" bila warna proyek mirip warna urgensi; pengingat berjam (jam hanya tersimpan lokal, HP tidak ikut bunyi); cara menunjuk folder proyek.
+**Belum diputuskan:** apakah PDF berkedip sama kuat dengan model atau lebih pelan; arti "diam" bila warna proyek mirip warna urgensi; cara menunjuk folder proyek.
 
 **Belum diverifikasi (harus diuji di laptop):** judul jendela aplikasi kerja memuat nama file atau tidak; cara mendapat folder (judul penuh, daftar Recent Windows, atau user menunjuk); ganti file di jendela yang sama; aplikasi yang jalan sebagai Administrator.
 
