@@ -13,6 +13,7 @@ mod icons;
 mod menu;
 mod paint;
 mod parse;
+mod peek;
 mod reminder;
 mod settings;
 mod snooze;
@@ -454,6 +455,8 @@ fn main() -> Result<()> {
         faded: None,
         hover_since: Instant::now(),
         settle: false,
+        peek: Default::default(),
+        peek_wide: false,
         dirty: true,
         capture_text: String::new(),
         capture_prev: HWND::default(),

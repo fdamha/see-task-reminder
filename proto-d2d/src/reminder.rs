@@ -337,6 +337,8 @@ impl Reminder {
 
     /// Unanswered reminders, without tasks since ticked, deleted or moved to another date.
     pub fn alerts(&self, cache: &AppCache) -> Vec<Alert> {
+        // "Besok" means tomorrow from the last look at the clock, not from the delivery
+        let today = self.state.cursor.as_deref().and_then(parse_stamp).map(|c| c.date());
         let mut found = Vec::new();
         for task in &cache.tasks {
             let Some(delivery) = self.state.active.get(&task.id) else { continue };
@@ -345,7 +347,7 @@ impl Reminder {
             if when != delivery.when {
                 continue;
             }
-            let alert = Alert { task_id: task.id.clone(), title: task.title.clone(), label: label(day, time, at.date()) };
+            let alert = Alert { task_id: task.id.clone(), title: task.title.clone(), label: label(day, time, today.unwrap_or(at.date())) };
             found.push(((day, time, task.title.clone()), alert));
         }
         found.sort_by(|a, b| a.0.cmp(&b.0));
@@ -581,7 +583,8 @@ mod tests {
         r.tick(&c, dt("22 16:00"), Times::default());
         r.acknowledge(&c, "a");
         assert_eq!(run(&mut r, &c, "22 16:01", "24 10:00", Times::default()), ["23 13:00"]);
-        assert_eq!(r.alerts(&c)[0].label, "Jam 14.00");
+        // delivered yesterday, looked at today: the label follows today
+        assert_eq!(r.alerts(&c)[0].label, "Belum selesai");
         r.acknowledge(&c, "a");
         assert!(r.alerts(&c).is_empty());
     }

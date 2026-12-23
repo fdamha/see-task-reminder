@@ -66,6 +66,18 @@ pub fn region_rects(open: bool, scale: f32, panel_y: f32, panel_h: f32) -> Vec<R
     ]
 }
 
+/// The notch with a reminder on it: its glow needs room, and the card more.
+pub fn card_region(scale: f32, notch_y: f32, wide: bool) -> Vec<RECT> {
+    let left = if wide { 0.0 } else { WIN_W - NOTCH_W - PANEL_PAD };
+    vec![px_rect(left, (notch_y - PANEL_PAD).max(0.0), WIN_W, notch_y + NOTCH_H + PANEL_PAD, scale)]
+}
+
+/// Window DIPs inside the tab (`grow` 0) or the card as far as it has grown.
+pub fn on_card(x: f32, y: f32, notch_y: f32, grow: f32) -> bool {
+    let left = WIN_W - (NOTCH_W + (PANEL_W - NOTCH_W) * grow);
+    x >= left && x <= WIN_W && y >= notch_y && y <= notch_y + NOTCH_H
+}
+
 pub fn hit_notch(x: i32, y: i32, scale: f32, ny: f32) -> bool {
     if scale <= 0.0 {
         return false;

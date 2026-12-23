@@ -363,6 +363,22 @@ pub fn cursor_ratio() -> Option<(i32, f64)> {
     Some((pt.y, ((pt.y - work.top) as f64 / (work.bottom - work.top).max(1) as f64).clamp(0.0, 1.0)))
 }
 
+/// The cursor in client pixels of `hwnd`.
+pub fn cursor_client(hwnd: HWND) -> Option<(i32, i32)> {
+    let mut pt = POINT::default();
+    // SAFETY: the out-pointer is valid.
+    unsafe {
+        GetCursorPos(&mut pt).ok()?;
+        let _ = ScreenToClient(hwnd, &mut pt);
+    }
+    Some((pt.x, pt.y))
+}
+
+pub fn escape_down() -> bool {
+    // SAFETY: plain key state query; 0x1B = VK_ESCAPE.
+    unsafe { GetAsyncKeyState(0x1B) < 0 }
+}
+
 pub fn left_down() -> bool {
     // SAFETY: plain key state query.
     unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 }
