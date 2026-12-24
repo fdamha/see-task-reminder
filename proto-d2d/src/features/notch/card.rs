@@ -132,7 +132,7 @@ pub fn content(f: &mut Frame, data: &Shared, a: f32) -> Result<()> {
     draw_text(f.dc, &f.brush, &title, &first.title, rect_f(x0, top + 40.0, x1, top + 82.0), rgba(INK, a));
     let more = data.reminder.len() - 1;
     // one set of buttons at a time: the file's notes wait in one line
-    if let Some(view) = data.file.as_ref().filter(|v| !v.notes.is_empty()) {
+    if let Some(view) = data.noted() {
         let end = if more > 0 { x1 - 84.0 } else { x1 };
         super::file::row(f, data, view, [x0, top + 90.0, end, top + 108.0], a)?;
     }

@@ -1,7 +1,7 @@
 //! File memory: which file is in front, which notes belong to it, and how the notch should glow.
 //! The clock is passed in, so the rules are tested without waiting.
 
-use chrono::{Duration, NaiveDateTime};
+use chrono::{Duration, NaiveDate, NaiveDateTime};
 use see_core::models::{AppCache, TaskItem};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -20,6 +20,10 @@ const STEADY_MIN: i64 = 5;
 const LATER_MIN: i64 = 30;
 /// "Nyala lagi tiap jam".
 const RELIGHT_MIN: i64 = 60;
+/// A linked file opened from a window that does not name it keeps the notch this long.
+const RECENT_MIN: i64 = 10;
+/// Looks a file must be missing from to count as closed: titles flicker while apps work.
+const MISSES: u8 = 2;
 const STAMP: &str = "%Y-%m-%dT%H:%M:%S";
 
 /// Endings of the work files; any other dot belongs to the name.
@@ -272,8 +276,45 @@ struct Known {
     chosen: bool,
 }
 
+/// A window showing a file with open notes.
+struct Open {
+    win: isize,
+    /// Lowercase "name.ext".
+    file: String,
+    name: String,
+    notes: Vec<String>,
+    missed: u8,
+}
+
+/// These apps keep one file per window, so another file in the title means this one was closed.
+/// Elsewhere (PDF, CAD, images) it may only be another tab.
+fn one_file_per_window(title: &str) -> bool {
+    title.rsplit_once(" - ").is_some_and(|(_, app)| app.starts_with("SketchUp") || ["Excel", "PowerPoint", "Word"].contains(&app))
+}
+
+/// What all open windows and the Recent list last showed.
+#[derive(Default)]
+struct Watch {
+    open: Vec<Open>,
+    /// Name and note ids of files just closed, waiting to be told.
+    closed: Vec<(String, Vec<String>)>,
+    /// Note id to the day it was told: once is enough.
+    told: BTreeMap<String, NaiveDate>,
+    /// A linked file opened lately that no window title names.
+    recent: Option<(PathBuf, NaiveDateTime)>,
+    /// Write time of the newest Recent shortcut already seen.
+    mark: Option<SystemTime>,
+}
+
+fn titled(path: &Path) -> Option<Titled> {
+    let file = path.to_str()?.rsplit('\\').next()?;
+    let (stem, ext) = split_ext(file);
+    Some(Titled { name: stem.to_owned(), ext: ext?, shown: true, path: Some(path.to_path_buf()), browser: false })
+}
+
 #[derive(Default)]
 pub struct Memory {
+    watch: Watch,
     answers: BTreeMap<String, Answer>,
     path: Option<PathBuf>,
     /// Where the file of each window lives.
@@ -386,6 +427,111 @@ impl Memory {
             view.choices = self.asks.get(&slot).cloned().unwrap_or_default();
         }
         Some(view)
+    }
+
+    /// Linked files open in any of `windows` (every window, minimised too), and note which were closed.
+    pub fn sweep(&mut self, cache: &AppCache, windows: &[(isize, String)], now: NaiveDateTime, hourly: bool) -> Vec<FileView> {
+        let mut views: Vec<FileView> = Vec::new();
+        let mut open: Vec<Open> = Vec::new();
+        let mut named: Vec<String> = Vec::new();
+        for (win, title) in windows {
+            // a browser tab comes and goes with every click: not a work file being open
+            if parse_title(title).is_some_and(|t| t.browser) {
+                continue;
+            }
+            named.extend(parse_title(title).map(|t| format!("{}.{}", t.name, t.ext)));
+            let shown = self.look(cache, *win, title, now, hourly).filter(|v| !v.notes.is_empty());
+            let Some(view) = shown else { continue };
+            let Some(t) = parse_title(if passing(title) { self.titles.get(win).map_or(title, String::as_str) } else { title }) else { continue };
+            let notes = view.notes.iter().map(|n| n.id.clone()).collect();
+            open.push(Open { win: *win, file: format!("{}.{}", t.name, t.ext).to_lowercase(), name: view.name.clone(), notes, missed: 0 });
+            if views.iter().all(|v| v.id != view.id) {
+                views.push(view);
+            }
+        }
+        for mut old in std::mem::take(&mut self.watch.open) {
+            if open.iter().any(|o| o.file == old.file) {
+                continue;
+            }
+            let held = windows.iter().find(|(w, _)| *w == old.win).is_some_and(|(_, title)| {
+                passing(title) || parse_title(title).is_some_and(|t| format!("{}.{}", t.name, t.ext).to_lowercase() == old.file || !one_file_per_window(title))
+            });
+            old.missed = if held { 0 } else { old.missed + 1 };
+            if old.missed < MISSES {
+                open.push(old);
+            } else {
+                self.watch.closed.push((old.name, old.notes));
+            }
+        }
+        self.watch.open = open;
+        // once a title names it, the usual recognition has it
+        if let Some((path, _)) = &self.watch.recent {
+            if titled(path).is_some_and(|r| named.iter().any(|n| alike(n, &format!("{}.{}", r.name, r.ext)))) {
+                self.watch.recent = None;
+            }
+        }
+        views
+    }
+
+    /// What to say about files closed with notes still open; each note is told once a day.
+    pub fn take_closed(&mut self, cache: &AppCache, today: NaiveDate) -> Option<String> {
+        self.watch.told.retain(|_, day| *day == today);
+        let mut said = Vec::new();
+        for (name, ids) in std::mem::take(&mut self.watch.closed) {
+            // still open elsewhere, ticked or unlinked since: nothing to say
+            let due: Vec<&TaskItem> = cache
+                .tasks
+                .iter()
+                .filter(|t| !t.completed && ids.contains(&t.id) && cache.task_files.contains_key(&t.id))
+                .filter(|t| !self.watch.told.contains_key(&t.id) && !self.watch.open.iter().any(|o| o.notes.contains(&t.id)))
+                .collect();
+            let Some(first) = due.first() else { continue };
+            let more = if due.len() > 1 { format!(" (+{} lagi)", due.len() - 1) } else { String::new() };
+            said.push(format!("{name} ditutup, belum beres: {}{more}", first.title));
+            self.watch.told.extend(due.iter().map(|t| (t.id.clone(), today)));
+        }
+        (!said.is_empty()).then(|| said.join("\n"))
+    }
+
+    pub fn recent_mark(&mut self) -> &mut Option<SystemTime> {
+        &mut self.watch.mark
+    }
+
+    /// Files Windows just recorded as opened; the last one with notes is kept.
+    pub fn opened(&mut self, cache: &AppCache, paths: &[PathBuf], now: NaiveDateTime) {
+        for path in paths {
+            let noted = titled(path).and_then(|t| self.view(cache, &t, Some(path), true, now, false)).is_some_and(|v| !v.notes.is_empty());
+            if noted {
+                self.watch.recent = Some((path.clone(), now));
+            }
+        }
+    }
+
+    /// The linked file opened lately from a window that does not name it.
+    pub fn recent_view(&self, cache: &AppCache, now: NaiveDateTime, hourly: bool) -> Option<FileView> {
+        let (path, _) = self.watch.recent.as_ref().filter(|(_, at)| now >= *at && now - *at < Duration::minutes(RECENT_MIN))?;
+        self.view(cache, &titled(path)?, Some(path), true, now, hourly).filter(|v| !v.notes.is_empty())
+    }
+
+    /// Notes linked to the app in front (`key` as made by `system.rs` for the link).
+    pub fn app_view(&self, cache: &AppCache, key: &str, now: NaiveDateTime, hourly: bool) -> Option<FileView> {
+        let mut name = None;
+        let notes: Vec<TaskItem> = cache
+            .tasks
+            .iter()
+            .filter(|t| !t.completed)
+            .filter(|t| {
+                let link = cache.task_apps.get(&t.id).filter(|a| a.key == key);
+                name = name.take().or_else(|| link.map(|a| a.name.clone()));
+                link.is_some()
+            })
+            .cloned()
+            .collect();
+        let name = name?;
+        let glows: Vec<Glow> = notes.iter().map(|n| self.glow(cache, n, now, hourly)).collect();
+        let glow = [Glow::Breathe, Glow::Steady].into_iter().find(|g| glows.contains(g)).unwrap_or(Glow::Off);
+        let from = vec![None; notes.len()];
+        Some(FileView { id: key.to_owned(), name, folder: None, notes, from, glow, choices: Vec::new() })
     }
 
     fn glow(&self, cache: &AppCache, note: &TaskItem, now: NaiveDateTime, hourly: bool) -> Glow {
@@ -951,6 +1097,105 @@ mod tests {
         assert_eq!(read("Dr.ai Clinic.xlsx - Excel").as_deref(), Some("Dr.ai Clinic.xlsx"));
         assert_eq!(read("poster.psd @ 50% (logo.png, RGB/8) *").as_deref(), Some("poster.psd"));
         assert_eq!(read(r"CorelDRAW 2024 - D:\Proyek\Export.pdf (2026)\logo.cdr").as_deref(), Some("logo.cdr"));
+    }
+
+    const SHEET: &str = "Anggaran.xlsx - Excel";
+
+    fn sweep(m: &mut Memory, c: &AppCache, windows: &[(isize, &str)]) -> Vec<String> {
+        let windows: Vec<(isize, String)> = windows.iter().map(|(w, t)| (*w, (*t).to_owned())).collect();
+        m.sweep(c, &windows, dt("2026-12-24T10:00:00"), false).into_iter().map(|v| v.name).collect()
+    }
+
+    fn told(m: &mut Memory, c: &AppCache) -> Option<String> {
+        m.take_closed(c, dt("2026-12-24T10:00:00").date())
+    }
+
+    #[test]
+    fn closing_tells_once_and_minimising_is_not_closing() {
+        let c = cache(&[("a", "Anggaran.xlsx", false), ("b", "Anggaran.xlsx", false)]);
+        let mut m = Memory::default();
+        // a minimised window is still enumerated with its title
+        assert_eq!(sweep(&mut m, &c, &[(1, SHEET), (2, "Berkas")]), ["Anggaran"]);
+        for _ in 0..3 {
+            assert_eq!(sweep(&mut m, &c, &[(1, SHEET)]), ["Anggaran"]);
+            assert_eq!(told(&mut m, &c), None);
+        }
+        sweep(&mut m, &c, &[]);
+        assert_eq!(told(&mut m, &c), None);
+        sweep(&mut m, &c, &[]);
+        assert_eq!(told(&mut m, &c).as_deref(), Some("Anggaran ditutup, belum beres: a (+1 lagi)"));
+        // opened and closed again the same day: silent
+        for windows in [&[(3, SHEET)][..], &[], &[], &[]] {
+            sweep(&mut m, &c, windows);
+            assert_eq!(told(&mut m, &c), None);
+        }
+    }
+
+    #[test]
+    fn a_tab_switch_or_a_twin_window_is_not_closing() {
+        let c = cache(&[("a", "denah blok.pdf", false), ("x", "Anggaran.xlsx", false)]);
+        let pdf = "denah blok - PDF-XChange Editor";
+        let mut m = Memory::default();
+        sweep(&mut m, &c, &[(1, pdf), (2, SHEET), (3, SHEET)]);
+        for _ in 0..3 {
+            sweep(&mut m, &c, &[(1, "lain - PDF-XChange Editor"), (3, SHEET)]);
+        }
+        assert_eq!(told(&mut m, &c), None);
+        // a workbook replaced in its own window is closed
+        for _ in 0..2 {
+            sweep(&mut m, &c, &[(1, pdf), (3, "Lain.xlsx - Excel")]);
+        }
+        assert_eq!(told(&mut m, &c).as_deref(), Some("Anggaran ditutup, belum beres: x"));
+        for _ in 0..2 {
+            sweep(&mut m, &c, &[(1, "PDF-XChange Editor")]);
+        }
+        assert_eq!(told(&mut m, &c).as_deref(), Some("denah blok ditutup, belum beres: a"));
+    }
+
+    #[test]
+    fn a_ticked_note_is_not_told() {
+        let mut c = cache(&[("a", "Anggaran.xlsx", false)]);
+        let mut m = Memory::default();
+        sweep(&mut m, &c, &[(1, SHEET)]);
+        sweep(&mut m, &c, &[]);
+        c.tasks[0].completed = true;
+        sweep(&mut m, &c, &[]);
+        assert_eq!(told(&mut m, &c), None);
+    }
+
+    #[test]
+    fn a_recent_file_lights_until_a_title_names_it() {
+        let c = cache(&[("a", r"D:\RS TUV\denah.psd", false)]);
+        let t0 = dt("2026-12-24T10:00:00");
+        let mut m = Memory::default();
+        m.opened(&c, &[r"D:\Lain\poster.psd".into(), r"D:\RS TUV".into()], t0);
+        assert!(m.recent_view(&c, t0, false).is_none());
+        // a common name is proven by having just been opened
+        m.opened(&c, &[r"D:\RS TUV\denah.psd".into()], t0);
+        let v = m.recent_view(&c, t0, false).unwrap();
+        assert_eq!((ids(&v), v.glow), (vec!["a"], Glow::Breathe));
+        assert!(m.recent_view(&c, t0 + Duration::minutes(RECENT_MIN), false).is_none());
+        sweep(&mut m, &c, &[(1, "Adobe Photoshop 2025")]);
+        assert!(m.recent_view(&c, t0, false).is_some());
+        sweep(&mut m, &c, &[(1, "denah.psd @ 50% (RGB/8)")]);
+        assert!(m.recent_view(&c, t0, false).is_none());
+    }
+
+    #[test]
+    fn a_linked_app_shows_its_notes_and_answers_like_a_file() {
+        let mut c = cache(&[]);
+        c.tasks = vec![note("a", false), note("b", true), note("c", false)];
+        for (id, key) in [("a", "whatsapp.root.exe"), ("b", "whatsapp.root.exe"), ("c", "excel.exe")] {
+            c.task_apps.insert(id.into(), see_core::models::AppLink { key: key.into(), name: "WhatsApp".into() });
+        }
+        let t0 = dt("2026-12-24T10:00:00");
+        let mut m = Memory::default();
+        let v = m.app_view(&c, "whatsapp.root.exe", t0, false).unwrap();
+        assert_eq!((v.name.as_str(), ids(&v), v.glow), ("WhatsApp", vec!["a"], Glow::Breathe));
+        assert!(m.app_view(&c, "notepad.exe", t0, false).is_none());
+        m.later(&v, t0);
+        let at = |min| m.app_view(&c, "whatsapp.root.exe", t0 + Duration::minutes(min), false).unwrap().glow;
+        assert_eq!((at(1), at(10), at(31)), (Glow::Steady, Glow::Off, Glow::Breathe));
     }
 
     #[test]

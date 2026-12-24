@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 
 use see_core::models::AppLink;
 use windows::core::{w, HSTRING, PCWSTR, PWSTR};
+use windows::core::BOOL;
 use windows::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, POINT, PROPERTYKEY, WPARAM,
 };
@@ -30,7 +31,7 @@ use windows::Win32::UI::Shell::{
     FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, FindWindowW, GetAncestor, GetClassNameW, GetCursorPos,
+    AllowSetForegroundWindow, EnumWindows, IsWindowVisible, EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, FindWindowW, GetAncestor, GetClassNameW, GetCursorPos,
     GetForegroundWindow, GetWindowThreadProcessId, IsWindow, PostMessageW, SetForegroundWindow,
     SystemParametersInfoW, WindowFromPoint, GetWindowTextW, IsIconic, GA_ROOT, GA_ROOTOWNER, SPI_GETCLIENTAREAANIMATION,
     SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
@@ -103,14 +104,53 @@ fn last_app_window() -> Option<HWND> {
 /// Title of the last app window; `None` when it is gone or minimised.
 pub fn last_app_title() -> Option<(isize, String)> {
     let hwnd = last_app_window()?;
+    Some((hwnd.0 as isize, window_title(hwnd)))
+}
+
+fn window_title(hwnd: HWND) -> String {
     let mut buf = [0u16; 512];
     // SAFETY: buf is a writable UTF-16 slice. Windows reads another process's caption without messaging it.
     let len = unsafe { GetWindowTextW(hwnd, &mut buf) };
-    Some((hwnd.0 as isize, String::from_utf16_lossy(&buf[..len.max(0) as usize])))
+    String::from_utf16_lossy(&buf[..len.max(0) as usize])
+}
+
+unsafe extern "system" fn on_window(hwnd: HWND, out: LPARAM) -> BOOL {
+    // SAFETY: `out` is the list `open_windows` passed in, alive for the whole enumeration.
+    let list = unsafe { &mut *(out.0 as *mut Vec<(isize, String)>) };
+    // SAFETY: hwnd comes from the enumeration. A minimised window still counts as visible.
+    if unsafe { IsWindowVisible(hwnd) }.as_bool() {
+        let title = window_title(hwnd);
+        if !title.is_empty() {
+            list.push((hwnd.0 as isize, title));
+        }
+    }
+    BOOL(1)
+}
+
+/// Every window on the taskbar or off it that has a title, minimised ones included.
+pub fn open_windows() -> Vec<(isize, String)> {
+    let mut list: Vec<(isize, String)> = Vec::new();
+    // SAFETY: the callback only runs during this call, while `list` is alive.
+    let _ = unsafe { EnumWindows(Some(on_window), LPARAM(&mut list as *mut _ as isize)) };
+    list
+}
+
+/// The last app's link key, without the slower name lookup.
+pub fn last_app_key() -> Option<String> {
+    last_app_identity().map(|(key, ..)| key)
 }
 
 /// The last app as a link target; `None` for the shell, ourselves and shared host processes.
 pub fn last_app_link() -> Option<AppLink> {
+    let (key, aumid, exe) = last_app_identity()?;
+    let listed = (!aumid.is_empty()).then(|| shell_string(&format!("shell:AppsFolder\\{aumid}"), &PKEY_ItemNameDisplay)).flatten();
+    let found = listed.or_else(|| shell_string(&exe, &PKEY_FileDescription));
+    let name = app_name(found, &key, &exe);
+    Some(AppLink { key, name })
+}
+
+/// (link key, AppUserModelID, exe path) of the last app.
+fn last_app_identity() -> Option<(String, String, String)> {
     let hwnd = last_app_window()?;
     if is_shell(hwnd, &["Progman", "WorkerW", "TaskListThumbnailWnd"]) {
         return None;
@@ -133,10 +173,7 @@ pub fn last_app_link() -> Option<AppLink> {
             .unwrap_or_default()
     };
     let key = app_key(&aumid, &exe, &class_name(hwnd))?;
-    let listed = (!aumid.is_empty()).then(|| shell_string(&format!("shell:AppsFolder\\{aumid}"), &PKEY_ItemNameDisplay)).flatten();
-    let found = listed.or_else(|| shell_string(&exe, &PKEY_FileDescription));
-    let name = app_name(found, &key, &exe);
-    Some(AppLink { key, name })
+    Some((key, aumid, exe))
 }
 
 fn process_path(pid: u32) -> Option<String> {

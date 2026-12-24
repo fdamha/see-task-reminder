@@ -88,7 +88,7 @@ impl App {
     /// Something for the card: a deadline, or notes on the file in front.
     fn has_card(&self) -> bool {
         // notes that were answered stop taking the notch over: only the panel lists them
-        !self.data.reminder.is_empty() || self.data.file.as_ref().is_some_and(|f| f.glow != Glow::Off)
+        !self.data.reminder.is_empty() || self.data.noted().is_some_and(|f| f.glow != Glow::Off)
     }
 
     /// The closed card changed under the pointer: a press on the old one is not a click on the new.
@@ -108,16 +108,48 @@ impl App {
         if let Some((win, title)) = self.front_window() {
             self.files.resolve(win, &title, recent::find);
         }
+        self.watch_windows();
+    }
+
+    /// Every open window and the Recent list: what is still open, what was closed, what was just opened.
+    fn watch_windows(&mut self) {
+        // nothing linked to a file: nothing to look for
+        if !self.loaded || !self.gate.here() || self.data.cache.task_files.is_empty() {
+            self.data.open.clear();
+            return;
+        }
+        let now = chrono::Local::now().naive_local();
+        let opened = recent::opened(self.files.recent_mark());
+        self.files.opened(&self.data.cache, &opened, now);
+        let open = self.files.sweep(&self.data.cache, &system::open_windows(), now, self.data.settings.relight);
+        if open != self.data.open {
+            self.data.open = open;
+            self.dirty = true;
+        }
+        // focus mode: it waits
+        if !self.panel.behavior.focus_active(Instant::now()) {
+            if let Some((text, tray)) = self.files.take_closed(&self.data.cache, now.date()).zip(self.tray.as_ref()) {
+                tray.balloon(&text);
+            }
+        }
     }
 
     /// Look at the file in front again and light the notch for it.
     fn poll_file(&mut self) {
         let now = chrono::Local::now().naive_local();
         let front = self.front_window();
-        let view = front.and_then(|(win, t)| self.files.look(&self.data.cache, win, &t, now, self.data.settings.relight));
-        if view != self.data.file {
+        let relight = self.data.settings.relight;
+        let here = self.loaded && self.gate.here();
+        let view = front
+            .and_then(|(win, t)| self.files.look(&self.data.cache, win, &t, now, relight))
+            .or_else(|| self.files.recent_view(&self.data.cache, now, relight).filter(|_| here));
+        let app = (here && !self.data.cache.task_apps.is_empty())
+            .then(system::last_app_key)
+            .flatten()
+            .and_then(|key| self.files.app_view(&self.data.cache, &key, now, relight));
+        if view != self.data.file || app != self.data.app {
             let had = self.has_card();
-            self.data.file = view;
+            (self.data.file, self.data.app) = (view, app);
             self.drop_press();
             if had != self.has_card() && !self.panel.is_open() && !self.data.capture && self.value <= 0.0 {
                 self.set_notch_region();
@@ -130,7 +162,7 @@ impl App {
     /// Set the glow's strength now, and keep the timer only while it has to move.
     fn glow_step(&mut self) {
         let dim = self.panel.behavior.focus_active(Instant::now());
-        let glow = self.data.file.as_ref().map_or(Glow::Off, |f| f.glow);
+        let glow = self.data.noted().map_or(Glow::Off, |f| f.glow);
         let breathing = glow == Glow::Breathe
             && !dim
             && self.data.animate
@@ -156,7 +188,7 @@ impl App {
     }
 
     fn answer_file(&mut self, answer: FileAnswer) {
-        let Some(view) = self.data.file.clone() else { return };
+        let Some(view) = self.data.noted().cloned() else { return };
         let now = chrono::Local::now().naive_local();
         match answer {
             FileAnswer::Ack => self.files.acknowledge(&view, now),
