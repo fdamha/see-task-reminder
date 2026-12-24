@@ -130,8 +130,11 @@ impl App {
         }
         // focus mode: it waits
         if !self.panel.behavior.focus_active(Instant::now()) {
-            if let Some((text, tray)) = self.files.take_closed(&self.data.cache, now.date()).zip(self.tray.as_ref()) {
-                tray.balloon(&text);
+            if let Some(text) = self.files.take_closed(&self.data.cache, now.date()) {
+                self.ring(sound::Sound::Left);
+                if let Some(tray) = &self.tray {
+                    tray.silent_balloon(&text);
+                }
             }
         }
     }
