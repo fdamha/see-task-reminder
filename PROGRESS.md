@@ -47,6 +47,7 @@ Keep this file short (status + next step). Move finished history to [`PROGRESS_A
 
 Tambahkan entri pendek di atas; yang lama pindah ke arsip.
 
+- **2026-12-24 (eksekusi 18.1, branch `claude/fase18-1-notch`):** klik di pinggir cahaya notch diteruskan ke aplikasi di belakang (`window::click_through`); ketukan singkat di luar kartu terkunci menutupnya (pendengar mouse hanya selama terkunci). Tes app 147 (1 diabaikan), core 109. **Belum diuji di jendela sungguhan, RAM belum diukur** (menunggu See pemilik ditutup). Celah serupa, belum diperbaiki: tutup-otomatis panel (`pointer_state`) dan Esc (`escape_down`) masih dibaca tiap 30 ms.
 - **2026-12-24 (temuan review notch 17.2, di PR #8):** kartu ditutup sesudah dijawab dan klik kedua diabaikan; Esc menahan kartu sampai kursor keluar; mode Fokus menahan hover; region benar saat ganti layar; animasi kartu jalan. Sesudah gabung PR #7: app 138 lulus (1 diabaikan), core 109. Belum dicek di layar.
 - **2026-12-24 (eksekusi 17.3):** Ingatan File di app native (`filemem.rs`, `recent.rs`, `features/filebox`, `features/notch/file.rs`, tombol 📎 di ketik cepat dan Quick Capture). Sudah direview (PR #8) dan temuannya diperbaiki. Tes lulus (app 145, 1 diabaikan; core 109). **Belum dicek di layar sama sekali**, belum dicoba dengan SketchUp/PDF-XChange asli.
 

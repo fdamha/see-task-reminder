@@ -72,6 +72,13 @@ pub fn card_region(scale: f32, notch_y: f32, wide: bool) -> Vec<RECT> {
     vec![px_rect(left, (notch_y - PANEL_PAD).max(0.0), WIN_W, notch_y + NOTCH_H + PANEL_PAD, scale)]
 }
 
+/// Inside `card_region` but off the tab or card: only light there, so clicks are for the app behind.
+pub fn glow_only(x: f32, y: f32, notch_y: f32, grow: f32, wide: bool) -> bool {
+    let left = if wide { 0.0 } else { WIN_W - NOTCH_W - PANEL_PAD };
+    let lit = x >= left && x <= WIN_W && y >= notch_y - PANEL_PAD && y <= notch_y + NOTCH_H + PANEL_PAD;
+    lit && !on_card(x, y, notch_y, grow)
+}
+
 /// Window DIPs inside the tab (`grow` 0) or the card as far as it has grown.
 pub fn on_card(x: f32, y: f32, notch_y: f32, grow: f32) -> bool {
     let left = WIN_W - (NOTCH_W + (PANEL_W - NOTCH_W) * grow);
@@ -224,4 +231,26 @@ pub fn draw(
     }
     err?;
     Ok(f.hits)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_glow_around_the_notch_is_not_the_notch() {
+        let (ny, tab) = (100.0, WIN_W - NOTCH_W);
+        // the tab itself
+        assert!(!glow_only(tab + 1.0, ny + 1.0, ny, 0.0, false));
+        // left of, above and below the tab
+        assert!(glow_only(tab - 5.0, ny + 70.0, ny, 0.0, false));
+        assert!(glow_only(tab + 5.0, ny - 5.0, ny, 0.0, false));
+        assert!(glow_only(tab + 5.0, ny + NOTCH_H + 5.0, ny, 0.0, false));
+        // outside the region altogether
+        assert!(!glow_only(tab - 20.0, ny + 70.0, ny, 0.0, false));
+        assert!(!glow_only(tab + 5.0, ny - 20.0, ny, 0.0, false));
+        // the grown card, and the strip left of it
+        assert!(!glow_only(WIN_W - PANEL_W + 1.0, ny + 70.0, ny, 1.0, true));
+        assert!(glow_only(5.0, ny + 70.0, ny, 1.0, true));
+    }
 }

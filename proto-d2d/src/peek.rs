@@ -59,6 +59,13 @@ impl Peek {
         }
     }
 
+    /// A press anywhere on screen; `over` = it landed on the tab or the card.
+    pub fn press(&mut self, over: bool) {
+        if self.pinned && !over {
+            self.close();
+        }
+    }
+
     pub fn pinned(&self) -> bool {
         self.pinned
     }
@@ -174,5 +181,20 @@ mod tests {
         assert!(p.open);
         p.close();
         assert!(!p.open && !p.pinned());
+    }
+
+    #[test]
+    fn a_press_outside_closes_a_pinned_card_only() {
+        let mut p = Peek::default();
+        let at = Instant::now();
+        p.pin(at);
+        p.press(true);
+        assert!(p.open);
+        p.press(false);
+        assert!(!p.open && !p.pinned());
+        p.tick(at, true, true);
+        p.tick(at + ENTER, true, true);
+        p.press(false);
+        assert!(p.open);
     }
 }
