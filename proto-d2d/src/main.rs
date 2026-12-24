@@ -19,6 +19,7 @@ mod peek;
 mod recent;
 mod reminder;
 mod settings;
+mod sketchup;
 mod snooze;
 mod sync;
 mod system;

@@ -1127,6 +1127,14 @@ impl App {
                 self.dirty = true;
             }
             Some(Action::File(answer)) => self.answer_file(answer),
+            Some(Action::PickFolder(path)) => {
+                if let Some(view) = &self.data.file {
+                    self.files.choose(view, &path);
+                }
+                self.hover = None;
+                self.poll_file();
+                self.dirty = true;
+            }
             Some(Action::RemindLater) => {
                 self.reminder.later();
                 self.hover = None;

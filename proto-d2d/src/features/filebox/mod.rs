@@ -15,6 +15,8 @@ const HEAD_H: f32 = 28.0;
 const ROW_H: f32 = 24.0;
 const MAX_ROWS: usize = 3;
 const FOLDER_MAX_W: f32 = 120.0;
+const HIT_NOTE: u8 = 0;
+const HIT_PICK: u8 = 1;
 /// Room kept under the box for the tab strip, one card and the quick-add row.
 const BELOW_H: f32 = 180.0;
 
@@ -22,20 +24,26 @@ const BELOW_H: f32 = 180.0;
 pub struct FileBox {
     /// Task ids of the rows as drawn.
     ids: Vec<String>,
+    /// Full file paths of the folder-choice rows as drawn.
+    picks: Vec<String>,
     min_h: f32,
 }
 
 impl Feature for FileBox {
     fn draw(&mut self, f: &mut Frame, data: &Shared) -> Result<()> {
         self.ids.clear();
+        self.picks.clear();
         self.min_h = 0.0;
         let Some(view) = &data.file else { return Ok(()) };
         let t = f.theme;
         let (x0, x1) = (f.x0, f.x1);
-        let rows = view.notes.len().min(MAX_ROWS);
+        let ask = view.choices.len().min(MAX_ROWS);
+        let rows = view.notes.len().min(if ask > 0 { 1 } else { MAX_ROWS });
         let more = view.notes.len() - rows;
+        let ask_h = if ask > 0 { (ask + 1) as f32 * ROW_H } else { 0.0 };
         let y = f.top + 6.0;
-        let h = HEAD_H + rows as f32 * ROW_H + if more > 0 { 16.0 } else { 0.0 } + if rows > 0 { 4.0 } else { 0.0 };
+        let pad = if rows > 0 || ask > 0 { 4.0 } else { 0.0 };
+        let h = HEAD_H + ask_h + rows as f32 * ROW_H + if more > 0 { 16.0 } else { 0.0 } + pad;
 
         let lead = DWRITE_TEXT_ALIGNMENT_LEADING;
         let mid = DWRITE_PARAGRAPH_ALIGNMENT_CENTER;
@@ -61,10 +69,22 @@ impl Feature for FileBox {
         draw_text(f.dc, &f.brush, &head, &view.name, rect_f(x0 + 28.0, y, x1 - 10.0 - folder_w, y + HEAD_H), rgba(t.ink, 1.0));
 
         let hov = f.hovered();
+        if ask > 0 {
+            let py = y + HEAD_H;
+            draw_text(f.dc, &f.brush, &line, "File ini dari folder mana?", rect_f(x0 + 12.0, py, x1 - 10.0, py + ROW_H), rgba(t.muted, 1.0));
+            for (i, path) in view.choices.iter().take(ask).enumerate() {
+                let ry = py + (i + 1) as f32 * ROW_H;
+                let alpha = if hov == Some((HIT_PICK, i, 0)) { 1.0 - 0.2 * f.hover_t } else { 1.0 };
+                draw_text(f.dc, &f.brush, &line, &place(path), rect_f(x0 + 12.0, ry, x1 - 10.0, ry + ROW_H), rgba(t.ink, alpha));
+                f.hit(HIT_PICK, i, 0, [x0 + 6.0, ry, x1 - 6.0, ry + ROW_H]);
+                f.tip("Pilih folder ini");
+                self.picks.push(path.clone());
+            }
+        }
         for (i, note) in view.notes.iter().take(rows).enumerate() {
-            let ry = y + HEAD_H + i as f32 * ROW_H;
+            let ry = y + HEAD_H + ask_h + i as f32 * ROW_H;
             let project = data.tabs.iter().find(|tab| tab.id == note.project_id);
-            let alpha = if hov == Some((0, i, 0)) { 1.0 - 0.2 * f.hover_t } else { 1.0 };
+            let alpha = if hov == Some((HIT_NOTE, i, 0)) { 1.0 - 0.2 * f.hover_t } else { 1.0 };
             // a note from a namesake elsewhere says which folder it came from, and gets more room for it
             let from = view.from.get(i).and_then(Option::as_deref);
             let tag_x = if from.is_some() { x1 - 154.0 } else { x1 - 94.0 };
@@ -73,12 +93,12 @@ impl Feature for FileBox {
             let tag: Vec<&str> = from.into_iter().chain(title).collect();
             let color = project.map_or(t.muted, |p| p.color);
             draw_text(f.dc, &f.brush, &side, &tag.join(" · "), rect_f(tag_x, ry, x1 - 10.0, ry + ROW_H), rgba(color, 1.0));
-            f.hit(0, i, 0, [x0 + 6.0, ry, x1 - 6.0, ry + ROW_H]);
+            f.hit(HIT_NOTE, i, 0, [x0 + 6.0, ry, x1 - 6.0, ry + ROW_H]);
             f.tip("Buka tugas");
             self.ids.push(note.id.clone());
         }
         if more > 0 {
-            let my = y + HEAD_H + rows as f32 * ROW_H;
+            let my = y + HEAD_H + ask_h + rows as f32 * ROW_H;
             draw_text(f.dc, &f.brush, &line, &format!("+{more} lagi"), rect_f(x0 + 12.0, my, x1 - 10.0, my + 16.0), rgba(t.muted, 1.0));
         }
 
@@ -94,6 +114,44 @@ impl Feature for FileBox {
     }
 
     fn click(&mut self, hit: Hit, _rect: [f32; 4], _data: &Shared) -> Option<Action> {
+        if hit.kind == HIT_PICK {
+            return Some(Action::PickFolder(self.picks.get(hit.a)?.clone()));
+        }
         Some(Action::ShowTask(self.ids.get(hit.a)?.clone()))
+    }
+}
+
+/// "parent\folder" of a full file path.
+// shortcut: two choices sharing their last two folders look alike; add a third part if that happens
+fn place(path: &str) -> String {
+    let dir = path.rsplit_once('\\').map_or(path, |(dir, _)| dir);
+    let parts: Vec<&str> = dir.split('\\').collect();
+    parts[parts.len().saturating_sub(2)..].join("\\")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_choice_shows_its_last_two_folders() {
+        assert_eq!(place(r"D:\Proyek\Waduk Sari\Denah.skp"), r"Proyek\Waduk Sari");
+        assert_eq!(place(r"D:\RS TUV\Denah.skp"), r"D:\RS TUV");
+        assert_eq!(place(r"D:\Denah.skp"), "D:");
+    }
+
+    #[test]
+    fn a_choice_click_picks_the_folder_and_a_note_click_opens_it() {
+        let mut fb = FileBox { ids: vec!["t1".into()], picks: vec![r"D:\RS TUV\Denah.skp".into()], min_h: 0.0 };
+        let data = Shared::new(600.0);
+        assert!(matches!(
+            fb.click(Hit { owner: 0, kind: 1, a: 0, b: 0 }, [0.0; 4], &data),
+            Some(Action::PickFolder(path)) if path == r"D:\RS TUV\Denah.skp"
+        ));
+        assert!(matches!(
+            fb.click(Hit { owner: 0, kind: 0, a: 0, b: 0 }, [0.0; 4], &data),
+            Some(Action::ShowTask(id)) if id == "t1"
+        ));
+        assert!(fb.click(Hit { owner: 0, kind: 1, a: 5, b: 0 }, [0.0; 4], &data).is_none());
     }
 }

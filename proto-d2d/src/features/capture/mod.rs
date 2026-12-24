@@ -533,6 +533,7 @@ mod tests {
             folder: Some("Waduk Sari".into()),
             notes: Vec::new(),
             from: Vec::new(),
+            choices: Vec::new(),
             glow: crate::filemem::Glow::Off,
         });
         let clip = Hit { owner: 0, kind: HIT_CLIP, a: 0, b: 0 };
