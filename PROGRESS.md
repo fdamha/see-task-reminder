@@ -11,7 +11,7 @@ Keep this file short (status + next step). Move finished history to [`PROGRESS_A
 
 ## Next
 
-- [ ] v0.8.1: rancangan di `DEVELOPMENT.md` Fase 18 (belum disahkan penuh). Berikutnya: uji judul jendela di laptop.
+- [ ] v0.8.1: `DEVELOPMENT.md` Fase 18 **disahkan user 2026-12-24**. Sesi induk menulis prompt satu per satu di `agent_analysis/fase18/`. Berikutnya: eksekusi 18.1 (gangguan notch).
 - [ ] User: perbarui ke v0.8.0 lalu coba: tugas berjam "jam 14" (arahkan ke notch merah: Selesai/Nanti/Sudah tahu); 📎 di SketchUp dan PDF-XChange, termasuk dua file bernama sama di folder berbeda; offline → buat, centang, Urungkan.
 - [ ] **Ingatkan user soal v0.8.1** (tautan berlapis: file mirip dan seluruh proyek).
 - [ ] v0.8.1, sisa kecil review notch: cahaya 10 px di sekeliling notch masih menyerap klik; ketukan touchpad singkat di luar kartu terkunci bisa terlewat; `window.rs` pakai `VK_ESCAPE` ganti `0x1B`.

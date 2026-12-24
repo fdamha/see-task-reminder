@@ -410,7 +410,7 @@ Konsep See sekarang dipertahankan; ini tambahan. **Tanpa AI dan tanpa API berbay
 
 **Gambaran (mockup, sebagian perilakunya sudah usang; teks di atas yang berlaku):** https://claude.ai/artifact/36EykMn6S8gvNA1aAxtBtp dan https://claude.ai/artifact/7sUQs6auEVJSeXnWdqVxDH
 
-### Fase 18: v0.8.1 — Tautan untuk semua file dan proyek — *(Diskusi 2026-12-24; belum dikerjakan, belum diuji)*
+### Fase 18: v0.8.1 — Tautan untuk semua file dan proyek — *(Disahkan user 2026-12-24; belum dikerjakan)*
 
 Semua fitur v0.8.0 tetap ada; ini hanya menambah. Tanpa AI/API.
 
@@ -422,16 +422,48 @@ Semua fitur v0.8.0 tetap ada; ini hanya menambah. Tanpa AI/API.
   2. Pantau daftar "Recent" Windows: file tertaut yang baru dibuka menyalakan notch, walau judul jendela tidak memuat namanya.
   3. Tombol "Sedang kerjakan ini" (pilih file/proyek manual).
 
-**Usulan, belum dikonfirmasi:**
+**Diputuskan user (tanya-jawab 2026-12-24, disahkan):**
 * Cocokkan judul jendela dengan nama file tertaut atau isi folder tertaut (termasuk subfolder); aturan SketchUp/PDF-XChange lama dipertahankan.
 * Menu klik kanan: file yang sedang dibuka, "Pilih file…", "Pilih folder proyek…", "Lepas tautan". 📎: mati → file → proyek.
-* Nama disamakan lintas jenis hanya untuk SketchUp–PDF; jenis lain dibedakan. Nama pendek/umum hanya cocok bila ekstensinya tampil; kata utuh.
-* Catatan file di atas catatan proyek. Notch untuk catatan proyek menyala **sekali sehari per proyek** (belum dijawab). Daftar centang jenis file untuk catatan proyek.
-* Tautan proyek disimpan terpisah dari tautan file lama. Folder tebakan: catatan proyek diam.
+* Nama pendek/umum hanya cocok bila ekstensinya tampil **atau file itu baru tercatat di Recent**; kata utuh.
+* Catatan file di atas catatan proyek. Notch catatan proyek menyala sekali sehari per proyek.
+* Jenis pemicu catatan proyek tetap, tanpa halaman centang: SketchUp, AutoCAD, Office, PDF, Photoshop, Illustrator, CorelDRAW. Gambar tidak ikut.
+* Folder tidak pasti: catatan proyek diam, dan cari cara agar See tahu foldernya.
 * Ikut dikerjakan: cahaya notch menyerap klik, ketukan touchpad terlewat.
-* Tidak masuk: tingkat "semua file sejenis", tautan ke aplikasi, tautan di Google, sambungan khusus per aplikasi.
+* Tidak masuk: tingkat "semua file sejenis", tautan di Google, sambungan khusus per aplikasi.
 
-**Sebelum membangun:** pencatat judul jendela di laptop user (Excel, PowerPoint, AutoCAD, Photoshop, Illustrator, penampil gambar, SketchUp, PDF): ganti file, simpan dengan nama baru, dua nama kembar. Ukur RAM sebelum dan sesudah; batas 40 MB; batasi jumlah file per folder.
+* PDF ikut catatan SketchUp dan AutoCAD yang namanya sama; jenis lain dibedakan.
+* Cara mengetahui folder, berurutan: daftar Recent → path di judul bila ada → ingat yang sudah pernah diketahui → tanya sekali di panel.
+* **Tambahan:** tautan ke aplikasi (terutama chat: WhatsApp, Basecamp); membuka aplikasinya menyalakan glow notch. Ini membatalkan "tautan ke aplikasi" di daftar tidak masuk.
+
+* **Folder SketchUp:** See boleh membaca (hanya baca) daftar file terakhir di `PrivatePreferences.json` SketchUp. Satu-satunya pengecualian dari "tanpa sambungan khusus per aplikasi".
+* Photoshop, Illustrator, CorelDRAW, gambar: dibangun dengan aturan umum, user mencoba sesudah jadi.
+
+**Urutan sesi:** 18.1 gangguan notch → 18.2 klik kanan (tautkan, pilih file, lepas, aplikasi) → 18.3 pengenalan semua file → 18.4 semua jendela + Recent → 18.5 "Sedang kerjakan ini" → 18.6 folder proyek. Prompt: `agent_analysis/fase18/`.
+
+**Tautan aplikasi:**
+* "Tautkan ke aplikasi yang terbuka saat ini": diambil dari jendela terdepan (selain See sendiri).
+* Basecamp hanya aplikasi terpasang, bukan tab browser.
+* Notch bernapas saat aplikasinya dibawa ke depan, bukan saat berjalan di belakang; "Sudah tahu"/"Nanti" sama seperti catatan file.
+* Urutan: deadline → file → aplikasi → proyek. 📎 tidak berubah; tautan aplikasi hanya lewat klik kanan.
+
+**Teknis (keputusan agen):** tautan proyek disimpan terpisah dari tautan file lama, supaya tautan lama tetap terbaca.
+
+**Hasil uji judul (2026-12-24, laptop user):**
+
+| Aplikasi | Judul jendela | Daftar Recent (alamat lengkap) |
+| --- | --- | --- |
+| Excel, PowerPoint | `nama.ext - Excel` / `- PowerPoint` | Ada |
+| PDF-XChange | `nama - PDF-XChange Editor` (tanpa `.pdf`) | Ada (buka, simpan sebagai) |
+| AutoCAD | `Autodesk AutoCAD 2024 - [nama.ext]` (tanpa folder; `.dxf` juga) | Ada (buka, simpan sebagai) |
+| SketchUp | `nama - SketchUp 2026` | **Tidak ada** bila dibuka dari dalam SketchUp; alamatnya tercatat di `%LOCALAPPDATA%\SketchUp\SketchUp 2026\SketchUp\PrivatePreferences.json` |
+| WhatsApp | proses `WhatsApp.Root`, jendela juga `msedgewebview2`; tanpa AppUserModelID | — |
+| Basecamp | proses `msedge`, AppUserModelID `3.basecamp.com-…!App` | — |
+
+* Satu nama file = satu pintasan Recent; nama kembar saling menimpa, yang terakhir dibuka yang tercatat.
+* Jendela dialog/palet (Save As, Opening, Properties, AutoCAD Alert, "Not Responding") mengganti judul sesaat: file terakhir yang dikenali harus dipertahankan.
+* Belum diuji: Photoshop, Illustrator, CorelDRAW, penampil gambar, PDF-XChange dibuka dari dalam aplikasi.
+* Ukur RAM sebelum dan sesudah; batas 40 MB; batasi jumlah file per folder.
 
 ---
 
