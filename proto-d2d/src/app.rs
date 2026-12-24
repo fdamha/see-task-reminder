@@ -918,6 +918,8 @@ impl App {
                         None
                     }
                     Pick::Delete => Some(Action::Delete { project_id: req.project_id, task_id: req.task_id }),
+                    Pick::Link(link) => Some(Action::Link { req: Box::new(req), link }),
+                    Pick::PickFile => Some(Action::PickFile(Box::new(req))),
                     Pick::Size(size) => Some(Action::SetLayout {
                         tab: self.data.active.clone(),
                         task_id: req.task_id,
@@ -940,6 +942,8 @@ impl App {
     fn perform(&mut self, action: Option<Action>, at: (f32, f32), restore_fg: Option<HWND>) -> Result<()> {
         match action {
             None | Some(Action::Menu(_) | Action::Picked(..)) => {}
+            Some(Action::Link { req, link }) => self.set_link(&req, link),
+            Some(Action::PickFile(req)) => self.pick_file(&req)?,
             Some(Action::SetStarred(ids)) => {
                 let old = self.data.cache.starred_task_ids.clone();
                 let text = if ids.iter().any(|id| !old.contains(id)) { "Disematkan ke Fokus" } else { "Dilepas dari Fokus" };
@@ -1232,6 +1236,55 @@ impl App {
             self.hover = None;
             self.dirty = true;
         }
+    }
+
+    fn set_link(&mut self, req: &features::MenuRequest, link: features::Link) {
+        // the worker may have replaced a temporary id while the menu or the dialog was open
+        self.update();
+        let Some(task_id) = self.data.live_task_id(&req.task_id, &req.project_id, &req.title) else {
+            notice(&mut self.data, self.hwnd, "Gagal menautkan");
+            self.dirty = true;
+            return;
+        };
+        self.data.set_link(&task_id, &link);
+        data_changed(&self.data, &mut self.list);
+        let text = match &link {
+            features::Link::File(path) => format!("Ditautkan ke {}", path.rsplit(['\\', '/']).next().unwrap_or(path)),
+            features::Link::App(app) => format!("Ditautkan ke {}", app.name),
+            features::Link::Clear => "Tautan dilepas".into(),
+        };
+        let _ = self.tx.send(Cmd::SetLink { task_id, link });
+        if self.pending.is_none() {
+            notice(&mut self.data, self.hwnd, &text);
+        }
+        self.hover = None;
+        self.dirty = true;
+    }
+
+    fn pick_file(&mut self, req: &features::MenuRequest) -> Result<()> {
+        // the menu has to leave the screen: nothing is drawn while the dialog is open
+        self.hover = None;
+        self.dirty = true;
+        self.frame(false)?;
+        let file = system::pick_file(self.hwnd);
+        // we never activate by ourselves, and `restore_focus` only acts from the front
+        let prev = system::take_focus(self.hwnd);
+        // what piled up behind the dialog would close the panel and read the disk over and over
+        for event in window::take_events() {
+            if !matches!(event, window::Event::Deactivate | window::Event::Tick | window::Event::FocusPoll | window::Event::Breath) {
+                window::push_event(self.hwnd, event);
+            }
+        }
+        // a panel that had the keyboard before the menu keeps it
+        system::restore_focus(self.hwnd, self.modal_prev.unwrap_or(prev));
+        // a double-click accepts with the button still down, which would read as a click outside
+        while window::left_down() {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if let Some(path) = file {
+            self.set_link(req, features::Link::File(path));
+        }
+        Ok(())
     }
 
     /// Everything the next frame depends on. Returns true while a hover highlight is fading.

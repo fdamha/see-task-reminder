@@ -7,7 +7,7 @@ use see_core::google_auth;
 use see_core::models::{AppCache, CardLayout, TaskItem, WriteResult};
 use see_core::storage;
 use windows::core::{w, PCWSTR};
-use crate::features::NewTask;
+use crate::features::{Link, NewTask};
 use windows::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
@@ -60,6 +60,8 @@ pub enum Cmd {
     SetStarred(Vec<String>),
     /// Reminder time of one task, kept on this laptop only.
     SetTime { task_id: String, time: Option<String> },
+    /// Link a task to a file or app, or remove its links.
+    SetLink { task_id: String, link: Link },
     SetNotchY(f64),
     ClearCompleted,
     RetryFailed,
@@ -481,6 +483,19 @@ fn worker_loop(
                 if guard_old_app(&mut last_cache, &mut needs_login, &send) {
                     let res = storage::set_task_time(task_id, time).map(local);
                     if !report(res, "Gagal simpan jam", &mut last_cache, &mut needs_login, &send) {
+                        return;
+                    }
+                }
+            }
+            Ok(Cmd::SetLink { task_id, link }) => {
+                if guard_old_app(&mut last_cache, &mut needs_login, &send) {
+                    let res = match link {
+                        Link::File(file) => storage::set_task_file(task_id, file),
+                        Link::App(app) => storage::set_task_app(task_id, app),
+                        Link::Clear => storage::clear_task_links(task_id),
+                    }
+                    .map(local);
+                    if !report(res, "Gagal simpan tautan", &mut last_cache, &mut needs_login, &send) {
                         return;
                     }
                 }

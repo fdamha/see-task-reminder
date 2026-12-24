@@ -2610,6 +2610,10 @@ impl Feature for Cards {
             edit: card_edit_request(c, clamp_rect_y(rects.edit, self.feed)),
             add_subtask,
             size,
+            file: data.file.as_ref().map(|f| (f.id.clone(), f.name.clone())),
+            app: crate::system::last_app_link(),
+            title: data.cache.tasks.iter().find(|t| t.id == c.id).map_or_else(String::new, |t| t.title.clone()),
+            linked: data.cache.task_files.contains_key(&c.id) || data.cache.task_apps.contains_key(&c.id),
         }))
     }
 

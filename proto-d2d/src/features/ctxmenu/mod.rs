@@ -13,12 +13,14 @@ use windows_numerics::Vector2;
 
 use crate::data::Shared;
 use crate::features::popover::{self, EDGE, HIT_BACKDROP};
-use crate::features::{Action, Face, Feature, Frame, Hit, Key, MenuRequest, Pick};
+use crate::features::{Action, Face, Feature, Frame, Hit, Key, Link, MenuRequest, Pick};
 use crate::icons::{self, Icon};
 use crate::paint::{draw_text, mix_hex, rect_f, rgba, rrect};
 use crate::snooze;
 
 const MENU_W: f32 = 200.0;
+/// The link page: wide enough for its label.
+const LINK_W: f32 = 264.0;
 const PAD: f32 = 4.0;
 const ITEM_H: f32 = 28.0;
 const ITEM_R: f32 = 8.0;
@@ -61,6 +63,8 @@ const SIZE_TIPS: [&str; 4] = [
 
 enum Mode {
     Card(MenuRequest),
+    /// Second page of the card menu.
+    Link(MenuRequest),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -74,6 +78,11 @@ enum Item {
     SizeReset,
     Size(u8),
     Arrange,
+    Links,
+    LinkFile,
+    PickFile,
+    LinkApp,
+    Unlink,
 }
 
 impl Item {
@@ -88,6 +97,11 @@ impl Item {
             Self::SizeReset => (6, 0),
             Self::Size(i) => (7, i as usize),
             Self::Arrange => (8, 0),
+            Self::Links => (9, 0),
+            Self::LinkFile => (10, 0),
+            Self::PickFile => (11, 0),
+            Self::LinkApp => (12, 0),
+            Self::Unlink => (13, 0),
         }
     }
 
@@ -102,6 +116,11 @@ impl Item {
             6 => Some(Self::SizeReset),
             7 if b < PRESETS.len() => Some(Self::Size(b as u8)),
             8 => Some(Self::Arrange),
+            9 => Some(Self::Links),
+            10 => Some(Self::LinkFile),
+            11 => Some(Self::PickFile),
+            12 => Some(Self::LinkApp),
+            13 => Some(Self::Unlink),
             _ => None,
         }
     }
@@ -122,6 +141,9 @@ fn focus_items(mode: &Mode) -> Vec<Item> {
                     out.push(Item::Snooze(i as u8));
                 }
             }
+            if shows_links(req) {
+                out.push(Item::Links);
+            }
             out.push(Item::Copy);
             out.push(Item::Delete);
             if !req.done {
@@ -134,8 +156,33 @@ fn focus_items(mode: &Mode) -> Vec<Item> {
                 out.push(Item::Arrange);
             }
         }
+        Mode::Link(req) => {
+            if !req.done {
+                if req.file.is_some() {
+                    out.push(Item::LinkFile);
+                }
+                out.push(Item::PickFile);
+                if req.app.is_some() {
+                    out.push(Item::LinkApp);
+                }
+            }
+            if req.linked {
+                out.push(Item::Unlink);
+            }
+        }
     }
     out
+}
+
+fn shows_links(req: &MenuRequest) -> bool {
+    !req.done || req.linked
+}
+
+fn menu_width(mode: &Mode) -> f32 {
+    match mode {
+        Mode::Card(_) => MENU_W,
+        Mode::Link(_) => LINK_W,
+    }
 }
 
 fn menu_height(mode: &Mode) -> f32 {
@@ -148,12 +195,26 @@ fn menu_height(mode: &Mode) -> f32 {
             if !req.done {
                 h += GROUP_MY + GROUP_PY + LABEL_H + LABEL_MB + SNOOZE_H * 2.0 + GRID_GAP + GROUP_PY + GROUP_MY;
             }
+            if shows_links(req) {
+                h += ITEM_H;
+            }
             h += ITEM_H * 2.0; // Copy, Delete
             if !req.done {
                 h += GROUP_MY + GROUP_PY + LABEL_H + LABEL_MB + SIZE_H + GROUP_PY + GROUP_MY;
                 h += ITEM_H; // Arrange
             }
             h + PAD
+        }
+        Mode::Link(_) => {
+            let items = focus_items(mode);
+            let mut h = PAD * 2.0 + ITEM_H * items.len() as f32;
+            if items.contains(&Item::LinkApp) {
+                h += GROUP_MY + GROUP_PY + LABEL_H + LABEL_MB;
+            }
+            if items.contains(&Item::Unlink) && items.len() > 1 {
+                h += GROUP_MY * 2.0;
+            }
+            h
         }
     }
 }
@@ -178,22 +239,27 @@ impl CtxMenu {
         let mode = self.mode.take()?;
         self.focus = None;
         self.opened = None;
-        match mode {
-            Mode::Card(req) => {
-                let pick = match item {
-                    Item::ToggleDone => Pick::ToggleDone,
-                    Item::Edit => Pick::Edit,
-                    Item::AddSubtask => Pick::AddSubtask,
-                    Item::Snooze(i) => Pick::Snooze(snooze::ITEMS.get(i as usize)?.0),
-                    Item::Copy => Pick::Copy,
-                    Item::Delete => Pick::Delete,
-                    Item::SizeReset => Pick::Size(None),
-                    Item::Size(i) => Pick::Size(Some(*PRESETS.get(i as usize)?)),
-                    Item::Arrange => Pick::Arrange,
-                };
-                Some(Action::Picked(Box::new(req), pick))
+        let (Mode::Card(req) | Mode::Link(req)) = mode;
+        let pick = match item {
+            Item::Links => {
+                self.open(Mode::Link(req), self.cursor.0, self.cursor.1);
+                return None;
             }
-        }
+            Item::ToggleDone => Pick::ToggleDone,
+            Item::Edit => Pick::Edit,
+            Item::AddSubtask => Pick::AddSubtask,
+            Item::Snooze(i) => Pick::Snooze(snooze::ITEMS.get(i as usize)?.0),
+            Item::Copy => Pick::Copy,
+            Item::Delete => Pick::Delete,
+            Item::SizeReset => Pick::Size(None),
+            Item::Size(i) => Pick::Size(Some(*PRESETS.get(i as usize)?)),
+            Item::Arrange => Pick::Arrange,
+            Item::LinkFile => Pick::Link(Link::File(req.file.as_ref()?.0.clone())),
+            Item::PickFile => Pick::PickFile,
+            Item::LinkApp => Pick::Link(Link::App(req.app.clone()?)),
+            Item::Unlink => Pick::Link(Link::Clear),
+        };
+        Some(Action::Picked(Box::new(req), pick))
     }
 }
 
@@ -240,10 +306,10 @@ impl Feature for CtxMenu {
             return Ok(());
         };
         let t = f.theme;
-        let h = menu_height(mode);
+        let (w, h) = (menu_width(mode), menu_height(mode));
         let panel = [f.x0 - 10.0, 0.0, f.x1 + 10.0, data.panel_h];
-        let (left, top) = popover::place(self.cursor.0, self.cursor.1, MENU_W, h, panel, EDGE);
-        let right = left + MENU_W;
+        let (left, top) = popover::place(self.cursor.0, self.cursor.1, w, h, panel, EDGE);
+        let right = left + w;
         let bottom = top + h;
         let rect = [left, top, right, bottom];
         let inner_l = left + PAD;
@@ -382,6 +448,11 @@ impl Feature for CtxMenu {
                         y += GROUP_MY;
                     }
 
+                    if shows_links(req) {
+                        draw_row(f, y, Item::Links, CIRCLE_SUBTASK, Icon::Clip, "Tautkan…", false);
+                        y += ITEM_H;
+                    }
+
                     draw_row(f, y, Item::Copy, CIRCLE_COPY, Icon::Copy, "Salin Teks", false);
                     y += ITEM_H;
 
@@ -450,6 +521,35 @@ impl Feature for CtxMenu {
                         y += GROUP_MY;
 
                         draw_row(f, y, Item::Arrange, CIRCLE_ARRANGE, Icon::Grid, "Atur layout...", false);
+                    }
+                }
+                Mode::Link(req) => {
+                    for &item in &items {
+                        match item {
+                            Item::LinkFile => {
+                                let name = req.file.as_ref().map_or("", |f| f.1.as_str());
+                                draw_row(f, y, item, CIRCLE_EDIT, Icon::Clip, &format!("Tautkan ke {name}"), false);
+                            }
+                            Item::PickFile => draw_row(f, y, item, CIRCLE_COPY, Icon::Note, "Pilih file…", false),
+                            Item::LinkApp => {
+                                y += GROUP_MY;
+                                draw_divider(f, y);
+                                y += GROUP_PY;
+                                draw_text(f.dc, &f.brush, &fmt_label, "Tautkan ke aplikasi yang terbuka saat ini", rect_f(inner_l + LABEL_PX, y, inner_r - LABEL_PX, y + LABEL_H), rgba(t.muted, fade));
+                                y += LABEL_H + LABEL_MB;
+                                let name = req.app.as_ref().map_or("", |a| a.name.as_str());
+                                draw_row(f, y, item, CIRCLE_ARRANGE, Icon::Grid, name, false);
+                            }
+                            _ => {
+                                if items.len() > 1 {
+                                    y += GROUP_MY;
+                                    draw_divider(f, y);
+                                    y += GROUP_MY;
+                                }
+                                draw_row(f, y, item, CIRCLE_DONE, Icon::Close, "Lepas tautan", false);
+                            }
+                        }
+                        y += ITEM_H;
                     }
                 }
             }
@@ -540,7 +640,11 @@ impl Feature for CtxMenu {
                 Some(None)
             }
             Key::Enter | Key::Space => {
-                let action = self.focus.and_then(|i| items.get(i).copied()).and_then(|item| self.pick(item));
+                let chosen = self.focus.and_then(|i| items.get(i).copied());
+                let action = chosen.and_then(|item| self.pick(item));
+                if chosen == Some(Item::Links) {
+                    self.focus = Some(0);
+                }
                 Some(action)
             }
             _ => Some(None),
@@ -584,7 +688,83 @@ fn draw_size_glyph(f: &Frame, rect: [f32; 4], col: u8, row: u8, hex: u32, fade: 
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::features::popover::place as clamp_menu;
+    use crate::features::{EditRequest, EditTarget};
+    use see_core::models::AppLink;
+
+    fn request(done: bool, file: bool, app: bool, linked: bool) -> MenuRequest {
+        let edit = || EditRequest { target: EditTarget::Capture, text: String::new(), rect: [0.0; 4], color: 0, display: false, size: 10.5 };
+        MenuRequest {
+            project_id: "p1".into(),
+            task_id: "t1".into(),
+            done,
+            copy: String::new(),
+            edit: edit(),
+            add_subtask: (!done).then(edit),
+            size: Some((1, 1)),
+            file: file.then(|| ("C:/kerja/Denah.skp".into(), "Denah.skp".into())),
+            app: app.then(|| AppLink { key: "excel.exe".into(), name: "Excel".into() }),
+            title: "Denah".into(),
+            linked,
+        }
+    }
+
+    #[test]
+    fn link_items_follow_the_card_state() {
+        for bits in 0..16u8 {
+            let [done, file, app, linked] = [8, 4, 2, 1].map(|b| bits & b != 0);
+            let card = focus_items(&Mode::Card(request(done, file, app, linked)));
+            assert_eq!(card.contains(&Item::Links), !done || linked);
+            let mut want = Vec::new();
+            if !done {
+                want.extend(file.then_some(Item::LinkFile));
+                want.push(Item::PickFile);
+                want.extend(app.then_some(Item::LinkApp));
+            }
+            want.extend(linked.then_some(Item::Unlink));
+            assert!(focus_items(&Mode::Link(request(done, file, app, linked))) == want, "state {bits}");
+        }
+    }
+
+    #[test]
+    fn links_row_opens_the_link_page() {
+        let data = Shared::new(700.0);
+        let mut menu = CtxMenu::default();
+        menu.open_menu(request(false, true, true, false), 10.0, 20.0);
+        let (a, b) = Item::Links.to_ab();
+        assert!(menu.click(Hit { owner: 0, kind: HIT_ITEM, a, b }, [0.0; 4], &data).is_none());
+        assert!(menu.modal() && matches!(menu.mode, Some(Mode::Link(_))));
+        assert_eq!((menu.cursor, menu.focus), ((10.0, 20.0), None));
+
+        menu.open_menu(request(false, true, true, false), 10.0, 20.0);
+        menu.focus = focus_items(menu.mode.as_ref().unwrap()).iter().position(|&i| i == Item::Links);
+        assert!(matches!(menu.key(Key::Enter, &data), Some(None)));
+        assert!(menu.modal() && menu.focus == Some(0));
+        let Some(Some(Action::Picked(_, Pick::Link(link)))) = menu.key(Key::Enter, &data) else { panic!("no link pick") };
+        assert_eq!(link, Link::File("C:/kerja/Denah.skp".into()));
+        assert!(!menu.modal());
+    }
+
+    #[test]
+    fn every_item_survives_the_hit_round_trip() {
+        for mode in [Mode::Card(request(false, true, true, true)), Mode::Link(request(false, true, true, true))] {
+            for item in focus_items(&mode) {
+                let (a, b) = item.to_ab();
+                assert!(Item::from_ab(a, b) == Some(item));
+            }
+        }
+    }
+
+    #[test]
+    fn menus_fit_the_smallest_panel() {
+        for mode in [Mode::Card(request(false, true, true, true)), Mode::Link(request(false, true, true, true))] {
+            let (w, h) = (menu_width(&mode), menu_height(&mode));
+            assert!(h + 2.0 * EDGE <= 395.0, "{h}");
+            let (_, top) = clamp_menu(50.0, 390.0, w, h, [0.0, 0.0, 368.0, 395.0], EDGE);
+            assert!(top >= EDGE && top + h <= 395.0 - EDGE);
+        }
+    }
 
     #[test]
     fn clamp_keeps_menu_inside_panel() {

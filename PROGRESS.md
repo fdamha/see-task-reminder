@@ -12,6 +12,7 @@ Keep this file short (status + next step). Move finished history to [`PROGRESS_A
 ## Next
 
 - [ ] v0.8.1: `DEVELOPMENT.md` Fase 18 **disahkan user 2026-12-24**. Sesi induk menulis prompt satu per satu di `agent_analysis/fase18/`. Berikutnya: eksekusi 18.1 (gangguan notch).
+- [ ] Fase 18.2 (klik kanan untuk menautkan): kode selesai di branch `claude/fase18-2-klik-kanan`, tes app 153 (1 diabaikan) dan core 114. Menunggu review dan merge (urutan 18.1 → 18.2 → 18.3). **Belum:** uji jendela sungguhan dan ukur RAM (termasuk sesudah dialog file dibuka), ditunda sampai 18.1 selesai menguji. Tautan aplikasi sudah tersimpan tetapi belum menyalakan notch (18.4).
 - [ ] User: perbarui ke v0.8.0 lalu coba: tugas berjam "jam 14" (arahkan ke notch merah: Selesai/Nanti/Sudah tahu); 📎 di SketchUp dan PDF-XChange, termasuk dua file bernama sama di folder berbeda; offline → buat, centang, Urungkan.
 - [ ] **Ingatkan user soal v0.8.1** (tautan berlapis: file mirip dan seluruh proyek).
 - [ ] v0.8.1, sisa kecil review notch (sesudah PR 18.1): `window.rs` pakai `VK_ESCAPE` ganti `0x1B`.
