@@ -86,6 +86,10 @@ pub struct Shared {
     pub file: Option<crate::filemem::FileView>,
     /// Strength of that file's glow on the closed notch (0 = none).
     pub glow: f32,
+    /// Notes linked to the app in front.
+    pub app: Option<crate::filemem::FileView>,
+    /// Linked files open in any window, front or not ("Masih terbuka").
+    pub open: Vec<crate::filemem::FileView>,
     /// Unanswered deadline reminders, shown in the notch and the panel.
     pub reminder: Vec<crate::reminder::Alert>,
     /// Text of the undo toast; `None` = no toast.
@@ -110,6 +114,14 @@ pub struct Shared {
 }
 
 impl Shared {
+    /// Whose notes the notch carries: the file before the app, and a lit one before an answered one.
+    pub fn noted(&self) -> Option<&crate::filemem::FileView> {
+        let noted = |v: &&crate::filemem::FileView| !v.notes.is_empty();
+        let lit = |v: &&crate::filemem::FileView| noted(v) && v.glow != crate::filemem::Glow::Off;
+        let (file, app) = (self.file.as_ref(), self.app.as_ref());
+        file.filter(lit).or_else(|| app.filter(lit)).or_else(|| file.filter(noted))
+    }
+
     pub fn new(panel_h: f32) -> Self {
         Self {
             cache: AppCache::default(),
@@ -142,6 +154,8 @@ impl Shared {
             urgency: Urgency::None,
             file: None,
             glow: 0.0,
+            app: None,
+            open: Vec::new(),
             reminder: Vec::new(),
             toast: None,
             source: AppCache::default(),

@@ -58,7 +58,7 @@ pub struct Notch {
 impl Notch {
     /// The file's notes own the card: there is no deadline, or their line was clicked.
     fn file_front(&self, data: &Shared) -> bool {
-        data.file.as_ref().is_some_and(|v| !v.notes.is_empty()) && (data.reminder.is_empty() || self.file.front)
+        data.noted().is_some() && (data.reminder.is_empty() || self.file.front)
     }
 }
 
@@ -110,7 +110,7 @@ impl Feature for Notch {
         if data.card <= 0.0 {
             self.file.closed();
         }
-        let notes = data.file.as_ref().filter(|v| !v.notes.is_empty());
+        let notes = data.noted();
         let front = self.file_front(data);
         let lit = notes.map(|v| file::color(data, v));
         if remind || (notes.is_some() && (data.card > 0.0 || data.glow > 0.0)) {

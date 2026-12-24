@@ -47,6 +47,31 @@ pub fn find(t: &Titled, title: &str) -> Lookup {
     settle(list, now)
 }
 
+/// Files opened since the last call: targets of shortcuts written after `mark`, oldest first.
+/// Only shortcuts written in the last two minutes count.
+pub fn opened(mark: &mut Option<SystemTime>) -> Vec<PathBuf> {
+    let Some(dir) = std::env::var_os("APPDATA") else { return Vec::new() };
+    written_after(&PathBuf::from(dir).join(r"Microsoft\Windows\Recent"), mark, SystemTime::now())
+}
+
+fn written_after(dir: &Path, mark: &mut Option<SystemTime>, now: SystemTime) -> Vec<PathBuf> {
+    let oldest = now.checked_sub(FRESH).unwrap_or(SystemTime::UNIX_EPOCH);
+    let after = mark.map_or(oldest, |m| m.max(oldest));
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    // the listing already carries the write times: only new shortcuts are opened
+    let mut new: Vec<(SystemTime, PathBuf)> = entries
+        .flatten()
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .filter(|(at, p)| *at > after && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")))
+        .collect();
+    new.sort();
+    let Some(newest) = new.last().map(|n| n.0) else { return Vec::new() };
+    *mark = Some(newest);
+    // SAFETY: repeated calls on a thread only report that COM is already up.
+    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    new.iter().filter_map(|(_, lnk)| target(lnk)).collect()
+}
+
 /// `pick`, else up to 3 folders to choose from, newest first.
 fn settle(mut list: Vec<(PathBuf, SystemTime)>, now: SystemTime) -> Lookup {
     let found = pick(&list, now);
@@ -147,6 +172,29 @@ mod tests {
         assert_eq!(found[0].0.file_name(), doc.file_name());
         assert!(candidates(&dir, "denah rs tuv", "pdf").is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_shortcut_is_reported_once() {
+        let dir = std::env::temp_dir().join(format!("see-opened-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let doc = dir.join("Denah RS TUV.skp");
+        std::fs::write(&doc, b"x").unwrap();
+        // SAFETY: as in `target`.
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+            link.SetPath(PCWSTR(wide(&doc).as_ptr())).unwrap();
+            link.cast::<IPersistFile>().unwrap().Save(PCWSTR(wide(&dir.join("Denah RS TUV.skp.lnk")).as_ptr()), true).unwrap();
+        }
+        let now = SystemTime::now();
+        let mut mark = None;
+        let first = written_after(&dir, &mut mark, now);
+        let again = written_after(&dir, &mut mark, now);
+        let old = written_after(&dir, &mut None, now + Duration::from_secs(3600));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(first.iter().map(|p| p.file_name()).collect::<Vec<_>>(), [doc.file_name()]);
+        assert!(again.is_empty() && old.is_empty());
     }
 
     #[test]
