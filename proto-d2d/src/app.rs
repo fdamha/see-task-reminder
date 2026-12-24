@@ -189,6 +189,25 @@ impl App {
         window::set_region(self.hwnd, &rects);
     }
 
+    /// Over the bare glow the window lets clicks through; the watch timer notices the pointer leaving it.
+    fn sync_through(&mut self) {
+        let s = self.place.scale;
+        let through = self.card_ready()
+            && self.grab.is_none()
+            && self.dragging.is_none()
+            && self.pressed.is_none()
+            && window::cursor_client(self.hwnd).is_some_and(|(x, y)| {
+                ui::glow_only(x as f32 / s, y as f32 / s, self.data.notch_y, self.data.card, self.peek.wide())
+            });
+        if window::click_through(self.hwnd, through) {
+            if through {
+                window::watch(self.hwnd, true);
+            } else if !self.card_ready() && !self.panel.is_open() {
+                window::watch(self.hwnd, false);
+            }
+        }
+    }
+
     fn rebuild_gfx(&mut self) -> Result<()> {
         // one composition target per window: drop the old chain first
         self.gfx = None;
@@ -457,11 +476,17 @@ impl App {
                 // the closed window never has the keyboard: Esc and a click elsewhere are polled
                 if self.peek.open && window::escape_down() {
                     self.peek.dismiss(now);
-                } else if self.peek.pinned() && !over && window::left_down() {
-                    self.peek.close();
                 }
-                if !over && self.peek.idle() {
+                if !over && self.peek.idle() && !window::is_click_through(self.hwnd) {
                     window::watch(self.hwnd, false);
+                }
+            }
+            // a tap shorter than the watch timer is still seen
+            window::Event::AnyPress { x, y } => {
+                if self.dragging.is_none() {
+                    let over = self.over_card((x, y));
+                    self.peek.press(over);
+                    self.dirty |= !self.peek.open;
                 }
             }
             window::Event::Tick => {
@@ -528,7 +553,8 @@ impl App {
                 if !self.panel.is_open() {
                     self.panel.behavior.leave_notch();
                     self.peek.left();
-                    if self.peek.idle() {
+                    // going click-through also "leaves": the timer must stay to see the pointer go
+                    if self.peek.idle() && !window::is_click_through(self.hwnd) {
                         window::watch(self.hwnd, false);
                     }
                 }
@@ -1276,6 +1302,8 @@ impl App {
             self.set_notch_region();
             self.dirty = true;
         }
+        self.sync_through();
+        window::press_watch(self.hwnd, self.peek.pinned());
         let edited = self.editing.as_ref().and_then(|e| match &e.target {
             EditTarget::Title { task_id, .. } | EditTarget::Card { task_id, .. } => Some(task_id.clone()),
             EditTarget::NewSubtask { parent_id, .. } => Some(parent_id.clone()),
