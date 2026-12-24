@@ -1,5 +1,6 @@
 //! Where the file in front lives: window titles carry no folder, but Windows keeps a shortcut
 //! with the full path for every document opened (the "Recent" folder). Read only.
+//! SketchUp's own recent list is merged in for models.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -9,6 +10,9 @@ use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READ,
 };
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink, SLGP_RAWPATH};
+
+use crate::filemem::Titled;
+use crate::sketchup;
 
 /// A shortcut written this recently marks the file that was just opened.
 const FRESH: Duration = Duration::from_secs(120);
@@ -21,10 +25,39 @@ pub struct Found {
     pub fresh: bool,
 }
 
-/// The document called `name`.`ext`; `None` when there is nothing to go by or nothing to choose.
-pub fn find(name: &str, ext: &str) -> Option<Found> {
-    let dir = PathBuf::from(std::env::var_os("APPDATA")?).join(r"Microsoft\Windows\Recent");
-    pick(&candidates(&dir, name, ext), SystemTime::now())
+/// Where the file may be: settled (`found`), or the folders to choose from.
+#[derive(Default)]
+pub struct Lookup {
+    pub found: Option<Found>,
+    pub choices: Vec<PathBuf>,
+}
+
+pub fn find(t: &Titled, title: &str) -> Lookup {
+    let now = SystemTime::now();
+    // the title's own path beats any recent list
+    if let Some(path) = &t.path {
+        return Lookup { found: Some(Found { path: path.clone(), written: now, fresh: true }), choices: Vec::new() };
+    }
+    let mut list = std::env::var_os("APPDATA")
+        .map(|d| candidates(&PathBuf::from(d).join(r"Microsoft\Windows\Recent"), &t.name, t.ext))
+        .unwrap_or_default();
+    if t.ext == "skp" {
+        list.extend(sketchup::recent(title, &format!("{}.{}", t.name, t.ext)));
+    }
+    settle(list, now)
+}
+
+/// `pick`, else up to 3 folders to choose from, newest first.
+fn settle(mut list: Vec<(PathBuf, SystemTime)>, now: SystemTime) -> Lookup {
+    let found = pick(&list, now);
+    let mut choices = Vec::new();
+    if found.is_none() {
+        list.sort_by(|a, b| b.1.cmp(&a.1));
+        let mut seen = std::collections::HashSet::new();
+        list.retain(|(p, _)| seen.insert(p.parent().map(|d| d.to_string_lossy().to_lowercase())));
+        choices = list.into_iter().take(3).map(|(p, _)| p).collect();
+    }
+    Lookup { found, choices }
 }
 
 fn wide(p: &Path) -> Vec<u16> {
@@ -114,5 +147,25 @@ mod tests {
         assert_eq!(found[0].0.file_name(), doc.file_name());
         assert!(candidates(&dir, "denah rs tuv", "pdf").is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn several_old_folders_become_choices() {
+        let now = SystemTime::now();
+        let at = |p: &str, age| (PathBuf::from(p), now - Duration::from_secs(age));
+        let list = vec![at(r"C:\a\x.skp", 4000), at(r"C:\b\x.skp", 1000), at(r"C:\B\x.skp", 9000), at(r"C:\c\x.skp", 2000), at(r"C:\d\x.skp", 8000)];
+        let got = settle(list, now);
+        assert!(got.found.is_none());
+        assert_eq!(got.choices, [r"C:\b\x.skp", r"C:\c\x.skp", r"C:\a\x.skp"].map(PathBuf::from));
+        assert!(settle(vec![at(r"C:\a\x.skp", 4000)], now).choices.is_empty());
+    }
+
+    #[test]
+    fn a_path_in_the_title_wins() {
+        let title = r"Autodesk AutoCAD 2024 - [D:\Waduk Sari\nama.dwg]";
+        let got = find(&crate::filemem::parse_title(title).unwrap(), title);
+        let found = got.found.unwrap();
+        assert_eq!((found.path, found.fresh), (PathBuf::from(r"D:\Waduk Sari\nama.dwg"), true));
+        assert!(got.choices.is_empty());
     }
 }

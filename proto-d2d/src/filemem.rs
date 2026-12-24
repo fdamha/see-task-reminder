@@ -6,8 +6,9 @@ use see_core::models::{AppCache, TaskItem};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::recent::Found;
+use crate::recent::{Found, Lookup};
 
 /// Breathing stops after this long without mouse or keyboard input.
 pub const IDLE_PAUSE_SEC: u64 = 60;
@@ -21,21 +22,93 @@ const LATER_MIN: i64 = 30;
 const RELIGHT_MIN: i64 = 60;
 const STAMP: &str = "%Y-%m-%dT%H:%M:%S";
 
-/// Name and extension of the file a window title of the supported apps shows; `None` = not a saved work file.
-pub fn parse_title(title: &str) -> Option<(String, &'static str)> {
-    let (head, app) = title.rsplit_once(" - ")?;
-    let ext = match app {
-        a if a.starts_with("SketchUp") => "skp",
-        a if a.starts_with("PDF-XChange") => "pdf",
-        _ => return None,
+/// Endings of the work files; any other dot belongs to the name.
+const EXTS: [&str; 16] = ["skp", "dwg", "dxf", "pdf", "xlsx", "xls", "docx", "doc", "pptx", "ppt", "psd", "ai", "cdr", "jpg", "jpeg", "png"];
+/// Names too many unrelated files carry.
+const COMMON: [&str; 15] = ["denah", "gambar", "drawing", "drawing1", "model", "baru", "new", "file", "scan", "foto", "image", "layout", "book1", "document1", "presentation1"];
+
+fn known_ext(e: &str) -> Option<&'static str> {
+    EXTS.into_iter().find(|k| k.eq_ignore_ascii_case(e))
+}
+
+fn split_ext(file: &str) -> (&str, Option<&'static str>) {
+    match file.rsplit_once('.').map(|(stem, e)| (stem, known_ext(e))) {
+        Some((stem, Some(ext))) => (stem, Some(ext)),
+        _ => (file, None),
+    }
+}
+
+/// The file a window title shows.
+pub struct Titled {
+    /// Without extension.
+    pub name: String,
+    pub ext: &'static str,
+    /// The extension is visible in the title.
+    pub shown: bool,
+    pub path: Option<PathBuf>,
+    pub browser: bool,
+}
+
+fn full_path(s: &str) -> bool {
+    s.starts_with(r"\\") || s.get(1..3) == Some(r":\") && s.starts_with(|c: char| c.is_ascii_alphabetic())
+}
+
+/// `None` = not a saved work file.
+pub fn parse_title(title: &str) -> Option<Titled> {
+    let title = title.strip_suffix(" (Not Responding)").unwrap_or(title);
+    let last = title.rsplit_once(" - ");
+    let own = last.and_then(|(head, app)| match app {
+        a if a.starts_with("SketchUp") => Some((head, "skp")),
+        a if a.starts_with("PDF-XChange") => Some((head, "pdf")),
+        _ => None,
+    });
+    if let Some((head, ext)) = own {
+        // a trailing "*" marks unsaved changes
+        let name = head.trim().trim_end_matches('*').trim_end();
+        if !full_path(name) {
+            let (stem, e) = split_ext(name);
+            let shown = e == Some(ext);
+            let name = if shown { stem } else { name };
+            return (!name.is_empty() && name != "Untitled").then(|| Titled { name: name.to_owned(), ext, shown, path: None, browser: false });
+        }
+    }
+    // a folder listing and a mail subject carry file names without being the file
+    if last.is_some_and(|(_, app)| app == "File Explorer" || app.contains("Outlook") || app.contains("Thunderbird")) {
+        return None;
+    }
+    // The whole title is searched, not split: file and folder names contain " - " themselves.
+    // ASCII lowercasing keeps the byte positions.
+    let lower = title.to_ascii_lowercase();
+    let (dot, ext) = lower.match_indices('.').find_map(|(i, _)| {
+        let rest = &lower[i + 1..];
+        let fits = |e: &&str| rest.strip_prefix(*e).is_some_and(|after| after.is_empty() || after.starts_with([' ', '*', '@', '[', '(', ':', ']']));
+        EXTS.into_iter().find(fits).map(|e| (i, e))
+    })?;
+    let end = dot + 1 + ext.len();
+    let mut head = &title[..dot];
+    if let Some((_, inside)) = head.split_once(" - [") {
+        head = inside;
+    } else if let Some((_, after)) = head.split_once(" - ").filter(|_| head.starts_with("Corel")) {
+        head = after;
+    }
+    let head = head.strip_prefix('[').unwrap_or(head).trim();
+    let (name, path) = if full_path(head) {
+        (head.rsplit('\\').next()?, Some(PathBuf::from(format!("{head}{}", &title[dot..end]))))
+    } else if head.contains(['<', '>', ':', '"', '/', '\\', '|', '?', '*']) {
+        return None;
+    } else {
+        (head, None)
     };
-    // a trailing "*" marks unsaved changes
-    let name = head.trim().trim_end_matches('*').trim_end();
-    let name = match name.rsplit_once('.') {
-        Some((stem, e)) if e.eq_ignore_ascii_case(ext) => stem,
-        _ => name,
-    };
-    (!name.is_empty() && name != "Untitled").then(|| (name.to_owned(), ext))
+    // Edge writes a zero-width space inside "Microsoft Edge", so only "Edge" is searched.
+    let app = title[end..].rsplit(" - ").next().unwrap_or_default();
+    let browser = ["Chrome", "Firefox", "Edge", "Brave", "Opera"].iter().any(|b| app.contains(b));
+    (!name.is_empty() && name != "Untitled").then(|| Titled { name: name.to_owned(), ext, shown: true, path, browser })
+}
+
+/// A dialog or palette in front of the file: its title says nothing about which file that is.
+fn passing(title: &str) -> bool {
+    let title = title.strip_suffix(" (Not Responding)").unwrap_or(title);
+    ["AutoCAD", "Layer", "Properties", "Save Drawing As", "AutoCAD Alert"].contains(&title) || title.starts_with("Opening")
 }
 
 /// What two names must share to be the same file: versions and markup words are ignored,
@@ -71,24 +144,38 @@ pub fn key(name: &str) -> String {
     out.join(" ")
 }
 
-/// (folder, name key) of a stored link or of the file in front: a full path, or a bare name.
-fn identity(id: &str) -> (Option<String>, String) {
-    match id.rsplit_once('\\') {
-        Some((folder, file)) => {
-            let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
-            (Some(folder.to_lowercase()), key(stem))
-        }
-        None => (None, key(id)),
-    }
+/// (folder, name key, extension) of a stored link or of the file in front: a full path, or a bare name.
+fn identity(id: &str) -> (Option<String>, String, Option<&'static str>) {
+    let (folder, file) = match id.rsplit_once('\\') {
+        Some((folder, file)) => (Some(folder.to_lowercase()), file),
+        None => (None, id),
+    };
+    let (stem, ext) = split_ext(file);
+    (folder, key(stem), ext)
 }
 
-/// Same name apart from versions, and the same folder when both are known. A PDF may sit one
-/// folder below its model (the client's marked-up copy).
+/// A PDF goes with its drawing. A link without extension is v0.8.0 data, which knew only skp and pdf.
+fn kinds(a: Option<&str>, b: Option<&str>) -> bool {
+    let drawing = |e| matches!(e, Some("skp" | "dwg" | "dxf"));
+    a == b
+        || (a == Some("pdf") && drawing(b))
+        || (b == Some("pdf") && drawing(a))
+        || (a.is_none() && matches!(b, Some("skp" | "pdf")))
+        || (b.is_none() && matches!(a, Some("skp" | "pdf")))
+}
+
+fn alike(a: &str, b: &str) -> bool {
+    let ((_, ka, ea), (_, kb, eb)) = (identity(a), identity(b));
+    ka == kb && kinds(ea, eb)
+}
+
+/// Alike, and the same folder when both are known. A PDF may sit one folder below its model
+/// (the client's marked-up copy).
 fn same_file(a: &str, b: &str) -> bool {
-    let ((fa, ka), (fb, kb)) = (identity(a), identity(b));
+    let (fa, fb) = (identity(a).0, identity(b).0);
     let pdf = |id: &str| id.to_lowercase().ends_with(".pdf");
     let below = |child: &str, parent: &str| child.rsplit_once('\\').is_some_and(|(up, _)| up == parent);
-    ka == kb
+    alike(a, b)
         && match (fa, fb) {
             (Some(fa), Some(fb)) => fa == fb || (pdf(a) && below(&fa, &fb)) || (pdf(b) && below(&fb, &fa)),
             _ => true,
@@ -114,6 +201,8 @@ pub struct FileView {
     /// Per note: the folder it was attached in, when that is not surely this file's.
     pub from: Vec<Option<String>>,
     pub glow: Glow,
+    /// Full paths to pick from while the folder is unknown: at most 3, newest first.
+    pub choices: Vec<String>,
 }
 
 impl FileView {
@@ -141,42 +230,131 @@ fn folder_name(path: &str) -> Option<String> {
     Path::new(path).parent()?.file_name().map(|f| f.to_string_lossy().into_owned())
 }
 
+/// (window, lowercase name, extension)
+type Slot = (isize, String, &'static str);
+
+/// Whole or not at all: a half-written file would forget everything in it.
+fn save(path: &Path, value: &impl Serialize) {
+    if let Ok(json) = serde_json::to_vec(value) {
+        let tmp = path.with_extension("tmp");
+        if std::fs::write(&tmp, json).is_ok() {
+            let _ = std::fs::rename(&tmp, path);
+        }
+    }
+}
+
+fn read<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
+    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
 #[derive(Default)]
 pub struct Memory {
     answers: BTreeMap<String, Answer>,
     path: Option<PathBuf>,
-    /// Where the file of each window lives: (window, lowercase name, extension).
-    folders: BTreeMap<(isize, String, &'static str), Found>,
+    /// Where the file of each window lives.
+    folders: BTreeMap<Slot, Found>,
+    /// Lowercase "name.ext" to the full path it was last found at; kept across restarts.
+    known: BTreeMap<String, String>,
+    /// Folders to choose from, for the slots still unsettled.
+    asks: BTreeMap<Slot, Vec<String>>,
+    /// The last title of each window that named a file.
+    titles: BTreeMap<isize, String>,
 }
 
 impl Memory {
     pub fn load() -> Self {
-        let path = see_core::storage::app_data_dir().ok().map(|d| d.join("files.json"));
-        let answers = path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Self { answers, path, ..Self::default() }
+        Self::at(see_core::storage::app_data_dir().ok().map(|d| d.join("files.json")))
+    }
+
+    fn at(path: Option<PathBuf>) -> Self {
+        let answers = path.as_deref().map(read).unwrap_or_default();
+        let known = path.as_ref().map(|p| read(&p.with_file_name("folders.json"))).unwrap_or_default();
+        Self { answers, known, path, ..Self::default() }
+    }
+
+    fn remember(&mut self, file: String, path: &Path) {
+        let path = path.to_string_lossy().into_owned();
+        if self.known.get(&file) != Some(&path) {
+            self.known.insert(file, path);
+            if let Some(p) = &self.path {
+                save(&p.with_file_name("folders.json"), &self.known);
+            }
+        }
     }
 
     /// Ask `find` where the file of this window is, and keep the answer.
-    pub fn resolve(&mut self, win: isize, title: &str, find: impl Fn(&str, &str) -> Option<Found>) {
-        let Some((name, ext)) = parse_title(title) else { return };
-        let Some(mut new) = find(&name, ext) else { return };
-        let slot = (win, name.to_lowercase(), ext);
-        if let Some(old) = self.folders.get(&slot) {
-            // a later shortcut replaces the folder, unless another window already took it
-            let taken = self.folders.iter().any(|(s, f)| *s != slot && f.path == new.path && f.written >= new.written);
-            if new.written <= old.written || taken {
-                return;
-            }
-            new.fresh |= old.fresh && old.path == new.path;
+    pub fn resolve(&mut self, win: isize, title: &str, find: impl Fn(&Titled, &str) -> Lookup) {
+        if passing(title) {
+            return;
         }
-        self.folders.insert(slot, new);
+        // "[Start]" or "Untitled": the file was closed, a later dialog must not bring it back
+        let Some(t) = parse_title(title) else {
+            self.titles.remove(&win);
+            return;
+        };
+        self.titles.insert(win, title.to_owned());
+        let Lookup { found, choices } = find(&t, title);
+        let slot = (win, t.name.to_lowercase(), t.ext);
+        let file = format!("{}.{}", slot.1, t.ext);
+        if let Some(mut new) = found {
+            if let Some(old) = self.folders.get(&slot) {
+                // a later shortcut replaces the folder, unless another window already took it
+                let taken = self.folders.iter().any(|(s, f)| *s != slot && f.path == new.path && f.written >= new.written);
+                if new.written <= old.written || taken {
+                    return;
+                }
+                new.fresh |= old.fresh && old.path == new.path;
+            }
+            if !t.browser || new.fresh {
+                self.remember(file, &new.path);
+            }
+            self.asks.remove(&slot);
+            self.folders.insert(slot, new);
+        } else if !self.folders.contains_key(&slot) {
+            if let Some(path) = self.known.get(&file) {
+                let found = Found { path: path.into(), written: UNIX_EPOCH, fresh: false };
+                self.asks.remove(&slot);
+                self.folders.insert(slot, found);
+            } else if choices.is_empty() {
+                self.asks.remove(&slot);
+            } else {
+                self.asks.insert(slot, choices.iter().map(|p| p.to_string_lossy().into_owned()).collect());
+            }
+        }
+    }
+
+    /// The user picked one of `view.choices`.
+    pub fn choose(&mut self, view: &FileView, path: &str) {
+        if !view.choices.iter().any(|c| c == path) {
+            return;
+        }
+        let Some(file) = Path::new(path).file_name().map(|f| f.to_string_lossy().to_lowercase()) else { return };
+        let slots: Vec<Slot> = self.asks.keys().filter(|s| format!("{}.{}", s.1, s.2) == file).cloned().collect();
+        let written = SystemTime::now();
+        for slot in slots {
+            self.asks.remove(&slot);
+            // the user said so: as certain as a file just opened
+            self.folders.insert(slot, Found { path: path.into(), written, fresh: true });
+        }
+        self.remember(file, Path::new(path));
     }
 
     /// `view` for a window, with what `resolve` last learnt about it.
     pub fn look(&self, cache: &AppCache, win: isize, title: &str, now: NaiveDateTime, hourly: bool) -> Option<FileView> {
-        let (name, ext) = parse_title(title)?;
-        let found = self.folders.get(&(win, name.to_lowercase(), ext));
-        self.view(cache, &name, found.map(|f| f.path.as_path()), found.is_some_and(|f| f.fresh), now, hourly)
+        let title = if passing(title) { self.titles.get(&win)? } else { title };
+        let t = parse_title(title)?;
+        let slot = (win, t.name.to_lowercase(), t.ext);
+        let found = self.folders.get(&slot);
+        let fresh = found.is_some_and(|f| f.fresh);
+        // a browser tab shows any download: only the one just recorded is taken for the work file
+        if t.browser && !fresh {
+            return None;
+        }
+        let mut view = self.view(cache, &t, found.map(|f| f.path.as_path()), fresh, now, hourly)?;
+        if found.is_none() {
+            view.choices = self.asks.get(&slot).cloned().unwrap_or_default();
+        }
+        Some(view)
     }
 
     fn glow(&self, cache: &AppCache, note: &TaskItem, now: NaiveDateTime, hourly: bool) -> Glow {
@@ -199,29 +377,32 @@ impl Memory {
         if quiet { Glow::Off } else { Glow::Breathe }
     }
 
-    /// What the file in front asks to show. `name` comes from the window title, `path` is where
+    /// What the file in front asks to show. `file` comes from the window title, `path` is where
     /// it was opened from, if that could be found out; `certain` says the path is not a guess.
     pub fn view(
         &self,
         cache: &AppCache,
-        name: &str,
+        file: &Titled,
         path: Option<&Path>,
         certain: bool,
         now: NaiveDateTime,
         hourly: bool,
     ) -> Option<FileView> {
-        let wanted = key(name);
+        let wanted = key(&file.name);
         if wanted.is_empty() {
             return None;
         }
-        let id = path.map_or_else(|| name.to_owned(), |p| p.to_string_lossy().into_owned());
+        let id = path.map_or_else(|| format!("{}.{}", file.name, file.ext), |p| p.to_string_lossy().into_owned());
         let folder = folder_name(&id);
+        // A short or common bare name proves nothing: only a note attached to this very path counts.
+        let vague = !file.shown && !certain && (wanted.chars().count() <= 2 || COMMON.contains(&wanted.as_str()));
+        let exact = |f: &str| path.is_some() && f.to_lowercase() == id.to_lowercase();
         let named: Vec<(&TaskItem, &String)> = cache
             .tasks
             .iter()
             .filter(|t| !t.completed)
             .filter_map(|t| Some((t, cache.task_files.get(&t.id)?)))
-            .filter(|(_, f)| identity(f).1 == wanted)
+            .filter(|(_, f)| if vague { exact(f) } else { alike(f, &id) })
             .collect();
         // Only a certain folder may hide namesakes elsewhere, and only if it has notes of its own.
         let narrow = certain && named.iter().any(|(_, f)| same_file(f, &id));
@@ -231,7 +412,7 @@ impl Memory {
             .unzip();
         let glows: Vec<Glow> = notes.iter().map(|n| self.glow(cache, n, now, hourly)).collect();
         let glow = [Glow::Breathe, Glow::Steady].into_iter().find(|g| glows.contains(g)).unwrap_or(Glow::Off);
-        Some(FileView { id, name: name.to_owned(), folder, notes, from, glow })
+        Some(FileView { id, name: file.name.clone(), folder, notes, from, glow, choices: Vec::new() })
     }
 
     /// "Sudah tahu": quiet until tomorrow, or a new note.
@@ -259,12 +440,8 @@ impl Memory {
         let today = now.date().format("%Y-%m-%d").to_string();
         let ahead = stamp(now);
         self.answers.retain(|_, a| a.at.starts_with(&today) || a.until.as_ref().is_some_and(|u| *u > ahead));
-        if let (Some(p), Ok(json)) = (&self.path, serde_json::to_vec(&self.answers)) {
-            // whole or not at all: a half-written file would forget every answer
-            let tmp = p.with_extension("tmp");
-            if std::fs::write(&tmp, json).is_ok() {
-                let _ = std::fs::rename(&tmp, p);
-            }
+        if let Some(p) = &self.path {
+            save(p, &self.answers);
         }
     }
 }
@@ -323,9 +500,16 @@ mod tests {
         c
     }
 
+    fn name(t: &str) -> Option<String> {
+        parse_title(t).map(|t| format!("{}.{}", t.name, t.ext))
+    }
+
+    fn skp(name: &str) -> Titled {
+        Titled { name: name.into(), ext: "skp", shown: false, path: None, browser: false }
+    }
+
     #[test]
     fn reads_the_file_name_from_the_title() {
-        let name = |t: &str| parse_title(t).map(|(n, e)| format!("{n}.{e}"));
         assert_eq!(name("RS TUV Lantai 2 - SketchUp 2026").as_deref(), Some("RS TUV Lantai 2.skp"));
         assert_eq!(name("Waduk Sari - tapak.pdf * - PDF-XChange Editor").as_deref(), Some("Waduk Sari - tapak.pdf"));
         assert_eq!(name("Untitled - SketchUp 2026"), None);
@@ -343,7 +527,7 @@ mod tests {
         assert!(!same_file(model, r"D:\Waduk Sari\Lama\Denah.skp"));
         let c = cache(&[("a", model, false), ("b", r"D:\RS TUV\Denah.skp", false)]);
         let ids = |path: Option<&str>| {
-            let v = Memory::default().view(&c, "Denah", path.map(Path::new), true, dt("2026-12-24T10:00:00"), false).unwrap();
+            let v = Memory::default().view(&c, &skp("Denah"), path.map(Path::new), true, dt("2026-12-24T10:00:00"), false).unwrap();
             (v.folder, v.notes.into_iter().map(|n| n.id).collect::<Vec<_>>())
         };
         assert_eq!(ids(Some(model)), (Some("Waduk Sari".into()), vec!["a".into()]));
@@ -368,10 +552,10 @@ mod tests {
     #[test]
     fn only_open_notes_of_this_file_are_shown() {
         let c = cache(&[("a", "Waduk Sari V1", false), ("b", "Waduk Sari", true), ("c", "RS TUV", false)]);
-        let v = Memory::default().view(&c, "Waduk Sari final", None, true, dt("2026-12-24T10:00:00"), false).unwrap();
+        let v = Memory::default().view(&c, &skp("Waduk Sari final"), None, true, dt("2026-12-24T10:00:00"), false).unwrap();
         assert_eq!(v.notes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["a"]);
         assert_eq!(v.glow, Glow::Breathe);
-        let empty = Memory::default().view(&c, "Lain", None, true, dt("2026-12-24T10:00:00"), false).unwrap();
+        let empty = Memory::default().view(&c, &skp("Lain"), None, true, dt("2026-12-24T10:00:00"), false).unwrap();
         assert!(empty.notes.is_empty() && empty.glow == Glow::Off);
     }
 
@@ -388,14 +572,18 @@ mod tests {
         assert_eq!(at(dragged(dt("2026-12-24T14:15:00"), 1), now), "14.30");
     }
 
-    const SKP: &str = "Denah - SketchUp 2026";
-    const IN_A: &str = r"D:\Waduk Sari\Denah.skp";
-    const IN_B: &str = r"D:\RS TUV\Denah.skp";
+    const SKP: &str = "Denah Blok A - SketchUp 2026";
+    const IN_A: &str = r"D:\Waduk Sari\Denah Blok A.skp";
+    const IN_B: &str = r"D:\RS TUV\Denah Blok A.skp";
 
     /// A shortcut to `path` written `secs` after some start.
-    fn found(path: &str, secs: u64, fresh: bool) -> Option<Found> {
-        let written = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
-        Some(Found { path: path.into(), written, fresh })
+    fn found(path: &str, secs: u64, fresh: bool) -> Lookup {
+        let written = UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        Lookup { found: Some(Found { path: path.into(), written, fresh }), choices: Vec::new() }
+    }
+
+    fn unsure() -> Lookup {
+        Lookup { found: None, choices: vec![IN_A.into(), IN_B.into()] }
     }
 
     fn twins() -> AppCache {
@@ -436,7 +624,7 @@ mod tests {
         let v = see(&m, 1, SKP);
         assert_eq!(ids(&v), ["a", "b"]);
         assert_eq!(v.from, [None, Some("RS TUV".into())]);
-        assert_eq!(v.label(), "Denah · Waduk Sari");
+        assert_eq!(v.label(), "Denah Blok A · Waduk Sari");
         m.resolve(2, SKP, |_, _| found(IN_A, 10, true));
         assert_eq!(ids(&see(&m, 2, SKP)), ["a"]);
     }
@@ -444,7 +632,7 @@ mod tests {
     #[test]
     fn a_moved_folder_still_finds_its_notes() {
         let mut m = Memory::default();
-        m.resolve(1, SKP, |_, _| found(r"D:\Arsip\Denah.skp", 10, true));
+        m.resolve(1, SKP, |_, _| found(r"D:\Arsip\Denah Blok A.skp", 10, true));
         let v = see(&m, 1, SKP);
         assert_eq!(ids(&v), ["a", "b"]);
         assert_eq!(v.from, [Some("Waduk Sari".into()), Some("RS TUV".into())]);
@@ -457,7 +645,7 @@ mod tests {
             assert_eq!(see(&m, 1, SKP).folder, None);
         }
         for _ in 0..30 {
-            m.resolve(1, SKP, |_, _| None);
+            m.resolve(1, SKP, |_, _| Lookup::default());
         }
         m.resolve(1, SKP, |_, _| found(IN_A, 10, true));
         assert_eq!(see(&m, 1, SKP).folder.as_deref(), Some("Waduk Sari"));
@@ -470,15 +658,15 @@ mod tests {
         m.resolve(1, SKP, |_, _| found(IN_A, 10, true));
         let v = see(&m, 1, SKP);
         m.acknowledge(&v, t0);
-        let unsaved = "Denah* - SketchUp 2026";
-        m.resolve(1, unsaved, |_, _| None);
+        let unsaved = "Denah Blok A* - SketchUp 2026";
+        m.resolve(1, unsaved, |_, _| Lookup::default());
         assert_eq!((see(&m, 1, unsaved).folder.as_deref(), see(&m, 1, unsaved).glow), (Some("Waduk Sari"), Glow::Steady));
         // the server gave the task its real id
         let mut synced = cache(&[("real", IN_A, false)]);
         synced.tasks[0].title = "a".into();
         assert_eq!(m.look(&synced, 1, SKP, t0, false).unwrap().glow, Glow::Steady);
         // the same note seen without a folder is the same answer
-        assert_eq!(m.view(&cache(&[("a", IN_A, false)]), "Denah", None, false, t0, false).unwrap().glow, Glow::Steady);
+        assert_eq!(m.view(&cache(&[("a", IN_A, false)]), &skp("Denah Blok A"), None, false, t0, false).unwrap().glow, Glow::Steady);
     }
 
     #[test]
@@ -486,9 +674,9 @@ mod tests {
         let c = cache(&[("a", "Waduk Sari", false)]);
         let title = "Waduk Sari";
         let t0 = dt("2026-12-24T10:00:00");
-        let glow = |m: &Memory, c: &AppCache, at: &str, hourly| m.view(c, title, None, true, dt(at), hourly).unwrap().glow;
+        let glow = |m: &Memory, c: &AppCache, at: &str, hourly| m.view(c, &skp(title), None, true, dt(at), hourly).unwrap().glow;
         let mut m = Memory::default();
-        let v = m.view(&c, title, None, true, t0, false).unwrap();
+        let v = m.view(&c, &skp(title), None, true, t0, false).unwrap();
 
         m.acknowledge(&v, t0);
         assert_eq!(glow(&m, &c, "2026-12-24T10:04:59", false), Glow::Steady);
@@ -507,5 +695,188 @@ mod tests {
         m.until(&v, t0, dt("2026-12-25T09:00:00"));
         assert_eq!(glow(&m, &c, "2026-12-25T08:59:00", false), Glow::Off);
         assert_eq!(glow(&m, &c, "2026-12-25T09:00:00", false), Glow::Breathe);
+    }
+
+    #[test]
+    fn reads_titles_of_every_proven_app() {
+        for (title, file) in [
+            ("nama.xlsx - Excel", "nama.xlsx"),
+            ("nama.pptx - PowerPoint", "nama.pptx"),
+            ("nama - PDF-XChange Editor", "nama.pdf"),
+            ("Autodesk AutoCAD 2024 - [nama.dxf]", "nama.dxf"),
+            ("Autodesk AutoCAD 2024 - [nama.dwg]", "nama.dwg"),
+            ("nama - SketchUp 2026", "nama.skp"),
+            ("nama* - SketchUp 2026", "nama.skp"),
+        ] {
+            assert_eq!(name(title).as_deref(), Some(file), "{title}");
+        }
+        for title in ["Autodesk AutoCAD 2024 - [Start]", "Untitled - SketchUp 2026", "Welcome to SketchUp"] {
+            assert_eq!(name(title), None, "{title}");
+        }
+    }
+
+    #[test]
+    fn a_hung_window_keeps_its_file() {
+        assert_eq!(name("nama - SketchUp 2026 (Not Responding)").as_deref(), Some("nama.skp"));
+        assert_eq!(name("Autodesk AutoCAD 2024 - [nama.dwg] (Not Responding)").as_deref(), Some("nama.dwg"));
+        assert_eq!(name("nama.xlsx - Excel (Not Responding)").as_deref(), Some("nama.xlsx"));
+    }
+
+    #[test]
+    fn only_known_endings_are_cut() {
+        assert_eq!(name("RS v2.1 - SketchUp 2026").as_deref(), Some("RS v2.1.skp"));
+        assert_eq!(name("denah.rev2 - SketchUp 2026").as_deref(), Some("denah.rev2.skp"));
+        assert_eq!(name("Autodesk AutoCAD 2024 - [denah.rev2.dwg]").as_deref(), Some("denah.rev2.dwg"));
+        assert_eq!(identity(r"D:\RS TUV\RS v2.1"), (Some(r"d:\rs tuv".into()), key("RS v2.1"), None));
+    }
+
+    #[test]
+    fn a_title_with_a_full_path_gives_the_folder() {
+        let path = |t: &str| parse_title(t).and_then(|t| Some((t.name, t.path?.to_string_lossy().into_owned())));
+        let logo = ("logo".to_owned(), r"D:\Proyek\Waduk - Sari\logo.cdr".to_owned());
+        assert_eq!(path(r"CorelDRAW 2024 - D:\Proyek\Waduk - Sari\logo.cdr"), Some(logo));
+        let unc = ("nama".to_owned(), r"\\nas\RS TUV\nama.dwg".to_owned());
+        assert_eq!(path(r"Autodesk AutoCAD 2024 - [\\nas\RS TUV\nama.dwg]"), Some(unc));
+        let marked = ("nama".to_owned(), r"D:\RS TUV\nama.pdf".to_owned());
+        assert_eq!(path(r"D:\RS TUV\nama.pdf * - PDF-XChange Editor"), Some(marked));
+        assert_eq!(name("Waduk Sari - tapak.xlsx - Excel").as_deref(), Some("Waduk Sari - tapak.xlsx"));
+        assert_eq!(name("nama.psd @ 50% (RGB/8) *").as_deref(), Some("nama.psd"));
+    }
+
+    #[test]
+    fn browser_explorer_and_mail_titles() {
+        let browser = |t: &str| parse_title(t).map(|t| t.browser);
+        assert_eq!(browser("nama.pdf - Google Chrome"), Some(true));
+        assert_eq!(browser("nama.pdf - Personal - Microsoft\u{200b} Edge"), Some(true));
+        assert_eq!(browser("nama.pdf - File Explorer"), None);
+        assert_eq!(browser("Re: denah.pdf - Outlook"), None);
+        assert_eq!(browser("[Detail Edge.dwg]"), Some(false));
+    }
+
+    #[test]
+    fn a_browser_file_shows_only_when_just_recorded() {
+        let title = "nama.pdf - Google Chrome";
+        let mut m = Memory::default();
+        let seen = |m: &Memory| m.look(&AppCache::default(), 1, title, dt("2026-12-24T10:00:00"), false).is_some();
+        assert!(!seen(&m));
+        m.resolve(1, title, |_, _| found(r"D:\RS TUV\nama.pdf", 10, false));
+        assert!(!seen(&m));
+        m.resolve(1, title, |_, _| found(r"D:\RS TUV\nama.pdf", 20, true));
+        assert!(seen(&m));
+    }
+
+    #[test]
+    fn a_dialog_title_keeps_the_file() {
+        let mut m = Memory::default();
+        m.resolve(1, SKP, |_, _| found(IN_A, 10, true));
+        for title in ["AutoCAD", "Layer", "Properties", "Save Drawing As", "AutoCAD Alert", "Opening nama.dwg"] {
+            m.resolve(1, title, |_, _| found(IN_B, 20, true));
+            assert_eq!(see(&m, 1, title).id, IN_A, "{title}");
+        }
+        let now = dt("2026-12-24T10:00:00");
+        assert!(m.look(&twins(), 1, "Autodesk AutoCAD 2024 - [Start]", now, false).is_none());
+        assert!(m.look(&twins(), 2, "Layer", now, false).is_none());
+        // a closed file stays closed, and a hung dialog is still a dialog
+        assert!(m.look(&twins(), 1, "AutoCAD (Not Responding)", now, false).is_some());
+        m.resolve(1, "Autodesk AutoCAD 2024 - [Start]", |_, _| Lookup::default());
+        assert!(m.look(&twins(), 1, "Layer", now, false).is_none());
+        assert!(parse_title("Waduk Sari.pdf - Outlook").is_none());
+    }
+
+    #[test]
+    fn links_from_the_last_version_still_match() {
+        assert!(alike("Waduk Sari", "Waduk Sari.skp"));
+        assert!(alike("Waduk Sari", r"D:\RS TUV\Waduk Sari.pdf"));
+        assert!(!alike("Waduk Sari", "Waduk Sari.dwg"));
+        assert!(!alike("Waduk Sari", "Waduk Sari.xlsx"));
+    }
+
+    #[test]
+    fn only_pdf_crosses_kinds() {
+        for e in ["skp", "dwg", "dxf"] {
+            assert!(alike("Waduk Sari.pdf", &format!("Waduk Sari.{e}")));
+            assert!(alike(&format!("Waduk Sari.{e}"), "Waduk Sari.pdf"));
+        }
+        for (a, b) in [("pdf", "xlsx"), ("dwg", "dxf"), ("skp", "dwg")] {
+            assert!(!alike(&format!("Waduk Sari.{a}"), &format!("Waduk Sari.{b}")), "{a} {b}");
+        }
+    }
+
+    #[test]
+    fn common_names_need_proof() {
+        let c = cache(&[("bare", "denah", false), ("full", r"D:\RS TUV\denah.skp", false)]);
+        let seen = |title: &str, path: Option<&str>, fresh| {
+            let v = Memory::default().view(&c, &parse_title(title).unwrap(), path.map(Path::new), fresh, dt("2026-12-24T10:00:00"), false).unwrap();
+            v.notes.into_iter().map(|n| n.id).collect::<Vec<_>>()
+        };
+        let title = "denah - SketchUp 2026";
+        assert!(seen(title, None, false).is_empty());
+        assert_eq!(seen(title, Some(r"d:\rs tuv\Denah.skp"), false), ["full"]);
+        assert_eq!(seen("denah.skp - SketchUp 2026", None, false), ["bare", "full"]);
+        assert_eq!(seen(title, Some(r"D:\RS TUV\denah.skp"), true), ["bare", "full"]);
+    }
+
+    #[test]
+    fn the_id_is_a_path_or_name_with_ending() {
+        let id = |path: Option<&str>| {
+            let t = parse_title("Autodesk AutoCAD 2024 - [Waduk Sari.DWG]").unwrap();
+            Memory::default().view(&AppCache::default(), &t, path.map(Path::new), false, dt("2026-12-24T10:00:00"), false).unwrap().id
+        };
+        assert_eq!(id(None), "Waduk Sari.dwg");
+        assert_eq!(id(Some(r"D:\RS TUV\Waduk Sari.dwg")), r"D:\RS TUV\Waduk Sari.dwg");
+    }
+
+    #[test]
+    fn asks_once_for_the_folder() {
+        let mut m = Memory::default();
+        m.resolve(1, SKP, |_, _| unsure());
+        m.resolve(2, SKP, |_, _| unsure());
+        let v = see(&m, 1, SKP);
+        assert_eq!(v.choices, [IN_A, IN_B]);
+        m.choose(&v, r"D:\Lain\Denah Blok A.skp");
+        assert_eq!(see(&m, 1, SKP).folder, None);
+        m.choose(&v, IN_B);
+        for win in [1, 2, 3] {
+            m.resolve(win, SKP, |_, _| unsure());
+            let v = see(&m, win, SKP);
+            assert_eq!((v.folder.as_deref(), v.choices.len()), (Some("RS TUV"), 0), "window {win}");
+        }
+        // the answer also sorts out the twins, and leaves a settled window alone
+        assert_eq!(ids(&see(&m, 1, SKP)), ["b"]);
+        m.resolve(4, SKP, |_, _| found(IN_A, 10, true));
+        m.resolve(5, SKP, |_, _| unsure());
+        let mut n = Memory::default();
+        n.resolve(1, SKP, |_, _| found(IN_A, 10, true));
+        n.resolve(2, SKP, |_, _| unsure());
+        n.known.clear();
+        n.resolve(3, SKP, |_, _| unsure());
+        n.choose(&see(&n, 3, SKP), IN_B);
+        assert_eq!(see(&n, 1, SKP).folder.as_deref(), Some("Waduk Sari"));
+    }
+
+    #[test]
+    fn a_known_folder_is_not_asked_when_the_shortcut_ages() {
+        let mut m = Memory::default();
+        m.resolve(1, SKP, |_, _| found(IN_A, 10, true));
+        m.resolve(1, SKP, |_, _| unsure());
+        let v = see(&m, 1, SKP);
+        assert_eq!((v.folder.as_deref(), v.choices.len()), (Some("Waduk Sari"), 0));
+    }
+
+    #[test]
+    fn the_answer_survives_a_restart() {
+        let dir = std::env::temp_dir().join(format!("see-folders-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let start = || Memory::at(Some(dir.join("files.json")));
+        std::fs::write(dir.join("folders.json"), "{broken").unwrap();
+        let mut m = start();
+        m.resolve(1, SKP, |_, _| unsure());
+        let v = see(&m, 1, SKP);
+        m.choose(&v, IN_B);
+        let mut again = start();
+        again.resolve(7, SKP, |_, _| unsure());
+        let v = see(&again, 7, SKP);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!((v.folder.as_deref(), v.choices.len()), (Some("RS TUV"), 0));
     }
 }

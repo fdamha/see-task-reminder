@@ -144,6 +144,8 @@ pub enum Action {
     RemindAck(String),
     /// An answer to the notes of the file in front.
     File(FileAnswer),
+    /// The folder (full file path) the user says the file in front came from.
+    PickFolder(String),
     /// Open the calendar for one task.
     PickDate { project_id: String, task_id: String, current: Option<String> },
     OpenPalette,
