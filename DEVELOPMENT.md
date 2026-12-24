@@ -444,7 +444,7 @@ Semua fitur v0.8.0 tetap ada; ini hanya menambah. Tanpa AI/API.
 * Gelombang 2, sesudah gelombang 1 di-merge: 18.4 semua jendela, Recent, **dan nyala notch untuk aplikasi tertaut**; 18.5 "Sedang kerjakan ini"; 18.6 folder proyek (📎 mati → file → proyek, "Pilih folder proyek…").
 * Prompt: `agent_analysis/fase18/`.
 
-* **18.7 bunyi notifikasi (permintaan user 2026-12-24, gelombang 2):** bunyi minimalis untuk tiap notifikasi Fase 18, cukup menarik perhatian tanpa mengganggu, selaras dengan kotak panel dan notch (tenang, hangat). Karakter belum dipilih; contoh: `agent_analysis/2026-12-24_bunyi/`.
+* **18.7 bunyi notifikasi (permintaan user 2026-12-24, gelombang 2):** bunyi minimalis untuk tiap notifikasi Fase 18, cukup menarik perhatian tanpa mengganggu, selaras dengan kotak panel dan notch (tenang, hangat). **Dipilih user: "B, tetes"** (`agent_analysis/2026-12-24_bunyi/B-tetes.wav`, isinya berurutan catatan / tertinggal / deadline; pembuatnya `buat.py`). Usul aturan, belum dijawab: sekali saat notch mulai menyala; diam saat fokus, terkunci, layar penuh; bisa dimatikan di Pengaturan; deadline ikut memakai bunyi ini (mengganti bunyi bawaan balon Windows).
 
 **Kontrak penyimpanan tautan (keputusan agen, dipakai 18.2 dan 18.3):**
 * `cache.task_files` (tugas → file): alamat lengkap, atau `nama.ext` bila folder tak diketahui. Nilai lama tanpa akhiran (dari v0.8.0, hanya SketchUp/PDF) tetap sah. Akhiran yang dikenal: skp dwg dxf pdf xlsx xls docx doc pptx ppt psd ai cdr jpg jpeg png; titik lain adalah bagian nama.

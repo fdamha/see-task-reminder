@@ -7,6 +7,9 @@ KARAKTER = {
     "A-kayu": ([(1, 1.0, .11), (3.93, .22, .035), (9.2, .05, .012)], 0),   # marimba kecil, hangat
     "B-tetes": ([(1, 1.0, .09), (2, .10, .05)], -0.18),                    # tetes air, nada naik sedikit
     "C-kaca": ([(1, 1.0, .30), (2.76, .18, .14), (5.4, .05, .07)], 0),     # denting lembut
+    "D-felt": ([(.5, 1.0, .16), (1, .45, .09), (1.5, .08, .04)], 0),        # rendah, empuk
+    "E-kalimba": ([(1, 1.0, .22), (2, .28, .08), (5.95, .14, .025)], 0),   # petikan besi kecil
+    "F-ketuk": ([(1, 1.0, .028), (2.31, .5, .014), (4.7, .2, .007)], .25), # ketukan kering, sangat singkat
 }
 # (mulai detik, frekuensi Hz)
 KEJADIAN = {
