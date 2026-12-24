@@ -116,7 +116,9 @@ impl App {
     fn poll_file(&mut self) {
         let now = chrono::Local::now().naive_local();
         let front = self.front_window();
-        let view = front.and_then(|(win, t)| self.files.look(&self.data.cache, win, &t, now, self.data.settings.relight));
+        let front = front.as_ref().map(|(win, t)| (*win, t.as_str()));
+        // a hand-picked file needs no window in front, only somebody to see it
+        let view = (self.loaded && self.gate.here()).then(|| self.files.current(&self.data.cache, front, now, self.data.settings.relight)).flatten();
         if view != self.data.file {
             let had = self.has_card();
             self.data.file = view;
@@ -135,6 +137,16 @@ impl App {
         if sound::audible(self.data.settings.sound, self.gate.here(), quiet) {
             sound::play(sound);
         }
+    }
+
+    fn work_on(&mut self, file: Option<String>) {
+        for f in &mut self.list {
+            f.manual_changed(file.is_some());
+        }
+        self.files.set_manual(file);
+        self.hover = None;
+        self.poll_file();
+        self.dirty = true;
     }
 
     /// Set the glow's strength now, and keep the timer only while it has to move.
@@ -164,9 +176,12 @@ impl App {
             self.dirty = true;
         }
         // the closed notch is breathing for these notes: ring when that starts
-        if glow == Glow::Breathe && !dim && !self.panel.is_open() && !self.data.capture && self.gate.here() {
+        if glow == Glow::Breathe && !dim && self.gate.here() {
             let notes = self.data.file.iter().flat_map(|f| f.notes.iter().map(|n| n.id.as_str()));
-            if self.lit.starts(notes, Instant::now()) {
+            if self.panel.is_open() || self.data.capture {
+                // the panel hides the notch: closing it is not a new lighting
+                self.lit.keep(notes, Instant::now());
+            } else if self.lit.starts(notes, Instant::now()) {
                 self.ring(sound::Sound::Note);
             }
         }
@@ -1157,6 +1172,12 @@ impl App {
                 self.poll_file();
                 self.dirty = true;
             }
+            Some(Action::Work(file)) => self.work_on(file),
+            Some(Action::PickWork) => {
+                if let Some(file) = self.ask_file()? {
+                    self.work_on(Some(file));
+                }
+            }
             Some(Action::RemindLater) => {
                 self.reminder.later();
                 self.hover = None;
@@ -1280,6 +1301,14 @@ impl App {
     }
 
     fn pick_file(&mut self, req: &features::MenuRequest) -> Result<()> {
+        if let Some(path) = self.ask_file()? {
+            self.set_link(req, features::Link::File(path));
+        }
+        Ok(())
+    }
+
+    /// The Windows Open dialog over the panel.
+    fn ask_file(&mut self) -> Result<Option<String>> {
         // the menu has to leave the screen: nothing is drawn while the dialog is open
         self.hover = None;
         self.dirty = true;
@@ -1299,10 +1328,7 @@ impl App {
         while window::left_down() {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        if let Some(path) = file {
-            self.set_link(req, features::Link::File(path));
-        }
-        Ok(())
+        Ok(file)
     }
 
     /// Everything the next frame depends on. Returns true while a hover highlight is fading.

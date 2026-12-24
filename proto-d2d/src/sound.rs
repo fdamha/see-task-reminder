@@ -57,6 +57,15 @@ impl Lit {
         }
         new
     }
+
+    /// Call while the notch is out of sight: what was lit lately stays so, nothing new is marked.
+    pub fn keep<'a>(&mut self, ids: impl Iterator<Item = &'a str>, now: Instant) {
+        for id in ids {
+            if let Some(t) = self.0.get_mut(id).filter(|t| now.duration_since(**t) <= AGAIN_AFTER) {
+                *t = now;
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -85,6 +94,22 @@ mod tests {
         // away for a minute and back, then away for longer
         assert!(!lit.starts(["a"].into_iter(), at(1260)));
         assert!(lit.starts(["a"].into_iter(), at(1260 + 301)));
+    }
+
+    #[test]
+    fn a_long_look_at_the_panel_is_not_a_new_lighting() {
+        let (mut lit, t0) = (Lit::default(), Instant::now());
+        let at = |s| t0 + Duration::from_secs(s);
+        assert!(lit.starts(["a"].into_iter(), at(0)));
+        for s in (2..900).step_by(2) {
+            lit.keep(["a", "b"].into_iter(), at(s));
+        }
+        assert!(!lit.starts(["a"].into_iter(), at(900)));
+        // a note first seen behind the panel still rings once the notch shows it
+        assert!(lit.starts(["b"].into_iter(), at(900)));
+        // and one that had long gone dark is not kept alive by the panel
+        lit.keep(["a"].into_iter(), at(2000));
+        assert!(lit.starts(["a"].into_iter(), at(2000)));
     }
 
     #[test]
