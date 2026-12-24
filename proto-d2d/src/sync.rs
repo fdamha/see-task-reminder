@@ -363,7 +363,7 @@ fn worker_loop(
                         };
                         let mut file_failed = false;
                         let filed = match (&parent_id, task.file) {
-                            (Some(pid), Some(file)) => storage::set_task_file(pid.clone(), file).map_err(|_| file_failed = true).ok(),
+                            (Some(pid), Some(link)) => store_link(pid.clone(), link).map_err(|_| file_failed = true).ok(),
                             _ => None,
                         };
                         // the later write holds both
@@ -489,12 +489,7 @@ fn worker_loop(
             }
             Ok(Cmd::SetLink { task_id, link }) => {
                 if guard_old_app(&mut last_cache, &mut needs_login, &send) {
-                    let res = match link {
-                        Link::File(file) => storage::set_task_file(task_id, file),
-                        Link::App(app) => storage::set_task_app(task_id, app),
-                        Link::Clear => storage::clear_task_links(task_id),
-                    }
-                    .map(local);
+                    let res = store_link(task_id, link).map(local);
                     if !report(res, "Gagal simpan tautan", &mut last_cache, &mut needs_login, &send) {
                         return;
                     }
@@ -769,6 +764,15 @@ fn completed_to_clear(tasks: &[TaskItem]) -> Vec<(String, String)> {
 enum Target<'a> {
     Web(&'a str),
     File(String),
+}
+
+fn store_link(task_id: String, link: Link) -> Result<AppCache, String> {
+    match link {
+        Link::File(file) => storage::set_task_file(task_id, file),
+        Link::Folder(folder) => storage::set_task_folder(task_id, folder),
+        Link::App(app) => storage::set_task_app(task_id, app),
+        Link::Clear => storage::clear_task_links(task_id),
+    }
 }
 
 /// Note text can come from outside: only web links and existing, non-executable local files.

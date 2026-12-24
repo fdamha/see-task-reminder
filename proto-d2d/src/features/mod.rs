@@ -11,6 +11,7 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 
 use crate::data::{Shared, TaskChange};
+use crate::filemem::FileView;
 use crate::paint;
 use crate::settings::Settings;
 use crate::snooze;
@@ -21,6 +22,7 @@ mod capture;
 mod cards;
 mod category;
 mod ctxmenu;
+pub use ctxmenu::pick_folder;
 mod datepicker;
 mod palette;
 mod filebox;
@@ -114,6 +116,8 @@ pub enum Action {
     Link { req: Box<MenuRequest>, link: Link },
     /// Choose a file for this task in the Windows dialog.
     PickFile(Box<MenuRequest>),
+    /// The same for a project folder.
+    PickProject(Box<MenuRequest>),
     /// Show the settings page.
     OpenSettings,
     /// "system", "light" or "dark".
@@ -184,15 +188,68 @@ pub enum Pick {
     Arrange,
     Link(Link),
     PickFile,
+    PickProject,
 }
 
-/// What a task gets linked to; both kinds are kept on this laptop only.
+/// What a task gets linked to; all kinds are kept on this laptop only.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Link {
     File(String),
+    /// A project folder: the note belongs to every work file in it.
+    Folder(String),
     App(AppLink),
-    /// Remove both.
+    /// Remove all of them.
     Clear,
+}
+
+/// The last part of a folder path.
+pub fn folder_label(dir: &str) -> &str {
+    let dir = dir.trim_end_matches('\\');
+    dir.rsplit('\\').next().unwrap_or(dir)
+}
+
+/// The 📎 of the input boxes while it is on, taken from the file in front when it was turned on.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Clip {
+    pub id: String,
+    pub name: String,
+    /// Project folder of that file, when it is surely known.
+    pub folder: Option<String>,
+    /// Second step of the button: attach to the folder, not to the file.
+    pub project: bool,
+}
+
+impl Clip {
+    /// One press: off, the file, its project (if the folder is known), off.
+    pub fn next(on: Option<Self>, view: Option<&FileView>) -> Option<Self> {
+        match on {
+            None => view.map(|v| Self { id: v.id.clone(), name: v.label(), folder: v.project.clone(), project: false }),
+            Some(c) if !c.project && c.folder.is_some() => Some(Self { project: true, ..c }),
+            Some(_) => None,
+        }
+    }
+
+    pub fn label(&self) -> String {
+        match self.folder.as_deref().filter(|_| self.project) {
+            Some(dir) => format!("Proyek: {}", folder_label(dir)),
+            None => self.name.clone(),
+        }
+    }
+
+    pub fn link(&self) -> Link {
+        match self.folder.as_ref().filter(|_| self.project) {
+            Some(dir) => Link::Folder(dir.clone()),
+            None => Link::File(self.id.clone()),
+        }
+    }
+
+    /// What the next press does.
+    pub fn tip(&self) -> &'static str {
+        match (self.project, &self.folder) {
+            (false, Some(_)) => "Klik: tempelkan ke folder proyek",
+            _ => "Klik: lepas tautan",
+        }
+    }
 }
 
 /// Focus mode as picked in the palette.
@@ -235,8 +292,8 @@ pub struct NewTask {
     pub due: Option<String>,
     /// Local HH:MM, kept on this laptop only.
     pub time: Option<String>,
-    /// Work file the note is attached to ("📎"), kept on this laptop only.
-    pub file: Option<String>,
+    /// File or project folder the note is attached to ("📎"), kept on this laptop only.
+    pub file: Option<Link>,
     pub subtasks: Vec<String>,
     /// The text as typed, to give it back if the write is refused.
     pub raw: String,

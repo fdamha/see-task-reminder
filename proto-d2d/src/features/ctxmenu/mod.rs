@@ -9,6 +9,9 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
     DWRITE_TEXT_ALIGNMENT_LEADING,
 };
+use windows::Win32::Foundation::HWND;
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH};
 use windows_numerics::Vector2;
 
 use crate::data::Shared;
@@ -81,6 +84,7 @@ enum Item {
     Links,
     LinkFile,
     PickFile,
+    PickProject,
     LinkApp,
     Unlink,
 }
@@ -102,6 +106,7 @@ impl Item {
             Self::PickFile => (11, 0),
             Self::LinkApp => (12, 0),
             Self::Unlink => (13, 0),
+            Self::PickProject => (14, 0),
         }
     }
 
@@ -121,6 +126,7 @@ impl Item {
             11 => Some(Self::PickFile),
             12 => Some(Self::LinkApp),
             13 => Some(Self::Unlink),
+            14 => Some(Self::PickProject),
             _ => None,
         }
     }
@@ -162,6 +168,7 @@ fn focus_items(mode: &Mode) -> Vec<Item> {
                     out.push(Item::LinkFile);
                 }
                 out.push(Item::PickFile);
+                out.push(Item::PickProject);
                 if req.app.is_some() {
                     out.push(Item::LinkApp);
                 }
@@ -256,6 +263,7 @@ impl CtxMenu {
             Item::Arrange => Pick::Arrange,
             Item::LinkFile => Pick::Link(Link::File(req.file.as_ref()?.0.clone())),
             Item::PickFile => Pick::PickFile,
+            Item::PickProject => Pick::PickProject,
             Item::LinkApp => Pick::Link(Link::App(req.app.clone()?)),
             Item::Unlink => Pick::Link(Link::Clear),
         };
@@ -531,6 +539,7 @@ impl Feature for CtxMenu {
                                 draw_row(f, y, item, CIRCLE_EDIT, Icon::Clip, &format!("Tautkan ke {name}"), false);
                             }
                             Item::PickFile => draw_row(f, y, item, CIRCLE_COPY, Icon::Note, "Pilih file…", false),
+                            Item::PickProject => draw_row(f, y, item, CIRCLE_SUBTASK, Icon::Grid, "Pilih folder proyek…", false),
                             Item::LinkApp => {
                                 y += GROUP_MY;
                                 draw_divider(f, y);
@@ -652,6 +661,21 @@ impl Feature for CtxMenu {
     }
 }
 
+/// The system's folder dialog; `None` when it was cancelled.
+pub fn pick_folder(owner: HWND) -> Option<String> {
+    // SAFETY: COM calls on the UI thread; owner is our window, and the returned string is freed once.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        dialog.SetOptions(dialog.GetOptions().ok()? | FOS_FORCEFILESYSTEM | FOS_PICKFOLDERS).ok()?;
+        dialog.Show(Some(owner)).ok()?;
+        let name = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = name.to_string().ok();
+        CoTaskMemFree(Some(name.0 as *const _));
+        path
+    }
+}
+
 fn fill_rrect(f: &Frame, r: [f32; 4], rad: f32, hex: u32, alpha: f32) {
     // SAFETY: f.dc and f.brush are valid inside BeginDraw/EndDraw.
     unsafe {
@@ -720,6 +744,7 @@ mod tests {
             if !done {
                 want.extend(file.then_some(Item::LinkFile));
                 want.push(Item::PickFile);
+                want.push(Item::PickProject);
                 want.extend(app.then_some(Item::LinkApp));
             }
             want.extend(linked.then_some(Item::Unlink));

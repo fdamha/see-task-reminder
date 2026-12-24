@@ -115,6 +115,10 @@ impl App {
         let now = chrono::Local::now().naive_local();
         let front = self.front_window();
         let view = front.and_then(|(win, t)| self.files.look(&self.data.cache, win, &t, now, self.data.settings.relight));
+        // a project lights once a day; a light dimmed by focus mode has not been seen
+        if let Some(v) = view.as_ref().filter(|_| !self.panel.behavior.focus_active(Instant::now())) {
+            self.files.project_seen(&self.data.cache, v, now);
+        }
         if view != self.data.file {
             let had = self.has_card();
             self.data.file = view;
@@ -878,6 +882,10 @@ impl App {
         let action = match action {
             Some(Action::Menu(req)) => {
                 let mut req = Some(req);
+                // the cards know only of file and app links
+                if let Some(r) = &mut req {
+                    r.linked |= self.data.cache.task_folders.contains_key(&r.task_id);
+                }
                 for f in &mut self.list {
                     // only the menu overlay implements this
                     if let Some(r) = req.take_if(|_| f.modal_host()) {
@@ -920,6 +928,7 @@ impl App {
                     Pick::Delete => Some(Action::Delete { project_id: req.project_id, task_id: req.task_id }),
                     Pick::Link(link) => Some(Action::Link { req: Box::new(req), link }),
                     Pick::PickFile => Some(Action::PickFile(Box::new(req))),
+                    Pick::PickProject => Some(Action::PickProject(Box::new(req))),
                     Pick::Size(size) => Some(Action::SetLayout {
                         tab: self.data.active.clone(),
                         task_id: req.task_id,
@@ -943,7 +952,8 @@ impl App {
         match action {
             None | Some(Action::Menu(_) | Action::Picked(..)) => {}
             Some(Action::Link { req, link }) => self.set_link(&req, link),
-            Some(Action::PickFile(req)) => self.pick_file(&req)?,
+            Some(Action::PickFile(req)) => self.pick_file(&req, false)?,
+            Some(Action::PickProject(req)) => self.pick_file(&req, true)?,
             Some(Action::SetStarred(ids)) => {
                 let old = self.data.cache.starred_task_ids.clone();
                 let text = if ids.iter().any(|id| !old.contains(id)) { "Disematkan ke Fokus" } else { "Dilepas dari Fokus" };
@@ -1250,6 +1260,7 @@ impl App {
         data_changed(&self.data, &mut self.list);
         let text = match &link {
             features::Link::File(path) => format!("Ditautkan ke {}", path.rsplit(['\\', '/']).next().unwrap_or(path)),
+            features::Link::Folder(dir) => format!("Ditautkan ke folder {}", features::folder_label(dir)),
             features::Link::App(app) => format!("Ditautkan ke {}", app.name),
             features::Link::Clear => "Tautan dilepas".into(),
         };
@@ -1261,12 +1272,13 @@ impl App {
         self.dirty = true;
     }
 
-    fn pick_file(&mut self, req: &features::MenuRequest) -> Result<()> {
+    /// `project`: a folder is picked instead of a file.
+    fn pick_file(&mut self, req: &features::MenuRequest, project: bool) -> Result<()> {
         // the menu has to leave the screen: nothing is drawn while the dialog is open
         self.hover = None;
         self.dirty = true;
         self.frame(false)?;
-        let file = system::pick_file(self.hwnd);
+        let file = if project { features::pick_folder(self.hwnd) } else { system::pick_file(self.hwnd) };
         // we never activate by ourselves, and `restore_focus` only acts from the front
         let prev = system::take_focus(self.hwnd);
         // what piled up behind the dialog would close the panel and read the disk over and over
@@ -1282,7 +1294,7 @@ impl App {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         if let Some(path) = file {
-            self.set_link(req, features::Link::File(path));
+            self.set_link(req, if project { features::Link::Folder(path) } else { features::Link::File(path) });
         }
         Ok(())
     }
