@@ -299,6 +299,19 @@ pub struct Memory {
     titles: BTreeMap<isize, String>,
     /// Lowercase project folder to when its notes were last in front, on the day they lit.
     projects: BTreeMap<String, String>,
+    /// "Sedang kerjakan ini": the link the user picked. Never saved, so it ends when See closes.
+    manual: Option<String>,
+}
+
+/// The files open notes are attached to, each once, in list order.
+pub fn linked(cache: &AppCache) -> Vec<&str> {
+    let mut out: Vec<&str> = Vec::new();
+    for file in cache.tasks.iter().filter(|t| !t.completed).filter_map(|t| cache.task_files.get(&t.id)) {
+        if !out.iter().any(|f| f.to_lowercase() == file.to_lowercase()) {
+            out.push(file);
+        }
+    }
+    out
 }
 
 impl Memory {
@@ -368,6 +381,25 @@ impl Memory {
                 self.asks.insert(slot, choices.iter().map(|p| p.to_string_lossy().into_owned()).collect());
             }
         }
+    }
+
+    /// `Some` = work on this file whatever is in front; `None` = back to recognising.
+    pub fn set_manual(&mut self, link: Option<String>) {
+        self.manual = link;
+    }
+
+    /// The hand-picked file if there is one, else `look` at the window in front.
+    pub fn current(&self, cache: &AppCache, front: Option<(isize, &str)>, now: NaiveDateTime, hourly: bool) -> Option<FileView> {
+        let Some(link) = &self.manual else {
+            let (win, title) = front?;
+            return self.look(cache, win, title, now, hourly);
+        };
+        let file = link.rsplit('\\').next().unwrap_or(link);
+        let name = split_ext(file).0.to_owned();
+        let titled = Titled { name: name.clone(), ext: "", shown: true, path: None, browser: false };
+        // a name made of version words only has nothing to compare: still show it, so it can be stopped
+        let bare = || FileView { id: link.clone(), name, folder: folder_name(link), project: None, notes: Vec::new(), from: Vec::new(), glow: Glow::Off, choices: Vec::new() };
+        Some(self.view(cache, &titled, Some(Path::new(link)), true, now, hourly).unwrap_or_else(bare))
     }
 
     /// The user picked one of `view.choices`.
@@ -507,7 +539,7 @@ impl Memory {
             .unzip();
         let mut glows: Vec<Glow> = notes.iter().map(|n| self.glow(cache, n, now, hourly)).collect();
         // a guessed folder says nothing about the project
-        let project = id.rsplit_once('\\').filter(|_| certain && !PICTURES.contains(&file.ext)).map(|(dir, _)| dir.to_owned());
+        let project = id.rsplit_once('\\').filter(|_| certain && !split_ext(&id).1.is_some_and(|e| PICTURES.contains(&e))).map(|(dir, _)| dir.to_owned());
         if project.is_some() {
             for t in cache.tasks.iter().filter(|t| !t.completed) {
                 let Some(dir) = cache.task_folders.get(&t.id).filter(|dir| inside(&id, dir)) else { continue };
@@ -1027,6 +1059,41 @@ mod tests {
         assert_eq!(read("Dr.ai Clinic.xlsx - Excel").as_deref(), Some("Dr.ai Clinic.xlsx"));
         assert_eq!(read("poster.psd @ 50% (logo.png, RGB/8) *").as_deref(), Some("poster.psd"));
         assert_eq!(read(r"CorelDRAW 2024 - D:\Proyek\Export.pdf (2026)\logo.cdr").as_deref(), Some("logo.cdr"));
+    }
+
+    #[test]
+    fn a_hand_picked_file_wins_until_stopped() {
+        let now = dt("2026-12-24T10:00:00");
+        let mut c = twins();
+        c.tasks.push(note("c", false));
+        c.task_files.insert("c".into(), "logo.psd".into());
+        let mut m = Memory::default();
+        m.resolve(1, SKP, |_, _| found(IN_A, 10, true));
+        let now_on = |m: &Memory, front| m.current(&c, front, now, false);
+
+        m.set_manual(Some("logo.psd".into()));
+        for front in [Some((1, SKP)), Some((2, "Berita - Mozilla Firefox")), None] {
+            let v = now_on(&m, front).unwrap();
+            assert_eq!((v.id.as_str(), ids(&v), v.glow), ("logo.psd", vec!["c"], Glow::Breathe));
+        }
+        m.set_manual(None);
+        assert_eq!(ids(&now_on(&m, Some((1, SKP))).unwrap()), ["a"]);
+        assert!(now_on(&m, None).is_none());
+        // a hand-picked file wakes its project; a picture never does
+        let project = in_project(&["p"]);
+        for (file, want) in [(r"D:\RS TUV\tapak.dwg", vec!["p"]), (r"D:\RS TUV\foto.jpg", vec![])] {
+            m.set_manual(Some(file.into()));
+            assert_eq!(ids(&m.current(&project, None, now, false).unwrap()), want, "{file}");
+        }
+        // a file whose name leaves nothing to compare can still be picked, and so stopped
+        m.set_manual(Some("final v2.psd".into()));
+        assert!(now_on(&m, None).unwrap().notes.is_empty());
+    }
+
+    #[test]
+    fn linked_files_are_listed_once_and_only_for_open_notes() {
+        let c = cache(&[("a", "Waduk Sari.skp", false), ("b", "waduk sari.SKP", false), ("c", "lama.pdf", true), ("d", "logo.psd", false)]);
+        assert_eq!(linked(&c), ["Waduk Sari.skp", "logo.psd"]);
     }
 
     #[test]
