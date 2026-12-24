@@ -117,8 +117,9 @@ impl App {
         let front = front.as_ref().map(|(win, t)| (*win, t.as_str()));
         // a hand-picked file needs no window in front, only somebody to see it
         let view = (self.loaded && self.gate.here()).then(|| self.files.current(&self.data.cache, front, now, self.data.settings.relight)).flatten();
-        // a project lights once a day; a light dimmed by focus mode has not been seen
-        if let Some(v) = view.as_ref().filter(|_| !self.panel.behavior.focus_active(Instant::now())) {
+        // a project lights once a day; a light dimmed by focus mode or covered by a deadline has not been seen
+        let unseen = !self.data.reminder.is_empty() || self.panel.behavior.focus_active(Instant::now());
+        if let Some(v) = view.as_ref().filter(|_| !unseen) {
             self.files.project_seen(&self.data.cache, v, now);
         }
         if view != self.data.file {
