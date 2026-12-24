@@ -4,8 +4,8 @@ use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NOTIFYICONDATAW, NOTIFY_ICON_MESSAGE,
+    Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_NOSOUND, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    NOTIFYICONDATAW, NOTIFY_ICON_INFOTIP_FLAGS, NOTIFY_ICON_MESSAGE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, DestroyIcon, DestroyMenu, FindWindowW, GetCursorPos,
@@ -175,11 +175,21 @@ impl Tray {
 
     /// Short Windows notification from the tray icon.
     pub fn balloon(&self, text: &str) {
+        self.show_balloon(text, Default::default());
+    }
+
+    /// The same without the Windows sound: the caller plays its own, or none.
+    pub fn silent_balloon(&self, text: &str) {
+        self.show_balloon(text, NIIF_NOSOUND);
+    }
+
+    fn show_balloon(&self, text: &str, info_flags: NOTIFY_ICON_INFOTIP_FLAGS) {
         let mut nid = NOTIFYICONDATAW {
             cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: self.hwnd,
             uID: ICON_ID,
             uFlags: NIF_INFO,
+            dwInfoFlags: info_flags,
             ..Default::default()
         };
         // one unit short of each buffer keeps the terminating NUL

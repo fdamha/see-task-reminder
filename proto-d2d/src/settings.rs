@@ -16,13 +16,15 @@ pub struct Settings {
     pub times: Times,
     /// A file note answered with "Sudah tahu" lights up again every hour. Default off.
     pub relight: bool,
+    /// Notification sounds. Default on.
+    pub sound: bool,
 }
 
 pub const ZOOMS: [u8; 3] = [100, 115, 130];
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { hover_open: false, effects: true, zoom: 100, times: Times::default(), relight: false }
+        Self { hover_open: false, effects: true, zoom: 100, times: Times::default(), relight: false, sound: true }
     }
 }
 
@@ -50,14 +52,14 @@ fn parse(text: &str) -> Settings {
         afternoon: time("afternoon", def.afternoon),
         evening: time("evening", def.evening),
     };
-    Settings { hover_open, effects: on("effects"), zoom, times, relight }
+    Settings { hover_open, effects: on("effects"), zoom, times, relight, sound: on("sound") }
 }
 
 fn serialize(s: Settings) -> String {
     let t = s.times;
     format!(
-        "hover_peek={}\neffects={}\nzoom={}\nday_before={}\nmorning={}\nnoon={}\nafternoon={}\nevening={}\nrelight={}\n",
-        s.hover_open as u8, s.effects as u8, s.zoom, t.day_before, t.morning, t.noon, t.afternoon, t.evening, s.relight as u8
+        "hover_peek={}\neffects={}\nzoom={}\nday_before={}\nmorning={}\nnoon={}\nafternoon={}\nevening={}\nrelight={}\nsound={}\n",
+        s.hover_open as u8, s.effects as u8, s.zoom, t.day_before, t.morning, t.noon, t.afternoon, t.evening, s.relight as u8, s.sound as u8
     )
 }
 
@@ -77,10 +79,13 @@ mod tests {
 
     #[test]
     fn roundtrip() {
-        for s in [Settings::default(), Settings { hover_open: true, effects: false, zoom: 130, times: Times { morning: 8 * 60, ..Times::default() }, relight: true }] {
+        for s in [Settings::default(), Settings { hover_open: true, effects: false, zoom: 130, times: Times { morning: 8 * 60, ..Times::default() }, relight: true, sound: false }] {
             assert_eq!(parse(&serialize(s)), s);
         }
         assert_eq!(parse(""), Settings::default());
+        // a file saved before there were sounds: everything kept, sounds on
+        let old = parse("hover_peek=1\neffects=0\nzoom=115\nrelight=1\n");
+        assert!(old.sound && old.hover_open && !old.effects && old.relight && old.zoom == 115);
         // the old key was on by default: it must not turn hover back on
         assert!(!parse("hover_open=1").hover_open);
     }

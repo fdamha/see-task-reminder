@@ -20,6 +20,7 @@ mod recent;
 mod reminder;
 mod settings;
 mod sketchup;
+mod sound;
 mod snooze;
 mod sync;
 mod system;
@@ -488,6 +489,7 @@ fn main() -> Result<()> {
         reminder: reminder::Reminder::load(),
         files: filemem::Memory::load(),
         breathing: false,
+        lit: Default::default(),
         breath_from: std::time::Instant::now(),
         loaded: false,
         gate: gate::Gate::starting(std::time::Instant::now()),
