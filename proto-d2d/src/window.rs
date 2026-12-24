@@ -8,6 +8,12 @@ use windows::Win32::Graphics::Gdi::{
     CombineRgn, CreateRectRgn, DeleteObject, MonitorFromPoint, ScreenToClient, SetWindowRgn, ValidateRect,
     MONITOR_DEFAULTTOPRIMARY, RGN_OR,
 };
+use windows::Win32::Foundation::COLORREF;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CallNextHookEx, GetWindowLongPtrW, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowsHookExW,
+    UnhookWindowsHookEx, GWL_EXSTYLE, HHOOK, LWA_ALPHA, MSLLHOOKSTRUCT, WH_MOUSE_LL, WM_RBUTTONDOWN,
+    WS_EX_LAYERED, WS_EX_TRANSPARENT,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
     GetDpiForMonitor, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -48,6 +54,8 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 /// Posted by a second instance: open the panel.
 pub const WM_OPEN: u32 = WM_APP + 4;
 const WM_UPDATE: u32 = WM_APP + 5;
+/// Posted by the mouse hook: a button went down somewhere, screen pixels.
+const WM_ANY_PRESS: u32 = WM_APP + 6;
 
 #[derive(Clone, Copy)]
 pub enum UpdateNote {
@@ -77,6 +85,8 @@ pub enum Event {
     Click { x: i32, y: i32 },
     /// Left button went down, client pixels.
     Press { x: i32, y: i32 },
+    /// A button went down anywhere on screen (only while `press_watch` is on), client pixels.
+    AnyPress { x: i32, y: i32 },
     /// Alt+Shift+N.
     Capture,
     /// Right button released, client pixels.
@@ -223,11 +233,12 @@ pub fn create(p: &Placement) -> Result<HWND> {
         return Err(Error::from_thread());
     }
 
+    // layered so that `click_through` can hand clicks to other programs
     let ex_style =
-        WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+        WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
     // SAFETY: class was just registered and class_name is alive; no extra userdata is passed.
     unsafe {
-        CreateWindowExW(
+        let hwnd = CreateWindowExW(
             ex_style,
             class_ptr,
             PCWSTR::null(),
@@ -240,7 +251,65 @@ pub fn create(p: &Placement) -> Result<HWND> {
             None,
             Some(hinstance),
             None,
-        )
+        )?;
+        // a layered window stays invisible until its alpha is set
+        SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA)?;
+        Ok(hwnd)
+    }
+}
+
+pub fn is_click_through(hwnd: HWND) -> bool {
+    // SAFETY: hwnd is our window.
+    unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT.0 != 0 }
+}
+
+/// Hand every click to whatever is behind, without changing what is drawn. `true` = it changed.
+pub fn click_through(hwnd: HWND, on: bool) -> bool {
+    if is_click_through(hwnd) == on {
+        return false;
+    }
+    // SAFETY: hwnd is our window; only the transparent bit is flipped.
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (style ^ WS_EX_TRANSPARENT.0) as isize);
+    }
+    true
+}
+
+thread_local! {
+    static PRESS_HOOK: std::cell::Cell<(HHOOK, HWND)> = Default::default();
+}
+
+unsafe extern "system" fn press_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // the right button too: it is the main one when the buttons are swapped
+    if code >= 0 && matches!(wparam.0 as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
+        // SAFETY: for WH_MOUSE_LL lparam points at an MSLLHOOKSTRUCT.
+        let pt = unsafe { (*(lparam.0 as *const MSLLHOOKSTRUCT)).pt };
+        let at = ((pt.y as u32 & 0xFFFF) << 16 | pt.x as u32 & 0xFFFF) as isize;
+        // SAFETY: posting to our own window.
+        let _ = unsafe { PostMessageW(Some(PRESS_HOOK.get().1), WM_ANY_PRESS, WPARAM(0), LPARAM(at)) };
+    }
+    // SAFETY: passes the event on unchanged.
+    unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
+/// Report every button press on screen, however short. On only while a card is pinned.
+pub fn press_watch(hwnd: HWND, on: bool) {
+    let (hook, _) = PRESS_HOOK.get();
+    if on == !hook.is_invalid() {
+        return;
+    }
+    // SAFETY: the hook runs on this thread's message loop and is removed by the same thread.
+    unsafe {
+        if on {
+            let module = GetModuleHandleW(None).ok().map(Into::into);
+            if let Ok(hook) = SetWindowsHookExW(WH_MOUSE_LL, Some(press_hook), module, 0) {
+                PRESS_HOOK.set((hook, hwnd));
+            }
+        } else {
+            let _ = UnhookWindowsHookEx(hook);
+            PRESS_HOOK.set(Default::default());
+        }
     }
 }
 
@@ -559,6 +628,18 @@ unsafe extern "system" fn wndproc(
         WM_UPDATE => {
             let note = if wparam.0 == UpdateNote::Quit as usize { UpdateNote::Quit } else { UpdateNote::Available };
             push_event(hwnd, Event::Update(note));
+            LRESULT(0)
+        }
+        WM_ANY_PRESS => {
+            let mut pt = POINT {
+                x: (lparam.0 & 0xFFFF) as i16 as i32,
+                y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
+            };
+            // SAFETY: hwnd is this window and pt is a valid out-pointer.
+            unsafe {
+                let _ = ScreenToClient(hwnd, &mut pt);
+            }
+            push_event(hwnd, Event::AnyPress { x: pt.x, y: pt.y });
             LRESULT(0)
         }
         WM_OPEN => {

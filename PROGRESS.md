@@ -15,7 +15,7 @@ Keep this file short (status + next step). Move finished history to [`PROGRESS_A
 - [ ] Fase 18.2 (klik kanan untuk menautkan): kode selesai di branch `claude/fase18-2-klik-kanan`, tes app 153 (1 diabaikan) dan core 114. Menunggu review dan merge (urutan 18.1 → 18.2 → 18.3). **Belum:** uji jendela sungguhan dan ukur RAM (termasuk sesudah dialog file dibuka), ditunda sampai 18.1 selesai menguji. Tautan aplikasi sudah tersimpan tetapi belum menyalakan notch (18.4).
 - [ ] User: perbarui ke v0.8.0 lalu coba: tugas berjam "jam 14" (arahkan ke notch merah: Selesai/Nanti/Sudah tahu); 📎 di SketchUp dan PDF-XChange, termasuk dua file bernama sama di folder berbeda; offline → buat, centang, Urungkan.
 - [ ] **Ingatkan user soal v0.8.1** (tautan berlapis: file mirip dan seluruh proyek).
-- [ ] v0.8.1, sisa kecil review notch: cahaya 10 px di sekeliling notch masih menyerap klik; ketukan touchpad singkat di luar kartu terkunci bisa terlewat; `window.rs` pakai `VK_ESCAPE` ganti `0x1B`.
+- [ ] v0.8.1, sisa kecil review notch (sesudah PR 18.1): `window.rs` pakai `VK_ESCAPE` ganti `0x1B`.
 - [ ] Aplikasi ketiga untuk Ingatan File belum disebut dan belum diuji.
 - [ ] Uji sukses 2 minggu Ingatan File (DEVELOPMENT.md Fase 17).
 - [ ] Hapus teks Calendar di halaman `gh-pages` dan scope Calendar di Data Access Google Cloud.
@@ -48,6 +48,8 @@ Keep this file short (status + next step). Move finished history to [`PROGRESS_A
 
 Tambahkan entri pendek di atas; yang lama pindah ke arsip.
 
+- **2026-12-24 (eksekusi 18.1, branch `claude/fase18-1-notch`):** klik di pinggir cahaya notch diteruskan ke aplikasi di belakang (`window::click_through`); ketukan singkat di luar kartu terkunci menutupnya (pendengar mouse hanya selama terkunci). Tes app 147 (1 diabaikan), core 109. Diuji di jendela sungguhan dengan data palsu (mouse tiruan): kedua gangguan ada di versi lama, hilang di versi baru; cahaya sama persis; zoom 130%, notch di atas, catatan file saja lolos. RAM sama (puncak 14,5 MB). **Belum:** touchpad asli, ganti monitor/DPI, mode fokus, klik taskbar saat terkunci, geser notch, Set waktu; di posisi paling bawah satu uji (klik strip kiri kartu) tidak diteruskan, penyebab belum dipastikan. Celah serupa, belum diperbaiki: tutup-otomatis panel (`pointer_state`) dan Esc (`escape_down`) masih dibaca tiap 30 ms.
+- **2026-12-24 (eksekusi 18.3, branch `claude/fase18-3-kenali-file`, belum di-merge):** See mengenali file kerja apa pun di jendela depan (`filemem.rs`, `recent.rs`, `sketchup.rs` baru, `features/filebox`). PDF ikut SketchUp/AutoCAD; folder dari judul, Recent, daftar SketchUp, ingatan (`folders.json`), lalu tanya sekali di panel. Tes app 171 (1 diabaikan), core 109. **RAM belum diukur** (See milik pemilik sedang jalan); belum dicek di layar; Photoshop/Illustrator/CorelDRAW/gambar belum terbukti.
 - **2026-12-24 (temuan review notch 17.2, di PR #8):** kartu ditutup sesudah dijawab dan klik kedua diabaikan; Esc menahan kartu sampai kursor keluar; mode Fokus menahan hover; region benar saat ganti layar; animasi kartu jalan. Sesudah gabung PR #7: app 138 lulus (1 diabaikan), core 109. Belum dicek di layar.
 - **2026-12-24 (eksekusi 17.3):** Ingatan File di app native (`filemem.rs`, `recent.rs`, `features/filebox`, `features/notch/file.rs`, tombol 📎 di ketik cepat dan Quick Capture). Sudah direview (PR #8) dan temuannya diperbaiki. Tes lulus (app 145, 1 diabaikan; core 109). **Belum dicek di layar sama sekali**, belum dicoba dengan SketchUp/PDF-XChange asli.
 

@@ -930,6 +930,7 @@ mod tests {
             folder: Some("RS TUV".into()),
             notes: Vec::new(),
             from: Vec::new(),
+            choices: Vec::new(),
             glow: crate::filemem::Glow::Off,
         });
         let mut qa = QuickAdd::default();
