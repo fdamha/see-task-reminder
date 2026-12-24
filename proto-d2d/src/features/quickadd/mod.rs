@@ -13,7 +13,7 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 
 use crate::data::Shared;
-use crate::features::{Action, EditRequest, EditTarget, Face, Feature, Frame, Hit, Key, NewTask};
+use crate::features::{Action, Clip, EditRequest, EditTarget, Face, Feature, Frame, Hit, Key, Link, NewTask};
 use crate::icons::{self, Icon};
 use crate::paint::{draw_text, measure_text, rect_f, rgba, rrect, CARD_R, GAP};
 
@@ -76,10 +76,10 @@ pub struct QuickAdd {
     list_closed: bool,
     /// Rejected drafts waiting for an empty box.
     rejected: VecDeque<String>,
-    /// (id, name) of the file the next task is attached to, taken when the clip was turned on.
-    file: Option<(String, String)>,
+    /// What the next task is attached to, taken when the clip was turned on.
+    file: Option<Clip>,
     /// The line last sent with a file, in case it comes back.
-    sent: Option<(String, (String, String))>,
+    sent: Option<(String, Clip)>,
     /// `data.drafting` at the last draw: the clip turns off when the editor closes.
     was_drafting: bool,
 }
@@ -331,9 +331,9 @@ impl QuickAdd {
     }
 
     /// The file's id for the line being sent; it is kept until the write is known to have worked.
-    fn send_file(&mut self, raw: &str) -> Option<String> {
+    fn send_file(&mut self, raw: &str) -> Option<Link> {
         self.sent = self.file.take().map(|f| (raw.to_owned(), f));
-        self.sent.as_ref().map(|s| s.1 .0.clone())
+        self.sent.as_ref().map(|s| s.1.link())
     }
 
     fn clear_draft(&mut self) {
@@ -409,7 +409,7 @@ impl Feature for QuickAdd {
         )?;
 
         // The attached file's name has its own row, so the editor keeps its width.
-        if let Some((_, name)) = &self.file {
+        if let Some(name) = self.file.as_ref().map(Clip::label) {
             let chip = Chip {
                 hit: HIT_CLIP,
                 label: name.clone(),
@@ -417,7 +417,7 @@ impl Feature for QuickAdd {
                 icon: Some(Icon::Clip),
                 max_w: MAX_FILE_PILL_W,
             };
-            let (_, tw, _) = measure_text(f.dw, &pill_fmt, name, MAX_FILE_PILL_W)?;
+            let (_, tw, _) = measure_text(f.dw, &pill_fmt, &name, MAX_FILE_PILL_W)?;
             let w = (tw + STAR_ICON_SZ + 3.0 + PILL_PAD_X * 2.0).min(chip.max_w);
             let y0 = f.bottom - PILL_H;
             draw_pill(f, &pill_fmt, &chip, x1 - w, x1, y0, y0 + PILL_H);
@@ -580,7 +580,7 @@ impl Feature for QuickAdd {
             }
             icons::draw(f.dc, &f.brush, Icon::Clip, cx0 + (BTN_SZ - 13.0) * 0.5, cy0 + (BTN_SZ - 13.0) * 0.5, 13.0);
             f.hit(HIT_CLIP, 0, 0, [cx0, cy0, right, cy0 + BTN_SZ]);
-            f.tip(if on { "Klik: lepas dari file" } else { "Tempelkan ke file yang terbuka" });
+            f.tip(self.file.as_ref().map_or("Tempelkan ke file yang terbuka", Clip::tip));
             clip_w = BTN_SZ + GAP;
             right = cx0 - GAP;
             text_end = right;
@@ -709,10 +709,7 @@ impl Feature for QuickAdd {
                 None
             }
             HIT_CLIP => {
-                self.file = match self.file.take() {
-                    Some(_) => None,
-                    None => data.file.as_ref().map(|v| (v.id.clone(), v.label())),
-                };
+                self.file = Clip::next(self.file.take(), data.file.as_ref());
                 None
             }
             HIT_INPUT => Some(self.edit_request(data)),
@@ -925,6 +922,7 @@ mod tests {
         let mut data = Shared::new(600.0);
         data.set_data(&cache, "2026-12-20");
         data.file = Some(crate::filemem::FileView {
+            project: Some(r"D:\RS TUV".into()),
             id: "D:/RS TUV/denah.dwg".into(),
             name: "denah.dwg".into(),
             folder: Some("RS TUV".into()),
@@ -945,7 +943,7 @@ mod tests {
         qa.click(clip, [0.0; 4], &data);
         // another window in front afterwards does not retarget the note
         data.file = None;
-        assert_eq!(send(&mut qa, &data).as_deref(), Some("D:/RS TUV/denah.dwg"));
+        assert_eq!(send(&mut qa, &data), Some(Link::File("D:/RS TUV/denah.dwg".into())));
         assert_eq!(send(&mut qa, &data), None);
     }
 
@@ -969,7 +967,7 @@ mod tests {
     #[test]
     fn a_rejected_line_gets_its_file_back() {
         let mut qa = QuickAdd::default();
-        qa.file = Some((r"D:\Waduk Sari\Denah.skp".into(), "Denah · Waduk Sari".into()));
+        qa.file = Some(Clip { id: r"D:\Waduk Sari\Denah.skp".into(), name: "Denah · Waduk Sari".into(), folder: None, project: false });
         assert!(qa.send_file("revisi atap").is_some());
         qa.draft_rejected("revisi atap");
         assert!(qa.file.is_some());

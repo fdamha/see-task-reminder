@@ -18,6 +18,10 @@ pub const BREATH_SEC: f32 = 2.0;
 const STEADY_MIN: i64 = 5;
 /// "Nanti".
 const LATER_MIN: i64 = 30;
+/// A project's light is one visit: looking away for longer than this ends it for the day.
+const AWAY_MIN: i64 = 10;
+/// Pictures carry file notes but never wake a project's.
+const PICTURES: [&str; 3] = ["jpg", "jpeg", "png"];
 /// "Nyala lagi tiap jam".
 const RELIGHT_MIN: i64 = 60;
 const STAMP: &str = "%Y-%m-%dT%H:%M:%S";
@@ -200,6 +204,12 @@ fn same_file(a: &str, b: &str) -> bool {
         }
 }
 
+/// Whether `file` (a full path) lies in `folder` or below it.
+fn inside(file: &str, folder: &str) -> bool {
+    let folder = folder.trim_end_matches('\\').to_lowercase();
+    !folder.is_empty() && file.to_lowercase().strip_prefix(&folder).is_some_and(|rest| rest.starts_with('\\'))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Glow {
     Off,
@@ -215,6 +225,9 @@ pub struct FileView {
     pub name: String,
     /// Name of the folder it was opened from.
     pub folder: Option<String>,
+    /// Its full path, when surely known and the file wakes project notes.
+    pub project: Option<String>,
+    /// Notes of the file first, then notes of its project.
     pub notes: Vec<TaskItem>,
     /// Per note: the folder it was attached in, when that is not surely this file's.
     pub from: Vec<Option<String>>,
@@ -284,6 +297,8 @@ pub struct Memory {
     asks: BTreeMap<Slot, Vec<String>>,
     /// The last title of each window that named a file.
     titles: BTreeMap<isize, String>,
+    /// Lowercase project folder to when its notes were last in front, on the day they lit.
+    projects: BTreeMap<String, String>,
     /// "Sedang kerjakan ini": the link the user picked. Never saved, so it ends when See closes.
     manual: Option<String>,
 }
@@ -307,7 +322,8 @@ impl Memory {
     fn at(path: Option<PathBuf>) -> Self {
         let answers = path.as_deref().map(read).unwrap_or_default();
         let known = path.as_ref().map(|p| read(&p.with_file_name("folders.json"))).unwrap_or_default();
-        Self { answers, known, path, ..Self::default() }
+        let projects = path.as_ref().map(|p| read(&p.with_file_name("projects.json"))).unwrap_or_default();
+        Self { answers, known, projects, path, ..Self::default() }
     }
 
     fn chosen(&self, file: &str, path: &Path) -> bool {
@@ -382,7 +398,7 @@ impl Memory {
         let name = split_ext(file).0.to_owned();
         let titled = Titled { name: name.clone(), ext: "", shown: true, path: None, browser: false };
         // a name made of version words only has nothing to compare: still show it, so it can be stopped
-        let bare = || FileView { id: link.clone(), name, folder: folder_name(link), notes: Vec::new(), from: Vec::new(), glow: Glow::Off, choices: Vec::new() };
+        let bare = || FileView { id: link.clone(), name, folder: folder_name(link), project: None, notes: Vec::new(), from: Vec::new(), glow: Glow::Off, choices: Vec::new() };
         Some(self.view(cache, &titled, Some(Path::new(link)), true, now, hourly).unwrap_or_else(bare))
     }
 
@@ -420,13 +436,16 @@ impl Memory {
         Some(view)
     }
 
-    fn glow(&self, cache: &AppCache, note: &TaskItem, now: NaiveDateTime, hourly: bool) -> Glow {
-        let answer = self.answers.get(&note.id).or_else(|| {
+    fn answered(&self, cache: &AppCache, note: &TaskItem) -> Option<&Answer> {
+        self.answers.get(&note.id).or_else(|| {
             let gone = |id: &str| !cache.tasks.iter().any(|t| t.id == id);
             let same = |a: &Answer| a.project == note.project_id && a.title == note.title;
             self.answers.iter().find(|(id, a)| same(a) && gone(id)).map(|(_, a)| a)
-        });
-        let Some(a) = answer else { return Glow::Breathe };
+        })
+    }
+
+    fn glow(&self, cache: &AppCache, note: &TaskItem, now: NaiveDateTime, hourly: bool) -> Glow {
+        let Some(a) = self.answered(cache, note) else { return Glow::Breathe };
         let parse = |s: &str| NaiveDateTime::parse_from_str(s, STAMP).ok();
         let Some(at) = parse(&a.at) else { return Glow::Breathe };
         let since = now - at;
@@ -438,6 +457,51 @@ impl Memory {
             None => now.date() == at.date() && !(hourly && since >= Duration::minutes(RELIGHT_MIN)),
         };
         if quiet { Glow::Off } else { Glow::Breathe }
+    }
+
+    /// This project already had its light today, and that visit is over.
+    fn spent(&self, folder: &str, now: NaiveDateTime) -> bool {
+        let seen = self.projects.get(&folder.to_lowercase()).and_then(|s| NaiveDateTime::parse_from_str(s, STAMP).ok());
+        seen.is_some_and(|s| s.date() == now.date() && now - s > Duration::minutes(AWAY_MIN))
+    }
+
+    /// A project note lights once a day; only a time the user asked for lights it again.
+    fn project_glow(&self, cache: &AppCache, note: &TaskItem, folder: &str, now: NaiveDateTime) -> Glow {
+        let parse = |s: &str| NaiveDateTime::parse_from_str(s, STAMP).ok();
+        if let Some((a, at)) = self.answered(cache, note).and_then(|a| Some((a, parse(&a.at)?))) {
+            if now >= at && now - at < Duration::minutes(STEADY_MIN) {
+                return Glow::Steady;
+            }
+            match a.until.as_deref().and_then(parse) {
+                Some(until) if now < until => return Glow::Off,
+                Some(until) if until.date() == now.date() => return Glow::Breathe,
+                None if at.date() == now.date() => return Glow::Off,
+                _ => {}
+            }
+        }
+        if self.spent(folder, now) { Glow::Off } else { Glow::Breathe }
+    }
+
+    /// The notch showed `view`: its projects have had today's light.
+    pub fn project_seen(&mut self, cache: &AppCache, view: &FileView, now: NaiveDateTime) {
+        if view.project.is_none() {
+            return;
+        }
+        let stamp = now.format(STAMP).to_string();
+        let mut changed = false;
+        for folder in view.notes.iter().filter_map(|n| cache.task_folders.get(&n.id)) {
+            if !inside(&view.id, folder) || self.spent(folder, now) {
+                continue;
+            }
+            // on disk to the minute is enough
+            let old = self.projects.insert(folder.to_lowercase(), stamp.clone());
+            changed |= old.is_none_or(|o| o.get(..16) != stamp.get(..16));
+        }
+        if changed {
+            if let Some(p) = &self.path {
+                save(&p.with_file_name("projects.json"), &self.projects);
+            }
+        }
     }
 
     /// What the file in front asks to show. `file` comes from the window title, `path` is where
@@ -470,12 +534,24 @@ impl Memory {
         // Only a certain folder may hide namesakes elsewhere, and only if it has notes of its own.
         let narrow = certain && named.iter().any(|(_, f)| same_file(f, &id));
         let shown = named.into_iter().filter(|(_, f)| !narrow || same_file(f, &id));
-        let (notes, from): (Vec<TaskItem>, Vec<Option<String>>) = shown
+        let (mut notes, mut from): (Vec<TaskItem>, Vec<Option<String>>) = shown
             .map(|(t, f)| (t.clone(), folder_name(f).filter(|_| folder.is_none() || !same_file(f, &id))))
             .unzip();
-        let glows: Vec<Glow> = notes.iter().map(|n| self.glow(cache, n, now, hourly)).collect();
+        let mut glows: Vec<Glow> = notes.iter().map(|n| self.glow(cache, n, now, hourly)).collect();
+        // a guessed folder says nothing about the project
+        let project = id.rsplit_once('\\').filter(|_| certain && !split_ext(&id).1.is_some_and(|e| PICTURES.contains(&e))).map(|(dir, _)| dir.to_owned());
+        if project.is_some() {
+            for t in cache.tasks.iter().filter(|t| !t.completed) {
+                let Some(dir) = cache.task_folders.get(&t.id).filter(|dir| inside(&id, dir)) else { continue };
+                if !notes.iter().any(|n| n.id == t.id) {
+                    glows.push(self.project_glow(cache, t, dir, now));
+                    notes.push(t.clone());
+                    from.push(None);
+                }
+            }
+        }
         let glow = [Glow::Breathe, Glow::Steady].into_iter().find(|g| glows.contains(g)).unwrap_or(Glow::Off);
-        Some(FileView { id, name: file.name.clone(), folder, notes, from, glow, choices: Vec::new() })
+        Some(FileView { id, name: file.name.clone(), folder, project, notes, from, glow, choices: Vec::new() })
     }
 
     /// "Sudah tahu": quiet until tomorrow, or a new note.
@@ -1003,6 +1079,12 @@ mod tests {
         m.set_manual(None);
         assert_eq!(ids(&now_on(&m, Some((1, SKP))).unwrap()), ["a"]);
         assert!(now_on(&m, None).is_none());
+        // a hand-picked file wakes its project; a picture never does
+        let project = in_project(&["p"]);
+        for (file, want) in [(r"D:\RS TUV\tapak.dwg", vec!["p"]), (r"D:\RS TUV\foto.jpg", vec![])] {
+            m.set_manual(Some(file.into()));
+            assert_eq!(ids(&m.current(&project, None, now, false).unwrap()), want, "{file}");
+        }
         // a file whose name leaves nothing to compare can still be picked, and so stopped
         m.set_manual(Some("final v2.psd".into()));
         assert!(now_on(&m, None).unwrap().notes.is_empty());
@@ -1019,5 +1101,78 @@ mod tests {
         let c = cache(&[("a", "denah.skp", false)]);
         let v = Memory::default().view(&c, &parse_title("denah - SketchUp 2026").unwrap(), None, false, dt("2026-12-24T10:00:00"), false).unwrap();
         assert_eq!(ids(&v), ["a"]);
+    }
+
+    const PROJECT: &str = r"D:\RS TUV";
+
+    fn in_project(notes: &[&str]) -> AppCache {
+        let mut c = AppCache::default();
+        for id in notes {
+            c.tasks.push(note(id, false));
+            c.task_folders.insert((*id).into(), PROJECT.into());
+        }
+        c
+    }
+
+    fn at_path(m: &Memory, c: &AppCache, path: &str, certain: bool, at: &str) -> FileView {
+        let title = format!("Autodesk AutoCAD 2024 - [{}]", path.rsplit('\\').next().unwrap());
+        m.view(c, &parse_title(&title).unwrap(), Some(Path::new(path)), certain, dt(at), true).unwrap()
+    }
+
+    #[test]
+    fn a_project_note_follows_its_folder_and_subfolders() {
+        let c = in_project(&["p"]);
+        let m = Memory::default();
+        let shown = |path: &str, certain| !at_path(&m, &c, path, certain, "2026-12-24T10:00:00").notes.is_empty();
+        assert!(shown(r"D:\RS TUV\tapak.dwg", true));
+        assert!(shown(r"d:\rs tuv\struktur\lt 2\kolom.dwg", true));
+        assert!(!shown(r"D:\RS TUV 2\tapak.dwg", true));
+        assert!(!shown(r"D:\tapak.dwg", true));
+        // a guessed folder keeps quiet
+        assert!(!shown(r"D:\RS TUV\tapak.dwg", false));
+        assert!(!shown(r"D:\RS TUV\foto lapangan.jpg", true));
+        assert!(inside(r"D:\a.dwg", r"D:\"));
+    }
+
+    #[test]
+    fn file_notes_come_before_project_notes() {
+        let mut c = in_project(&["p", "both"]);
+        c.tasks.push(note("f", false));
+        c.task_files.insert("f".into(), r"D:\RS TUV\tapak.dwg".into());
+        c.task_files.insert("both".into(), r"D:\RS TUV\tapak.dwg".into());
+        let v = at_path(&Memory::default(), &c, r"D:\RS TUV\tapak.dwg", true, "2026-12-24T10:00:00");
+        assert_eq!((ids(&v), v.from.len()), (vec!["both", "f", "p"], 3));
+        assert_eq!(v.project.as_deref(), Some(PROJECT));
+    }
+
+    #[test]
+    fn a_project_lights_once_a_day() {
+        let dir = std::env::temp_dir().join(format!("see-project-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let start = || Memory::at(Some(dir.join("files.json")));
+        let c = in_project(&["p"]);
+        let file = r"D:\RS TUV\tapak.dwg";
+        let glow = |m: &mut Memory, at: &str| {
+            let v = at_path(m, &c, file, true, at);
+            m.project_seen(&c, &v, dt(at));
+            v.glow
+        };
+        let mut m = start();
+        assert_eq!(glow(&mut m, "2026-12-24T09:00:00"), Glow::Breathe);
+        // a short look elsewhere is the same visit
+        assert_eq!(glow(&mut m, "2026-12-24T09:08:00"), Glow::Breathe);
+        assert_eq!(glow(&mut m, "2026-12-24T11:00:00"), Glow::Off);
+        assert_eq!(glow(&mut m, "2026-12-24T11:00:02"), Glow::Off);
+        assert_eq!(glow(&mut start(), "2026-12-24T15:00:00"), Glow::Off);
+        assert_eq!(glow(&mut m, "2026-12-25T08:00:00"), Glow::Breathe);
+
+        // "Nanti" asks for it again, "Sudah tahu" does not, even with the hourly setting on
+        let v = at_path(&m, &c, file, true, "2026-12-25T08:00:00");
+        m.later(&v, dt("2026-12-25T08:00:00"));
+        assert_eq!(glow(&mut m, "2026-12-25T08:20:00"), Glow::Off);
+        assert_eq!(glow(&mut m, "2026-12-25T13:00:00"), Glow::Breathe);
+        m.acknowledge(&v, dt("2026-12-25T13:00:00"));
+        assert_eq!(glow(&mut m, "2026-12-25T15:00:00"), Glow::Off);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
