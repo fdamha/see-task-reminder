@@ -53,6 +53,8 @@ pub(crate) struct App {
     pub reminder: reminder::Reminder,
     pub files: filemem::Memory,
     pub breathing: bool,
+    /// Notes whose lighting has already rung.
+    pub lit: sound::Lit,
     pub breath_from: Instant,
     /// The cache has arrived: before that, reminders would pass over an empty list.
     pub loaded: bool,
@@ -129,6 +131,14 @@ impl App {
         self.glow_step();
     }
 
+    /// Play a notification sound, unless switched off or this is not the moment.
+    pub fn ring(&mut self, sound: sound::Sound) {
+        let quiet = self.panel.behavior.focus_active(Instant::now()) || system::fullscreen_busy();
+        if sound::audible(self.data.settings.sound, self.gate.here(), quiet) {
+            sound::play(sound);
+        }
+    }
+
     fn work_on(&mut self, file: Option<String>) {
         for f in &mut self.list {
             f.manual_changed(file.is_some());
@@ -164,6 +174,16 @@ impl App {
         if (strength - self.data.glow).abs() > 0.005 {
             self.data.glow = strength;
             self.dirty = true;
+        }
+        // the closed notch is breathing for these notes: ring when that starts
+        if glow == Glow::Breathe && !dim && self.gate.here() {
+            let notes = self.data.file.iter().flat_map(|f| f.notes.iter().map(|n| n.id.as_str()));
+            if self.panel.is_open() || self.data.capture {
+                // the panel hides the notch: closing it is not a new lighting
+                self.lit.keep(notes, Instant::now());
+            } else if self.lit.starts(notes, Instant::now()) {
+                self.ring(sound::Sound::Note);
+            }
         }
     }
 
@@ -680,8 +700,9 @@ impl App {
         let now = chrono::Local::now().naive_local();
         let Some(text) = self.reminder.tick(&self.data.cache, now, self.data.settings.times) else { return false };
         if let Some(tray) = &self.tray {
-            tray.balloon(&text);
+            tray.silent_balloon(&text);
         }
+        self.ring(sound::Sound::Deadline);
         self.show_reminders();
         true
     }
