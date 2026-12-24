@@ -140,9 +140,11 @@ impl App {
         let front = self.front_window();
         let relight = self.data.settings.relight;
         let here = self.loaded && self.gate.here();
-        let view = front
-            .and_then(|(win, t)| self.files.look(&self.data.cache, win, &t, now, relight))
-            .or_else(|| self.files.recent_view(&self.data.cache, now, relight).filter(|_| here));
+        let front = front.as_ref().map(|(win, t)| (*win, t.as_str()));
+        // a hand-picked file needs no window in front, only somebody to see it
+        let view = here
+            .then(|| self.files.current(&self.data.cache, front, now, relight).or_else(|| self.files.recent_view(&self.data.cache, now, relight)))
+            .flatten();
         let app = (here && !self.data.cache.task_apps.is_empty())
             .then(system::last_app_key)
             .flatten()
@@ -157,6 +159,16 @@ impl App {
             self.dirty = true;
         }
         self.glow_step();
+    }
+
+    fn work_on(&mut self, file: Option<String>) {
+        for f in &mut self.list {
+            f.manual_changed(file.is_some());
+        }
+        self.files.set_manual(file);
+        self.hover = None;
+        self.poll_file();
+        self.dirty = true;
     }
 
     /// Set the glow's strength now, and keep the timer only while it has to move.
@@ -1171,6 +1183,12 @@ impl App {
                 self.poll_file();
                 self.dirty = true;
             }
+            Some(Action::Work(file)) => self.work_on(file),
+            Some(Action::PickWork) => {
+                if let Some(file) = self.ask_file()? {
+                    self.work_on(Some(file));
+                }
+            }
             Some(Action::RemindLater) => {
                 self.reminder.later();
                 self.hover = None;
@@ -1294,6 +1312,14 @@ impl App {
     }
 
     fn pick_file(&mut self, req: &features::MenuRequest) -> Result<()> {
+        if let Some(path) = self.ask_file()? {
+            self.set_link(req, features::Link::File(path));
+        }
+        Ok(())
+    }
+
+    /// The Windows Open dialog over the panel.
+    fn ask_file(&mut self) -> Result<Option<String>> {
         // the menu has to leave the screen: nothing is drawn while the dialog is open
         self.hover = None;
         self.dirty = true;
@@ -1313,10 +1339,7 @@ impl App {
         while window::left_down() {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        if let Some(path) = file {
-            self.set_link(req, features::Link::File(path));
-        }
-        Ok(())
+        Ok(file)
     }
 
     /// Everything the next frame depends on. Returns true while a hover highlight is fading.

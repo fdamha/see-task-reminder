@@ -292,6 +292,18 @@ fn one_file_per_window(title: &str) -> bool {
     title.rsplit_once(" - ").is_some_and(|(_, app)| app.starts_with("SketchUp") || ["Excel", "PowerPoint", "Word"].contains(&app))
 }
 
+/// Does a window that no longer shows a saved file still hold the one it showed? A new or start
+/// tab says yes; only the bare app name, or a one-file app, says the file is gone.
+fn still_holds(title: &str, file: &str) -> bool {
+    if passing(title) {
+        return true;
+    }
+    match parse_title(title) {
+        Some(t) => format!("{}.{}", t.name, t.ext).to_lowercase() == file || !one_file_per_window(title),
+        None => !one_file_per_window(title) && (title.contains(" - ") || title.contains('@')),
+    }
+}
+
 /// What all open windows and the Recent list last showed.
 #[derive(Default)]
 struct Watch {
@@ -325,6 +337,19 @@ pub struct Memory {
     asks: BTreeMap<Slot, Vec<String>>,
     /// The last title of each window that named a file.
     titles: BTreeMap<isize, String>,
+    /// "Sedang kerjakan ini": the link the user picked. Never saved, so it ends when See closes.
+    manual: Option<String>,
+}
+
+/// The files open notes are attached to, each once, in list order.
+pub fn linked(cache: &AppCache) -> Vec<&str> {
+    let mut out: Vec<&str> = Vec::new();
+    for file in cache.tasks.iter().filter(|t| !t.completed).filter_map(|t| cache.task_files.get(&t.id)) {
+        if !out.iter().any(|f| f.to_lowercase() == file.to_lowercase()) {
+            out.push(file);
+        }
+    }
+    out
 }
 
 impl Memory {
@@ -395,6 +420,25 @@ impl Memory {
         }
     }
 
+    /// `Some` = work on this file whatever is in front; `None` = back to recognising.
+    pub fn set_manual(&mut self, link: Option<String>) {
+        self.manual = link;
+    }
+
+    /// The hand-picked file if there is one, else `look` at the window in front.
+    pub fn current(&self, cache: &AppCache, front: Option<(isize, &str)>, now: NaiveDateTime, hourly: bool) -> Option<FileView> {
+        let Some(link) = &self.manual else {
+            let (win, title) = front?;
+            return self.look(cache, win, title, now, hourly);
+        };
+        let file = link.rsplit('\\').next().unwrap_or(link);
+        let name = split_ext(file).0.to_owned();
+        let titled = Titled { name: name.clone(), ext: "", shown: true, path: None, browser: false };
+        // a name made of version words only has nothing to compare: still show it, so it can be stopped
+        let bare = || FileView { id: link.clone(), name, folder: folder_name(link), notes: Vec::new(), from: Vec::new(), glow: Glow::Off, choices: Vec::new() };
+        Some(self.view(cache, &titled, Some(Path::new(link)), true, now, hourly).unwrap_or_else(bare))
+    }
+
     /// The user picked one of `view.choices`.
     pub fn choose(&mut self, view: &FileView, path: &str) {
         if !view.choices.iter().any(|c| c == path) {
@@ -453,9 +497,7 @@ impl Memory {
             if open.iter().any(|o| o.file == old.file) {
                 continue;
             }
-            let held = windows.iter().find(|(w, _)| *w == old.win).is_some_and(|(_, title)| {
-                passing(title) || parse_title(title).is_some_and(|t| format!("{}.{}", t.name, t.ext).to_lowercase() == old.file || !one_file_per_window(title))
-            });
+            let held = windows.iter().find(|(w, _)| *w == old.win).is_some_and(|(_, title)| still_holds(title, &old.file));
             old.missed = if held { 0 } else { old.missed + 1 };
             if old.missed < MISSES {
                 open.push(old);
@@ -1153,6 +1195,30 @@ mod tests {
     }
 
     #[test]
+    fn a_start_or_untitled_tab_is_not_closing() {
+        for (file, shown, other) in [
+            ("denah.dwg", "Autodesk AutoCAD 2024 - [denah.dwg]", "Autodesk AutoCAD 2024 - [Start]"),
+            ("denah.psd", "denah.psd @ 50% (RGB/8)", "Untitled-1 @ 100% (RGB/8)"),
+            ("denah.cdr", r"CorelDRAW 2024 - D:\RS TUV\denah.cdr", "CorelDRAW 2024 - Untitled-1"),
+        ] {
+            let c = cache(&[("a", file, false)]);
+            let mut m = Memory::default();
+            assert_eq!(sweep(&mut m, &c, &[(1, shown)]), ["denah"], "{file}");
+            for _ in 0..3 {
+                sweep(&mut m, &c, &[(1, other)]);
+            }
+            assert_eq!(told(&mut m, &c), None, "{file}");
+            for _ in 0..2 {
+                sweep(&mut m, &c, &[]);
+            }
+            assert!(told(&mut m, &c).is_some(), "{file}");
+        }
+        for (title, gone) in [("Excel", true), ("Adobe Photoshop 2025", true), ("Untitled - SketchUp 2026", true), ("Book1 - Excel", true)] {
+            assert_eq!(!still_holds(title, "a.xlsx"), gone, "{title}");
+        }
+    }
+
+    #[test]
     fn a_ticked_note_is_not_told() {
         let mut c = cache(&[("a", "Anggaran.xlsx", false)]);
         let mut m = Memory::default();
@@ -1196,6 +1262,35 @@ mod tests {
         m.later(&v, t0);
         let at = |min| m.app_view(&c, "whatsapp.root.exe", t0 + Duration::minutes(min), false).unwrap().glow;
         assert_eq!((at(1), at(10), at(31)), (Glow::Steady, Glow::Off, Glow::Breathe));
+    }
+
+    #[test]
+    fn a_hand_picked_file_wins_until_stopped() {
+        let now = dt("2026-12-24T10:00:00");
+        let mut c = twins();
+        c.tasks.push(note("c", false));
+        c.task_files.insert("c".into(), "logo.psd".into());
+        let mut m = Memory::default();
+        m.resolve(1, SKP, |_, _| found(IN_A, 10, true));
+        let now_on = |m: &Memory, front| m.current(&c, front, now, false);
+
+        m.set_manual(Some("logo.psd".into()));
+        for front in [Some((1, SKP)), Some((2, "Berita - Mozilla Firefox")), None] {
+            let v = now_on(&m, front).unwrap();
+            assert_eq!((v.id.as_str(), ids(&v), v.glow), ("logo.psd", vec!["c"], Glow::Breathe));
+        }
+        m.set_manual(None);
+        assert_eq!(ids(&now_on(&m, Some((1, SKP))).unwrap()), ["a"]);
+        assert!(now_on(&m, None).is_none());
+        // a file whose name leaves nothing to compare can still be picked, and so stopped
+        m.set_manual(Some("final v2.psd".into()));
+        assert!(now_on(&m, None).unwrap().notes.is_empty());
+    }
+
+    #[test]
+    fn linked_files_are_listed_once_and_only_for_open_notes() {
+        let c = cache(&[("a", "Waduk Sari.skp", false), ("b", "waduk sari.SKP", false), ("c", "lama.pdf", true), ("d", "logo.psd", false)]);
+        assert_eq!(linked(&c), ["Waduk Sari.skp", "logo.psd"]);
     }
 
     #[test]

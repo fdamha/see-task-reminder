@@ -150,6 +150,10 @@ pub enum Action {
     File(FileAnswer),
     /// The folder (full file path) the user says the file in front came from.
     PickFolder(String),
+    /// "Sedang kerjakan ini": this linked file, or `None` to stop.
+    Work(Option<String>),
+    /// The same, choosing the file in the Windows dialog.
+    PickWork,
     /// Open the calendar for one task.
     PickDate { project_id: String, task_id: String, current: Option<String> },
     OpenPalette,
@@ -346,6 +350,9 @@ pub trait Feature {
 
     /// `data.active` changed.
     fn tab_changed(&mut self, _data: &Shared) {}
+
+    /// The file in front is now (`true`) or no longer the one the user picked by hand.
+    fn manual_changed(&mut self, _on: bool) {}
 
     /// A task was checked or renamed here (any feature may have caused it).
     fn task_changed(&mut self, _change: &TaskChange) {}

@@ -135,9 +135,26 @@ pub fn open_windows() -> Vec<(isize, String)> {
     list
 }
 
-/// The last app's link key, without the slower name lookup.
+/// The last app's link key while its window is really in front, without the slower name lookup.
+/// Closed to the tray or left for the desktop, it is not.
 pub fn last_app_key() -> Option<String> {
+    let hwnd = last_app_window()?;
+    let mut pid = 0u32;
+    // SAFETY: none of these has preconditions; a stale or null hwnd gives null or 0.
+    let (visible, front, own) = unsafe {
+        let front = GetForegroundWindow();
+        GetWindowThreadProcessId(front, Some(&mut pid));
+        (IsWindowVisible(hwnd).as_bool(), GetAncestor(front, GA_ROOTOWNER), pid == GetCurrentProcessId())
+    };
+    if !in_sight(visible, front == hwnd, own) {
+        return None;
+    }
     last_app_identity().map(|(key, ..)| key)
+}
+
+/// `ours` = See itself has the keyboard: the user has not left the app for another one.
+fn in_sight(visible: bool, in_front: bool, ours: bool) -> bool {
+    visible && (in_front || ours)
 }
 
 /// The last app as a link target; `None` for the shell, ourselves and shared host processes.
@@ -481,6 +498,12 @@ mod tests {
         assert_eq!(classify_power(WM_POWERBROADCAST_ID, 0x000A), None);
         assert_eq!(classify_power(WM_WTSSESSION_CHANGE_ID, 0x0001), None);
         assert_eq!(classify_power(0x000F, PBT_APMSUSPEND_ID), None);
+    }
+
+    #[test]
+    fn an_app_hidden_or_left_for_the_desktop_is_not_in_front() {
+        assert!(in_sight(true, true, false) && in_sight(true, false, true));
+        assert!(!in_sight(false, true, false) && !in_sight(true, false, false));
     }
 
     #[test]
