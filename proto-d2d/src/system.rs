@@ -2,20 +2,33 @@
 
 use std::sync::atomic::{AtomicIsize, Ordering};
 
-use windows::core::{w, PCWSTR};
+use see_core::models::AppLink;
+use windows::core::{w, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, POINT, WPARAM,
+    CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, POINT, PROPERTYKEY, WPARAM,
+};
+use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_FileDescription, PKEY_ItemNameDisplay};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
 };
 use windows::Win32::System::RemoteDesktop::{
     WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
 };
 use windows::Win32::System::SystemInformation::GetTickCount;
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{
+    CreateMutexW, GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetLastInputInfo, RegisterHotKey, LASTINPUTINFO, MOD_ALT, MOD_NOREPEAT, MOD_SHIFT, VK_N, VK_Y,
 };
-use windows::Win32::UI::Shell::SHQueryUserNotificationState;
+use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
+use windows::Win32::UI::Shell::{
+    FileOpenDialog, IFileOpenDialog, IShellItem2, SHCreateItemFromParsingName, SHQueryUserNotificationState,
+    FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, FindWindowW, GetAncestor, GetClassNameW, GetCursorPos,
     GetForegroundWindow, GetWindowThreadProcessId, IsWindow, PostMessageW, SetForegroundWindow,
@@ -29,11 +42,15 @@ pub const CAPTURE_HOTKEY_ID: i32 = 2;
 /// Last foreground window that was another app (not us, not the shell).
 static LAST_APP: AtomicIsize = AtomicIsize::new(0);
 
-fn is_shell(hwnd: HWND, extra: &[&str]) -> bool {
+fn class_name(hwnd: HWND) -> String {
     let mut buf = [0u16; 128];
     // SAFETY: buf is a writable UTF-16 slice; a stale hwnd only yields 0.
     let len = unsafe { GetClassNameW(hwnd, &mut buf) };
-    let class = String::from_utf16_lossy(&buf[..len.max(0) as usize]);
+    String::from_utf16_lossy(&buf[..len.max(0) as usize])
+}
+
+fn is_shell(hwnd: HWND, extra: &[&str]) -> bool {
+    let class = class_name(hwnd);
     matches!(
         class.as_str(),
         "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "NotifyIconOverflowWindow" | "TopLevelWindowForOverflowXamlIsland"
@@ -71,8 +88,8 @@ pub fn last_app() -> HWND {
     HWND(LAST_APP.load(Ordering::Relaxed) as *mut _)
 }
 
-/// Title of the last app window; `None` when it is gone or minimised.
-pub fn last_app_title() -> Option<(isize, String)> {
+/// The last app's main window; `None` when it is gone or minimised.
+fn last_app_window() -> Option<HWND> {
     // an app's Open or Save dialog stands for the window that owns it
     // SAFETY: a stale or null hwnd gives null, which IsWindow rejects.
     let hwnd = unsafe { GetAncestor(last_app(), GA_ROOTOWNER) };
@@ -80,10 +97,127 @@ pub fn last_app_title() -> Option<(isize, String)> {
     if unsafe { !IsWindow(Some(hwnd)).as_bool() || IsIconic(hwnd).as_bool() } {
         return None;
     }
+    Some(hwnd)
+}
+
+/// Title of the last app window; `None` when it is gone or minimised.
+pub fn last_app_title() -> Option<(isize, String)> {
+    let hwnd = last_app_window()?;
     let mut buf = [0u16; 512];
     // SAFETY: buf is a writable UTF-16 slice. Windows reads another process's caption without messaging it.
     let len = unsafe { GetWindowTextW(hwnd, &mut buf) };
     Some((hwnd.0 as isize, String::from_utf16_lossy(&buf[..len.max(0) as usize])))
+}
+
+/// The last app as a link target; `None` for the shell, ourselves and shared host processes.
+pub fn last_app_link() -> Option<AppLink> {
+    let hwnd = last_app_window()?;
+    if is_shell(hwnd, &["Progman", "WorkerW", "TaskListThumbnailWnd"]) {
+        return None;
+    }
+    let mut pid = 0u32;
+    // SAFETY: pid is a writable u32; a stale hwnd leaves it 0.
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    // SAFETY: GetCurrentProcessId has no preconditions.
+    if pid == 0 || pid == unsafe { GetCurrentProcessId() } {
+        return None;
+    }
+    let exe = process_path(pid).unwrap_or_default();
+    // SAFETY: repeating the call on this thread is harmless.
+    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    // SAFETY: a stale hwnd only makes the calls fail.
+    let aumid = unsafe {
+        SHGetPropertyStoreForWindow::<IPropertyStore>(hwnd)
+            .and_then(|store| store.GetValue(&PKEY_AppUserModel_ID))
+            .map(|value| value.to_string())
+            .unwrap_or_default()
+    };
+    let key = app_key(&aumid, &exe, &class_name(hwnd))?;
+    let listed = (!aumid.is_empty()).then(|| shell_string(&format!("shell:AppsFolder\\{aumid}"), &PKEY_ItemNameDisplay)).flatten();
+    let found = listed.or_else(|| shell_string(&exe, &PKEY_FileDescription));
+    let name = app_name(found, &key, &exe);
+    Some(AppLink { key, name })
+}
+
+fn process_path(pid: u32) -> Option<String> {
+    // SAFETY: the handle is closed below; buf and len describe the same writable buffer.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let res = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len);
+        let _ = CloseHandle(process);
+        res.ok()?;
+        Some(String::from_utf16_lossy(&buf[..len as usize]))
+    }
+}
+
+/// One string property of a shell item.
+fn shell_string(path: &str, key: &PROPERTYKEY) -> Option<String> {
+    // SAFETY: COM is initialised by the caller; the returned string is ours to free.
+    unsafe {
+        let item = SHCreateItemFromParsingName::<_, _, IShellItem2>(&HSTRING::from(path), None).ok()?;
+        take_string(item.GetString(key).ok()?)
+    }
+}
+
+/// # Safety
+/// `text` must be a NUL-terminated string allocated with the COM allocator.
+unsafe fn take_string(text: PWSTR) -> Option<String> {
+    // SAFETY: guaranteed by the caller; freed exactly once.
+    unsafe {
+        let out = text.to_string().ok();
+        CoTaskMemFree(Some(text.0 as *const _));
+        out
+    }
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit(['\\', '/']).next().unwrap_or(path)
+}
+
+fn app_key(aumid: &str, exe: &str, class: &str) -> Option<String> {
+    let exe = file_name(exe).to_lowercase();
+    match exe.as_str() {
+        "startmenuexperiencehost.exe" | "searchhost.exe" | "shellexperiencehost.exe" | "lockapp.exe" => None,
+        // only a folder window; the rest of Explorer is the shell
+        "explorer.exe" if class != "CabinetWClass" => None,
+        _ if !aumid.is_empty() => Some(aumid.to_owned()),
+        "" | "applicationframehost.exe" | "msedgewebview2.exe" => None,
+        _ => Some(exe),
+    }
+}
+
+fn app_name(found: Option<String>, key: &str, exe: &str) -> String {
+    let file = file_name(exe);
+    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+    // the stem is compared exactly: "Excel" is a better name than the "EXCEL" of EXCEL.EXE
+    if let Some(name) = found.filter(|n| !n.is_empty() && !n.contains('!') && !n.eq_ignore_ascii_case(key) && n != stem) {
+        return name;
+    }
+    let short = stem.split('.').next().filter(|s| !s.is_empty()).unwrap_or(key);
+    let mut chars = short.chars();
+    chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
+}
+
+/// The Windows Open dialog; `None` on cancel or any error.
+pub fn pick_file(owner: HWND) -> Option<String> {
+    let types = [
+        COMDLG_FILTERSPEC {
+            pszName: w!("File kerja"),
+            pszSpec: w!("*.skp;*.dwg;*.dxf;*.pdf;*.xlsx;*.xls;*.docx;*.doc;*.pptx;*.ppt;*.psd;*.ai;*.cdr;*.jpg;*.jpeg;*.png"),
+        },
+        COMDLG_FILTERSPEC { pszName: w!("Semua file"), pszSpec: w!("*.*") },
+    ];
+    // SAFETY: COM calls on the UI thread; the filter strings are static and owner is our window.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        dialog.SetOptions(dialog.GetOptions().ok()? | FOS_FORCEFILESYSTEM).ok()?;
+        dialog.SetFileTypes(&types).ok()?;
+        dialog.Show(Some(owner)).ok()?;
+        take_string(dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?)
+    }
 }
 
 /// Seconds since the last mouse or keyboard input.
@@ -310,6 +444,36 @@ mod tests {
         assert_eq!(classify_power(WM_POWERBROADCAST_ID, 0x000A), None);
         assert_eq!(classify_power(WM_WTSSESSION_CHANGE_ID, 0x0001), None);
         assert_eq!(classify_power(0x000F, PBT_APMSUSPEND_ID), None);
+    }
+
+    #[test]
+    fn app_key_prefers_the_app_id() {
+        assert_eq!(app_key("Contoh.App!Main", r"C:\x\Contoh.exe", "W").as_deref(), Some("Contoh.App!Main"));
+        assert_eq!(app_key("", r"C:\x\EXCEL.EXE", "XLMAIN").as_deref(), Some("excel.exe"));
+        assert_eq!(app_key("Contoh.App", r"C:\x\ApplicationFrameHost.exe", "W").as_deref(), Some("Contoh.App"));
+        assert_eq!(app_key("", r"C:\x\ApplicationFrameHost.exe", "W"), None);
+        assert_eq!(app_key("", r"C:\x\msedgewebview2.exe", "W"), None);
+        assert_eq!(app_key("", "", "W"), None);
+    }
+
+    #[test]
+    fn shell_windows_cannot_be_linked() {
+        for exe in ["StartMenuExperienceHost.exe", "SearchHost.exe", "ShellExperienceHost.exe", "LockApp.exe"] {
+            assert_eq!(app_key("Some.Id", exe, "W"), None, "{exe}");
+        }
+        assert_eq!(app_key("Microsoft.Windows.Explorer", "explorer.exe", "Progman"), None);
+        assert_eq!(app_key("", r"C:\Windows\explorer.exe", "CabinetWClass").as_deref(), Some("explorer.exe"));
+    }
+
+    #[test]
+    fn app_name_is_never_a_raw_id() {
+        let name = |found: &str, key: &str, exe: &str| app_name(Some(found.into()), key, exe);
+        assert_eq!(name("Kantor Contoh - Basecamp", "Id.Basecamp", "msedge.exe"), "Kantor Contoh - Basecamp");
+        assert_eq!(name("Excel", "Microsoft.Office.EXCEL.EXE.15", r"C:\x\EXCEL.EXE"), "Excel");
+        assert_eq!(name("WhatsApp.Root", "x.WhatsApp!App", r"C:\x\WhatsApp.Root.exe"), "WhatsApp");
+        assert_eq!(name("x.App!Main", "x", "contoh.exe"), "Contoh");
+        assert_eq!(name("", "contoh.exe", "contoh.exe"), "Contoh");
+        assert_eq!(app_name(None, "contoh.exe", r"C:\x\contoh.exe"), "Contoh");
     }
 
     #[test]

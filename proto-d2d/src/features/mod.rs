@@ -15,7 +15,7 @@ use crate::paint;
 use crate::settings::Settings;
 use crate::snooze;
 use crate::theme::Theme;
-use see_core::models::CardLayout;
+use see_core::models::{AppLink, CardLayout};
 
 mod capture;
 mod cards;
@@ -110,6 +110,10 @@ pub enum Action {
     Menu(MenuRequest),
     /// The user chose something in the card menu.
     Picked(Box<MenuRequest>, Pick),
+    /// Link a task to a file or an app, or remove its links.
+    Link { task_id: String, link: Link },
+    /// Choose a file for this task in the Windows dialog.
+    PickFile(String),
     /// Show the settings page.
     OpenSettings,
     /// "system", "light" or "dark".
@@ -176,6 +180,17 @@ pub enum Pick {
     /// `None` = automatic.
     Size(Option<(u8, u8)>),
     Arrange,
+    Link(Link),
+    PickFile,
+}
+
+/// What a task gets linked to; both kinds are kept on this laptop only.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Link {
+    File(String),
+    App(AppLink),
+    /// Remove both.
+    Clear,
 }
 
 /// Focus mode as picked in the palette.
@@ -198,6 +213,12 @@ pub struct MenuRequest {
     pub add_subtask: Option<EditRequest>,
     /// Saved size (col_span, row_span) on this tab; `None` = automatic.
     pub size: Option<(u8, u8)>,
+    /// The recognised file in front: (id, name).
+    pub file: Option<(String, String)>,
+    /// The app that was last in front.
+    pub app: Option<AppLink>,
+    /// The task already has a file or app link.
+    pub linked: bool,
 }
 
 /// A task typed into quick-add.

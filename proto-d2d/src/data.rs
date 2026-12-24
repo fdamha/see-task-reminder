@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use see_core::models::{AppCache, CardLayout, TaskItem};
-use crate::features::NewTask;
+use crate::features::{Link, NewTask};
 
 use crate::settings::Settings;
 
@@ -288,6 +288,24 @@ impl Shared {
         }
     }
 
+    /// Links ahead of the cache write.
+    pub fn set_link(&mut self, task_id: &str, link: &Link) {
+        for c in [&mut self.source, &mut self.cache] {
+            match link {
+                Link::File(file) => {
+                    c.task_files.insert(task_id.to_owned(), file.clone());
+                }
+                Link::App(app) => {
+                    c.task_apps.insert(task_id.to_owned(), app.clone());
+                }
+                Link::Clear => {
+                    c.task_files.remove(task_id);
+                    c.task_apps.remove(task_id);
+                }
+            }
+        }
+    }
+
     pub fn set_color(&mut self, project_id: &str, color: &str) {
         self.source.project_colors.insert(project_id.to_owned(), color.to_owned());
         self.refresh();
@@ -503,6 +521,21 @@ mod tests {
             completed: done_at.is_some(),
             completed_at: done_at.map(Into::into),
         }
+    }
+
+    #[test]
+    fn links_show_at_once() {
+        let mut d = Shared::new(700.0);
+        let app = see_core::models::AppLink { key: "excel.exe".into(), name: "Excel".into() };
+        d.set_link("t1", &Link::File("a.skp".into()));
+        d.set_link("t1", &Link::App(app.clone()));
+        d.set_link("t1", &Link::File("b.skp".into()));
+        d.refresh();
+        assert_eq!(d.cache.task_files.get("t1").map(String::as_str), Some("b.skp"));
+        assert_eq!(d.cache.task_apps.get("t1"), Some(&app));
+        d.set_link("t1", &Link::Clear);
+        d.refresh();
+        assert!(d.cache.task_files.is_empty() && d.cache.task_apps.is_empty());
     }
 
     #[test]

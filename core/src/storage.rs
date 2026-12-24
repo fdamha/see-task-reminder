@@ -4,7 +4,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use crate::models::{AppCache, CardLayout, FailedOp, OfflineOp, Project, TaskItem};
+use crate::models::{AppCache, AppLink, CardLayout, FailedOp, OfflineOp, Project, TaskItem};
 
 const APP_DIR_NAME: &str = "SeeTaskReminder";
 const CACHE_FILE_NAME: &str = "cache.json";
@@ -967,6 +967,7 @@ fn prune_local_task_dates(cache: &mut AppCache) {
     cache.task_times.retain(|id, _| keep.contains(id.as_str()));
     cache.task_created.retain(|id, _| keep.contains(id.as_str()));
     cache.task_files.retain(|id, _| keep.contains(id.as_str()));
+    cache.task_apps.retain(|id, _| keep.contains(id.as_str()));
 }
 
 pub fn remap_local_ui_state_task_id(cache: &mut AppCache, old_id: &str, new_id: &str) {
@@ -979,6 +980,9 @@ pub fn remap_local_ui_state_task_id(cache: &mut AppCache, old_id: &str, new_id: 
         if let Some(value) = map.remove(old_id) {
             map.insert(new_id.to_string(), value);
         }
+    }
+    if let Some(app) = cache.task_apps.remove(old_id) {
+        cache.task_apps.insert(new_id.to_string(), app);
     }
 
     for tab_map in cache.card_layouts.values_mut() {
@@ -1159,6 +1163,19 @@ pub fn set_task_file_in_dir(dir: &Path, task_id: String, file: String) -> Result
     })
 }
 
+pub fn set_task_app_in_dir(dir: &Path, task_id: String, app: AppLink) -> Result<AppCache, String> {
+    update_cache_in_dir(dir, |cache| {
+        cache.task_apps.insert(task_id, app);
+    })
+}
+
+pub fn clear_task_links_in_dir(dir: &Path, task_id: &str) -> Result<AppCache, String> {
+    update_cache_in_dir(dir, |cache| {
+        cache.task_files.remove(task_id);
+        cache.task_apps.remove(task_id);
+    })
+}
+
 /// Gives every task without a creation stamp the value `now`. Ok(None) means nothing was written.
 pub fn stamp_task_created_in_dir(dir: &Path, now: &str) -> Result<Option<AppCache>, String> {
     let _guard = CACHE_WRITE_LOCK
@@ -1280,6 +1297,16 @@ pub fn set_task_file(task_id: String, file: String) -> Result<AppCache, String> 
     set_task_file_in_dir(&dir, task_id, file)
 }
 
+pub fn set_task_app(task_id: String, app: AppLink) -> Result<AppCache, String> {
+    let dir = app_data_dir()?;
+    set_task_app_in_dir(&dir, task_id, app)
+}
+
+pub fn clear_task_links(task_id: String) -> Result<AppCache, String> {
+    let dir = app_data_dir()?;
+    clear_task_links_in_dir(&dir, &task_id)
+}
+
 pub fn stamp_task_created(now: &str) -> Result<Option<AppCache>, String> {
     let dir = app_data_dir()?;
     stamp_task_created_in_dir(&dir, now)
@@ -1356,6 +1383,13 @@ mod tests {
             task_times: HashMap::from([("t1".to_string(), "09:30".to_string())]),
             task_created: HashMap::from([("t1".to_string(), "2026-11-28T08:00".to_string())]),
             task_files: HashMap::from([("t1".to_string(), "Waduk Sari".to_string())]),
+            task_apps: HashMap::from([(
+                "t1".to_string(),
+                AppLink {
+                    key: "whatsapp.root.exe".to_string(),
+                    name: "WhatsApp".to_string(),
+                },
+            )]),
             card_layouts: HashMap::new(),
             all_tab_order: vec![],
             theme_mode: crate::models::DEFAULT_THEME_MODE.to_string(),
@@ -3246,6 +3280,118 @@ mod tests {
         let cache = load_cache_from_dir(&dir).expect("load legacy");
         assert!(cache.task_times.is_empty());
         assert!(cache.task_created.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_cache_without_task_apps_keeps_file_links() {
+        let dir = make_temp_dir("legacy_task_apps");
+        let seed = AppCache {
+            task_files: HashMap::from([("t1".to_string(), "Waduk Sari".to_string())]),
+            ..AppCache::default()
+        };
+        let mut value = serde_json::to_value(seed).expect("serialize");
+        let object = value.as_object_mut().expect("object");
+        assert!(object.remove("taskApps").is_some());
+        fs::write(dir.join(CACHE_FILE_NAME), value.to_string()).expect("write legacy");
+        let cache = load_cache_from_dir(&dir).expect("load legacy");
+        assert!(cache.task_apps.is_empty());
+        assert_eq!(cache.task_files["t1"], "Waduk Sari");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn task_apps_are_pruned_like_task_files() {
+        let app = AppLink {
+            key: "whatsapp.root.exe".to_string(),
+            name: "WhatsApp".to_string(),
+        };
+        let mut cache = AppCache {
+            tasks: vec![make_test_task("keep", "p1", None)],
+            offline_queue: vec![OfflineOp::DeleteTask {
+                project_id: "p1".to_string(),
+                task_id: "queued".to_string(),
+            }],
+            task_apps: HashMap::from([
+                ("keep".to_string(), app.clone()),
+                ("queued".to_string(), app.clone()),
+                ("gone".to_string(), app),
+            ]),
+            ..AppCache::default()
+        };
+        prune_local_ui_state(&mut cache);
+        assert_eq!(cache.task_apps.len(), 2);
+        assert!(cache.task_apps.contains_key("keep"));
+        assert!(cache.task_apps.contains_key("queued"));
+        assert!(!cache.task_apps.contains_key("gone"));
+
+        cache.tasks.clear();
+        cache.offline_queue.clear();
+        prune_local_ui_state(&mut cache);
+        assert_eq!(cache.task_apps.len(), 2);
+    }
+
+    #[test]
+    fn task_apps_follow_a_new_task_id() {
+        let app = AppLink {
+            key: "whatsapp.root.exe".to_string(),
+            name: "WhatsApp".to_string(),
+        };
+        let mut cache = AppCache {
+            task_files: HashMap::from([("offline-1".to_string(), "Denah.dwg".to_string())]),
+            task_apps: HashMap::from([("offline-1".to_string(), app.clone())]),
+            ..AppCache::default()
+        };
+        remap_local_ui_state_task_id(&mut cache, "offline-1", "real-1");
+        assert!(!cache.task_files.contains_key("offline-1"));
+        assert!(!cache.task_apps.contains_key("offline-1"));
+        assert_eq!(cache.task_files["real-1"], "Denah.dwg");
+        assert_eq!(cache.task_apps["real-1"], app);
+    }
+
+    #[test]
+    fn linking_replaces_only_the_same_kind() {
+        let dir = make_temp_dir("replace_same_kind");
+        let first_app = AppLink {
+            key: "whatsapp.root.exe".to_string(),
+            name: "WhatsApp".to_string(),
+        };
+        let second_app = AppLink {
+            key: "notepad.exe".to_string(),
+            name: "Notepad".to_string(),
+        };
+        set_task_file_in_dir(&dir, "t1".to_string(), "Denah.dwg".to_string()).expect("set file");
+        set_task_app_in_dir(&dir, "t1".to_string(), first_app).expect("set first app");
+        let cache = set_task_app_in_dir(&dir, "t1".to_string(), second_app.clone())
+            .expect("set second app");
+        assert_eq!(cache.task_files["t1"], "Denah.dwg");
+        assert_eq!(cache.task_apps["t1"], second_app);
+        let reloaded = load_cache_from_dir(&dir).expect("reload");
+        assert_eq!(reloaded.task_files["t1"], "Denah.dwg");
+        assert_eq!(reloaded.task_apps["t1"], second_app);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clear_task_links_removes_file_and_app_of_one_task() {
+        let dir = make_temp_dir("clear_task_links");
+        let app = AppLink {
+            key: "whatsapp.root.exe".to_string(),
+            name: "WhatsApp".to_string(),
+        };
+        for id in ["t1", "t2"] {
+            set_task_file_in_dir(&dir, id.to_string(), format!("{id}.dwg")).expect("set file");
+            set_task_app_in_dir(&dir, id.to_string(), app.clone()).expect("set app");
+        }
+        let cache = clear_task_links_in_dir(&dir, "t1").expect("clear t1");
+        assert!(!cache.task_files.contains_key("t1"));
+        assert!(!cache.task_apps.contains_key("t1"));
+        assert_eq!(cache.task_files["t2"], "t2.dwg");
+        assert_eq!(cache.task_apps["t2"], app);
+
+        let cleared_again = clear_task_links_in_dir(&dir, "t1").expect("second clear ok");
+        assert!(!cleared_again.task_files.contains_key("t1"));
+        assert!(!cleared_again.task_apps.contains_key("t1"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

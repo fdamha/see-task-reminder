@@ -131,6 +131,15 @@ where
     Ok(normalize_theme_mode(raw.as_ref().and_then(|v| v.as_str())).to_string())
 }
 
+/// An app a task is linked to.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AppLink {
+    /// AppUserModelID of the window, else the exe file name in lower case.
+    pub key: String,
+    /// Name to show; never the raw key.
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppCache {
@@ -158,6 +167,9 @@ pub struct AppCache {
     /// Task id -> name of the work file the note is attached to. Kept on this laptop only.
     #[serde(default)]
     pub task_files: HashMap<String, String>,
+    /// Task id -> app the note is attached to. Kept on this laptop only.
+    #[serde(default)]
+    pub task_apps: HashMap<String, AppLink>,
     #[serde(default)]
     pub card_layouts: HashMap<String, HashMap<String, CardLayout>>,
     #[serde(default)]
@@ -188,6 +200,7 @@ impl Default for AppCache {
             task_times: HashMap::new(),
             task_created: HashMap::new(),
             task_files: HashMap::new(),
+            task_apps: HashMap::new(),
             card_layouts: HashMap::new(),
             all_tab_order: Vec::new(),
             theme_mode: default_theme_mode(),
