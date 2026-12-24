@@ -24,6 +24,8 @@ const STAMP: &str = "%Y-%m-%dT%H:%M:%S";
 
 /// Endings of the work files; any other dot belongs to the name.
 const EXTS: [&str; 16] = ["skp", "dwg", "dxf", "pdf", "xlsx", "xls", "docx", "doc", "pptx", "ppt", "psd", "ai", "cdr", "jpg", "jpeg", "png"];
+/// Apps whose titles quote file names people sent.
+const CHATS: [&str; 6] = ["WhatsApp", "Discord", "Slack", "Microsoft Teams", "Telegram", "Claude"];
 /// Names too many unrelated files carry.
 const COMMON: [&str; 15] = ["denah", "gambar", "drawing", "drawing1", "model", "baru", "new", "file", "scan", "foto", "image", "layout", "book1", "document1", "presentation1"];
 
@@ -53,6 +55,17 @@ fn full_path(s: &str) -> bool {
     s.starts_with(r"\\") || s.get(1..3) == Some(r":\") && s.starts_with(|c: char| c.is_ascii_alphabetic())
 }
 
+/// Where the last known ending of `text` starts (its dot), and which one it is.
+fn last_ext(text: &str) -> Option<(usize, &'static str)> {
+    // ASCII lowercasing keeps the byte positions
+    let lower = text.to_ascii_lowercase();
+    lower.rmatch_indices('.').find_map(|(i, _)| {
+        let rest = &lower[i + 1..];
+        let fits = |e: &&str| rest.strip_prefix(*e).is_some_and(|after| after.is_empty() || after.starts_with([' ', '*', '@', '[', '(', ':', ']']));
+        EXTS.into_iter().find(fits).map(|e| (i, e))
+    })
+}
+
 /// `None` = not a saved work file.
 pub fn parse_title(title: &str) -> Option<Titled> {
     let title = title.strip_suffix(" (Not Responding)").unwrap_or(title);
@@ -76,14 +89,19 @@ pub fn parse_title(title: &str) -> Option<Titled> {
     if last.is_some_and(|(_, app)| app == "File Explorer" || app.contains("Outlook") || app.contains("Thunderbird")) {
         return None;
     }
-    // The whole title is searched, not split: file and folder names contain " - " themselves.
-    // ASCII lowercasing keeps the byte positions.
-    let lower = title.to_ascii_lowercase();
-    let (dot, ext) = lower.match_indices('.').find_map(|(i, _)| {
-        let rest = &lower[i + 1..];
-        let fits = |e: &&str| rest.strip_prefix(*e).is_some_and(|after| after.is_empty() || after.starts_with([' ', '*', '@', '[', '(', ':', ']']));
-        EXTS.into_iter().find(fits).map(|e| (i, e))
-    })?;
+    let app = last.map_or(title, |(_, app)| app);
+    let app = app.rsplit(" | ").next().unwrap_or(app);
+    if CHATS.iter().any(|c| app.strip_prefix(c).is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '.']))) {
+        return None;
+    }
+    // The app's own part is left out unless the file is in it, and so is what follows "@" (zoom, layer).
+    // Within the rest the whole text is searched: file and folder names contain " - " themselves.
+    let body = match last {
+        Some((head, app)) if last_ext(app).is_none() => head,
+        _ => title,
+    };
+    let body = body.split(" @ ").next().unwrap_or(body);
+    let (dot, ext) = last_ext(body)?;
     let end = dot + 1 + ext.len();
     let mut head = &title[..dot];
     if let Some((_, inside)) = head.split_once(" - [") {
@@ -108,7 +126,7 @@ pub fn parse_title(title: &str) -> Option<Titled> {
 /// A dialog or palette in front of the file: its title says nothing about which file that is.
 fn passing(title: &str) -> bool {
     let title = title.strip_suffix(" (Not Responding)").unwrap_or(title);
-    ["AutoCAD", "Layer", "Properties", "Save Drawing As", "AutoCAD Alert"].contains(&title) || title.starts_with("Opening")
+    ["AutoCAD", "Layer", "Properties", "Save Drawing As", "AutoCAD Alert", "Opening", "Opening - Excel", "Opening - PowerPoint", "Opening - Word"].contains(&title)
 }
 
 /// What two names must share to be the same file: versions and markup words are ignored,
@@ -247,6 +265,13 @@ fn read<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
     std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+struct Known {
+    path: String,
+    /// The user picked it, so it stays certain.
+    chosen: bool,
+}
+
 #[derive(Default)]
 pub struct Memory {
     answers: BTreeMap<String, Answer>,
@@ -254,7 +279,7 @@ pub struct Memory {
     /// Where the file of each window lives.
     folders: BTreeMap<Slot, Found>,
     /// Lowercase "name.ext" to the full path it was last found at; kept across restarts.
-    known: BTreeMap<String, String>,
+    known: BTreeMap<String, Known>,
     /// Folders to choose from, for the slots still unsettled.
     asks: BTreeMap<Slot, Vec<String>>,
     /// The last title of each window that named a file.
@@ -272,10 +297,14 @@ impl Memory {
         Self { answers, known, path, ..Self::default() }
     }
 
-    fn remember(&mut self, file: String, path: &Path) {
-        let path = path.to_string_lossy().into_owned();
-        if self.known.get(&file) != Some(&path) {
-            self.known.insert(file, path);
+    fn chosen(&self, file: &str, path: &Path) -> bool {
+        self.known.get(file).is_some_and(|k| k.chosen && path.to_string_lossy() == k.path.as_str())
+    }
+
+    fn remember(&mut self, file: String, path: &Path, chosen: bool) {
+        let new = Known { path: path.to_string_lossy().into_owned(), chosen };
+        if self.known.get(&file) != Some(&new) {
+            self.known.insert(file, new);
             if let Some(p) = &self.path {
                 save(&p.with_file_name("folders.json"), &self.known);
             }
@@ -305,14 +334,16 @@ impl Memory {
                 }
                 new.fresh |= old.fresh && old.path == new.path;
             }
+            let chosen = self.chosen(&file, &new.path);
             if !t.browser || new.fresh {
-                self.remember(file, &new.path);
+                self.remember(file, &new.path, chosen);
             }
+            new.fresh |= chosen;
             self.asks.remove(&slot);
             self.folders.insert(slot, new);
         } else if !self.folders.contains_key(&slot) {
-            if let Some(path) = self.known.get(&file) {
-                let found = Found { path: path.into(), written: UNIX_EPOCH, fresh: false };
+            if let Some(k) = self.known.get(&file) {
+                let found = Found { path: k.path.as_str().into(), written: UNIX_EPOCH, fresh: k.chosen };
                 self.asks.remove(&slot);
                 self.folders.insert(slot, found);
             } else if choices.is_empty() {
@@ -336,7 +367,7 @@ impl Memory {
             // the user said so: as certain as a file just opened
             self.folders.insert(slot, Found { path: path.into(), written, fresh: true });
         }
-        self.remember(file, Path::new(path));
+        self.remember(file, Path::new(path), true);
     }
 
     /// `view` for a window, with what `resolve` last learnt about it.
@@ -394,9 +425,9 @@ impl Memory {
         }
         let id = path.map_or_else(|| format!("{}.{}", file.name, file.ext), |p| p.to_string_lossy().into_owned());
         let folder = folder_name(&id);
-        // A short or common bare name proves nothing: only a note attached to this very path counts.
+        // A short or common bare name proves nothing: only a note attached to this very id counts.
         let vague = !file.shown && !certain && (wanted.chars().count() <= 2 || COMMON.contains(&wanted.as_str()));
-        let exact = |f: &str| path.is_some() && f.to_lowercase() == id.to_lowercase();
+        let exact = |f: &str| f.to_lowercase() == id.to_lowercase();
         let named: Vec<(&TaskItem, &String)> = cache
             .tasks
             .iter()
@@ -769,7 +800,7 @@ mod tests {
     fn a_dialog_title_keeps_the_file() {
         let mut m = Memory::default();
         m.resolve(1, SKP, |_, _| found(IN_A, 10, true));
-        for title in ["AutoCAD", "Layer", "Properties", "Save Drawing As", "AutoCAD Alert", "Opening nama.dwg"] {
+        for title in ["AutoCAD", "Layer", "Properties", "Save Drawing As", "AutoCAD Alert", "Opening", "Opening - PowerPoint"] {
             m.resolve(1, title, |_, _| found(IN_B, 20, true));
             assert_eq!(see(&m, 1, title).id, IN_A, "{title}");
         }
@@ -878,5 +909,54 @@ mod tests {
         let v = see(&again, 7, SKP);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!((v.folder.as_deref(), v.choices.len()), (Some("RS TUV"), 0));
+    }
+
+    #[test]
+    fn a_file_called_opening_is_not_a_dialog() {
+        let name = parse_title("Opening Ceremony.pptx - PowerPoint").map(|t| t.name);
+        assert_eq!(name.as_deref(), Some("Opening Ceremony"));
+        assert!(!passing("Opening Ceremony.pptx - PowerPoint"));
+    }
+
+    #[test]
+    fn the_answer_still_tells_twins_apart_after_a_restart() {
+        let dir = std::env::temp_dir().join(format!("see-chosen-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let start = || Memory::at(Some(dir.join("files.json")));
+        let mut m = start();
+        m.resolve(1, SKP, |_, _| unsure());
+        let v = see(&m, 1, SKP);
+        m.choose(&v, IN_B);
+        let mut again = start();
+        again.resolve(7, SKP, |_, _| unsure());
+        assert_eq!(ids(&see(&again, 7, SKP)), ["b"]);
+        // a single old shortcut to the same place does not undo what the user said
+        let mut later = start();
+        later.resolve(8, SKP, |_, _| found(IN_B, 10, false));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(ids(&see(&later, 8, SKP)), ["b"]);
+    }
+
+    #[test]
+    fn chat_windows_are_not_files() {
+        for title in ["foto.jpg - Discord", "Claude.ai", "foto.jpg - WhatsApp", "denah.pdf - Slack", "denah.pdf | Microsoft Teams", "denah.pdf - Telegram", "denah.pdf - Claude"] {
+            assert!(parse_title(title).is_none(), "{title}");
+        }
+        assert_eq!(parse_title("Autodesk AutoCAD 2024 - [Claude.dwg]").map(|t| t.name).as_deref(), Some("Claude"));
+    }
+
+    #[test]
+    fn the_last_ending_before_the_app_wins() {
+        let read = |title: &str| parse_title(title).map(|t| format!("{}.{}", t.name, t.ext));
+        assert_eq!(read("Dr.ai Clinic.xlsx - Excel").as_deref(), Some("Dr.ai Clinic.xlsx"));
+        assert_eq!(read("poster.psd @ 50% (logo.png, RGB/8) *").as_deref(), Some("poster.psd"));
+        assert_eq!(read(r"CorelDRAW 2024 - D:\Proyek\Export.pdf (2026)\logo.cdr").as_deref(), Some("logo.cdr"));
+    }
+
+    #[test]
+    fn a_link_made_with_the_clip_on_a_common_name_shows() {
+        let c = cache(&[("a", "denah.skp", false)]);
+        let v = Memory::default().view(&c, &parse_title("denah - SketchUp 2026").unwrap(), None, false, dt("2026-12-24T10:00:00"), false).unwrap();
+        assert_eq!(ids(&v), ["a"]);
     }
 }

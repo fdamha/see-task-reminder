@@ -15,6 +15,8 @@ const HEAD_H: f32 = 28.0;
 const ROW_H: f32 = 24.0;
 const MAX_ROWS: usize = 3;
 const FOLDER_MAX_W: f32 = 120.0;
+const HIT_NOTE: u8 = 0;
+const HIT_PICK: u8 = 1;
 /// Room kept under the box for the tab strip, one card and the quick-add row.
 const BELOW_H: f32 = 180.0;
 
@@ -72,9 +74,9 @@ impl Feature for FileBox {
             draw_text(f.dc, &f.brush, &line, "File ini dari folder mana?", rect_f(x0 + 12.0, py, x1 - 10.0, py + ROW_H), rgba(t.muted, 1.0));
             for (i, path) in view.choices.iter().take(ask).enumerate() {
                 let ry = py + (i + 1) as f32 * ROW_H;
-                let alpha = if hov == Some((1, i, 0)) { 1.0 - 0.2 * f.hover_t } else { 1.0 };
+                let alpha = if hov == Some((HIT_PICK, i, 0)) { 1.0 - 0.2 * f.hover_t } else { 1.0 };
                 draw_text(f.dc, &f.brush, &line, &place(path), rect_f(x0 + 12.0, ry, x1 - 10.0, ry + ROW_H), rgba(t.ink, alpha));
-                f.hit(1, i, 0, [x0 + 6.0, ry, x1 - 6.0, ry + ROW_H]);
+                f.hit(HIT_PICK, i, 0, [x0 + 6.0, ry, x1 - 6.0, ry + ROW_H]);
                 f.tip("Pilih folder ini");
                 self.picks.push(path.clone());
             }
@@ -82,7 +84,7 @@ impl Feature for FileBox {
         for (i, note) in view.notes.iter().take(rows).enumerate() {
             let ry = y + HEAD_H + ask_h + i as f32 * ROW_H;
             let project = data.tabs.iter().find(|tab| tab.id == note.project_id);
-            let alpha = if hov == Some((0, i, 0)) { 1.0 - 0.2 * f.hover_t } else { 1.0 };
+            let alpha = if hov == Some((HIT_NOTE, i, 0)) { 1.0 - 0.2 * f.hover_t } else { 1.0 };
             // a note from a namesake elsewhere says which folder it came from, and gets more room for it
             let from = view.from.get(i).and_then(Option::as_deref);
             let tag_x = if from.is_some() { x1 - 154.0 } else { x1 - 94.0 };
@@ -91,7 +93,7 @@ impl Feature for FileBox {
             let tag: Vec<&str> = from.into_iter().chain(title).collect();
             let color = project.map_or(t.muted, |p| p.color);
             draw_text(f.dc, &f.brush, &side, &tag.join(" · "), rect_f(tag_x, ry, x1 - 10.0, ry + ROW_H), rgba(color, 1.0));
-            f.hit(0, i, 0, [x0 + 6.0, ry, x1 - 6.0, ry + ROW_H]);
+            f.hit(HIT_NOTE, i, 0, [x0 + 6.0, ry, x1 - 6.0, ry + ROW_H]);
             f.tip("Buka tugas");
             self.ids.push(note.id.clone());
         }
@@ -112,7 +114,7 @@ impl Feature for FileBox {
     }
 
     fn click(&mut self, hit: Hit, _rect: [f32; 4], _data: &Shared) -> Option<Action> {
-        if hit.kind == 1 {
+        if hit.kind == HIT_PICK {
             return Some(Action::PickFolder(self.picks.get(hit.a)?.clone()));
         }
         Some(Action::ShowTask(self.ids.get(hit.a)?.clone()))

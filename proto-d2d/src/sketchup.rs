@@ -1,5 +1,6 @@
 //! SketchUp's own recent list, for models Windows keeps no shortcut of. Read only.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -48,12 +49,17 @@ fn parse(text: &str) -> List {
     let Ok(json) = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) else { return Vec::new() };
     let root = &json["This Computer Only"];
     let path = |s: &str| PathBuf::from(s.replace('/', "\\"));
-    let timed = root["OpenedTimeForLocalRecentFiles"].as_object().into_iter().flatten().map(|(file, secs)| {
-        let at = UNIX_EPOCH.checked_add(Duration::from_secs(secs.as_u64().unwrap_or(0)));
-        (path(file), at.unwrap_or(UNIX_EPOCH))
-    });
+    let time = |secs: &Value| UNIX_EPOCH.checked_add(Duration::from_secs(secs.as_u64().unwrap_or(0))).unwrap_or(UNIX_EPOCH);
+    let timed = root["OpenedTimeForLocalRecentFiles"].as_object().into_iter().flatten().map(|(file, secs)| (path(file), time(secs)));
     let listed = root["RecentFiles"]["LocalFiles"].as_array().into_iter().flatten();
-    timed.chain(listed.filter_map(|f| Some((path(f["path"].as_str()?), UNIX_EPOCH)))).collect()
+    let listed = listed.filter_map(|f| Some((path(f["path"].as_str()?), time(&f["timestamp"]))));
+    // one entry per file (the two lists overlap), with its newest time
+    let mut newest = BTreeMap::new();
+    for (file, at) in timed.chain(listed) {
+        let slot = newest.entry(file.to_string_lossy().to_lowercase()).or_insert((file, at));
+        slot.1 = slot.1.max(at);
+    }
+    newest.into_values().collect()
 }
 
 #[cfg(test)]
@@ -65,9 +71,11 @@ mod tests {
         let text = "\u{feff}".to_owned()
             + r#"{"This Computer Only": {
                 "OpenedTimeForLocalRecentFiles": {"D:/Waduk Sari/a.skp": 1775531625},
-                "RecentFiles": {"LocalFiles": [{"path": "D:\\RS TUV\\b.skp"}]}}}"#;
-        let opened = UNIX_EPOCH + Duration::from_secs(1_775_531_625);
-        let want = [(PathBuf::from(r"D:\Waduk Sari\a.skp"), opened), (PathBuf::from(r"D:\RS TUV\b.skp"), UNIX_EPOCH)];
+                "RecentFiles": {"LocalFiles": [{"path": "D:\\RS TUV\\b.skp", "timestamp": 1775531700},
+                    {"path": "D:\\Waduk Sari\\a.skp", "timestamp": 1775531800}]}}}"#;
+        let at = |secs| UNIX_EPOCH + Duration::from_secs(secs);
+        // one entry per file, with the newest time of the two lists
+        let want = [(PathBuf::from(r"D:\RS TUV\b.skp"), at(1_775_531_700)), (PathBuf::from(r"D:\Waduk Sari\a.skp"), at(1_775_531_800))];
         assert_eq!(parse(&text), want);
     }
 
