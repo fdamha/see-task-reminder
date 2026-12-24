@@ -17,7 +17,8 @@ Keep this file short (status + next step). Move finished history to [`PROGRESS_A
 - [ ] Aplikasi ketiga untuk Ingatan File belum disebut dan belum diuji.
 - [ ] Uji sukses 2 minggu Ingatan File (DEVELOPMENT.md Fase 17).
 - [ ] Hapus teks Calendar di halaman `gh-pages` dan scope Calendar di Data Access Google Cloud.
-- [ ] Verifikasi branding Google: tugas terjadwal `see-verifikasi-dan-build` (2026-12-24 01:00).
+- [ ] Verifikasi branding Google: **diajukan ulang 2026-12-24 ~01:00, masih ditolak** dengan satu masalah: `The website of your home page URL "https://fdamha.github.io/see-task-reminder/" is not registered to you.` (keluhan privacy policy sudah tidak muncul). Search Console: akun yang sama sudah "verified owner" (HTML tag) untuk properti `/see-task-reminder/`. Dugaan, belum terbukti: Google minta akar `https://fdamha.github.io/` (sekarang 404) terverifikasi. Keputusan user: buat halaman di akar (repo publik `fdamha.github.io`) atau pakai domain sendiri. Sebagian laporan forum Google: github.io memang sering ditolak. Verifikasi data access belum diajukan.
+  - 2026-12-24 (disetujui user): repo publik `fdamha/fdamha.github.io` dibuat (halaman akar + meta tag, jangan dihapus) dan `https://fdamha.github.io/` sudah **verified** di Search Console. **Berikutnya: ajukan ulang branding sesudah 24 jam (paling cepat 2026-12-25 ~01:30).** Dijadwalkan: tugas `see-verifikasi-branding-ulang`, 2026-12-25 01:45.
 
 ## Keputusan agen (cek pemilik)
 
