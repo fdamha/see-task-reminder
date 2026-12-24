@@ -322,12 +322,16 @@ impl Shared {
                 Link::File(file) => {
                     c.task_files.insert(task_id.to_owned(), file.clone());
                 }
+                Link::Folder(folder) => {
+                    c.task_folders.insert(task_id.to_owned(), folder.clone());
+                }
                 Link::App(app) => {
                     c.task_apps.insert(task_id.to_owned(), app.clone());
                 }
                 Link::Clear => {
                     c.task_files.remove(task_id);
                     c.task_apps.remove(task_id);
+                    c.task_folders.remove(task_id);
                 }
             }
         }

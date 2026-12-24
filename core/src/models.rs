@@ -170,6 +170,9 @@ pub struct AppCache {
     /// Task id -> app the note is attached to. Kept on this laptop only.
     #[serde(default)]
     pub task_apps: HashMap<String, AppLink>,
+    /// Task id -> project folder the note is attached to. Kept on this laptop only.
+    #[serde(default)]
+    pub task_folders: HashMap<String, String>,
     #[serde(default)]
     pub card_layouts: HashMap<String, HashMap<String, CardLayout>>,
     #[serde(default)]
@@ -201,6 +204,7 @@ impl Default for AppCache {
             task_created: HashMap::new(),
             task_files: HashMap::new(),
             task_apps: HashMap::new(),
+            task_folders: HashMap::new(),
             card_layouts: HashMap::new(),
             all_tab_order: Vec::new(),
             theme_mode: default_theme_mode(),

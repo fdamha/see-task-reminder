@@ -347,7 +347,7 @@ mod tests {
         use crate::filemem::Glow;
         let view = |name: &str, glow| {
             let note = see_core::models::TaskItem { id: name.into(), project_id: "p".into(), title: name.into(), notes: None, due_date: None, parent_id: None, completed: false, completed_at: None };
-            Some(FileView { id: name.into(), name: name.into(), folder: None, notes: vec![note], from: vec![None], glow, choices: Vec::new() })
+            Some(FileView { id: name.into(), name: name.into(), folder: None, project: None, notes: vec![note], from: vec![None], glow, choices: Vec::new() })
         };
         let mut data = Shared::new(600.0);
         let noted = |d: &Shared| d.noted().map(|v| v.name.clone());

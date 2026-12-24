@@ -7,7 +7,7 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 
 use crate::data::Shared;
-use crate::features::{Action, EditRequest, EditTarget, Face, Feature, Frame, Hit, NewTask};
+use crate::features::{Action, Clip, EditRequest, EditTarget, Face, Feature, Frame, Hit, NewTask};
 use crate::icons::{self, Icon};
 use crate::paint::{draw_text, measure_text, rect_f, rgba, rrect, GAP};
 use crate::parse;
@@ -51,11 +51,11 @@ pub struct Capture {
     picked_id: Option<String>,
     last_project_id: Option<String>,
     rejected: Option<String>,
-    /// (id, name) of the file the next task is attached to, taken when the clip was turned on.
-    file: Option<(String, String)>,
+    /// What the next task is attached to, taken when the clip was turned on.
+    file: Option<Clip>,
     /// The line last sent with a file, in case it comes back.
-    sent: Option<(String, (String, String))>,
-    rejected_file: Option<(String, String)>,
+    sent: Option<(String, Clip)>,
+    rejected_file: Option<Clip>,
 }
 
 fn normalize_line(s: &str) -> String {
@@ -297,7 +297,8 @@ impl Feature for Capture {
         }
 
         // Paperclip: a round button, or a pill naming the file once it is on.
-        if let Some((_, name)) = &self.file {
+        if let Some(clip) = &self.file {
+            let name = &clip.label();
             let (_, tw, _) = measure_text(f.dw, &pill_fmt, name, MAX_FILE_PILL_W)?;
             let pw = (tw + CLIP_ICON_SZ + 3.0 + PILL_PAD_X * 2.0).min(MAX_FILE_PILL_W);
             let x0 = right - pw;
@@ -312,7 +313,7 @@ impl Feature for Capture {
             let text = rect_f(ix + CLIP_ICON_SZ + 3.0, row_y0, right - PILL_PAD_X * 0.5, row_y1);
             draw_text(f.dc, &f.brush, &pill_fmt, name, text, rgba(t.on_card, 1.0));
             f.hit(HIT_CLIP, 0, 0, [x0, row_y0, right, row_y1]);
-            f.tip("Klik: lepas dari file");
+            f.tip(clip.tip());
             right = x0 - GAP;
         } else if data.file.is_some() {
             let x0 = right - PILL_H;
@@ -352,10 +353,7 @@ impl Feature for Capture {
     fn click(&mut self, hit: Hit, _rect: [f32; 4], data: &Shared) -> Option<Action> {
         match hit.kind {
             HIT_CLIP => {
-                self.file = match self.file.take() {
-                    Some(_) => None,
-                    None => data.file.as_ref().map(|v| (v.id.clone(), v.label())),
-                };
+                self.file = Clip::next(self.file.take(), data.file.as_ref());
                 None
             }
             HIT_PROJECT => {
@@ -398,7 +396,7 @@ impl Feature for Capture {
         self.picked_id = None;
         self.sent = self.file.take().map(|f| (raw.clone(), f));
         Some(Action::Add(NewTask {
-            file: self.sent.as_ref().map(|s| s.1 .0.clone()),
+            file: self.sent.as_ref().map(|s| s.1.link()),
             time: tokens.time.map(|t| t.hhmm),
             project_id,
             title,
@@ -426,6 +424,7 @@ impl Feature for Capture {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::features::Link;
     use see_core::models::{AppCache, Project};
 
     fn shared_with_projects() -> Shared {
@@ -528,6 +527,7 @@ mod tests {
         let mut cap = Capture::default();
         let mut data = shared_with_projects();
         data.file = Some(crate::filemem::FileView {
+            project: Some(r"D:\Waduk Sari".into()),
             id: "D:/Waduk Sari/denah.dwg".into(),
             name: "denah.dwg".into(),
             folder: Some("Waduk Sari".into()),
@@ -547,7 +547,22 @@ mod tests {
         // a click reopens the editor and keeps the clip on
         cap.click(clip, [0.0; 4], &data);
         cap.open_capture("", &data);
-        assert_eq!(send(&mut cap, &data).as_deref(), Some("D:/Waduk Sari/denah.dwg"));
+        assert_eq!(send(&mut cap, &data), Some(Link::File("D:/Waduk Sari/denah.dwg".into())));
+        assert_eq!(send(&mut cap, &data), None);
+
+        // off, file, project, off
+        cap.click(clip, [0.0; 4], &data);
+        cap.click(clip, [0.0; 4], &data);
+        assert_eq!(send(&mut cap, &data), Some(Link::Folder(r"D:\Waduk Sari".into())));
+        for _ in 0..3 {
+            cap.click(clip, [0.0; 4], &data);
+        }
+        assert_eq!(send(&mut cap, &data), None);
+
+        // folder not surely known: no project step
+        data.file.as_mut().unwrap().project = None;
+        cap.click(clip, [0.0; 4], &data);
+        cap.click(clip, [0.0; 4], &data);
         assert_eq!(send(&mut cap, &data), None);
 
         // closed without sending: the next capture starts off
@@ -569,7 +584,7 @@ mod tests {
     fn the_file_stays_until_the_bar_is_opened_anew() {
         let mut data = Shared::new(600.0);
         data.cache.projects.push(Project { id: "p".into(), title: "RS TUV".into() });
-        let file = (r"D:\Waduk Sari\Denah.skp".to_owned(), "Denah · Waduk Sari".to_owned());
+        let file = Clip { id: r"D:\Waduk Sari\Denah.skp".into(), name: "Denah · Waduk Sari".into(), folder: None, project: false };
         let mut cap = Capture { file: Some(file.clone()), ..Capture::default() };
         // the button released elsewhere: the bar reopens without a click
         cap.open_capture("", &data);
