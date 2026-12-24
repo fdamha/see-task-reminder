@@ -288,6 +288,19 @@ impl Shared {
         }
     }
 
+    /// `id`, or the only task with the same list and title once a temporary id was replaced.
+    pub fn live_task_id(&self, id: &str, project_id: &str, title: &str) -> Option<String> {
+        let tasks = &self.cache.tasks;
+        if tasks.iter().any(|t| t.id == id) {
+            return Some(id.to_owned());
+        }
+        let mut same = tasks.iter().filter(|t| t.project_id == project_id && t.title == title);
+        match (same.next(), same.next()) {
+            (Some(t), None) => Some(t.id.clone()),
+            _ => None,
+        }
+    }
+
     /// Links ahead of the cache write.
     pub fn set_link(&mut self, task_id: &str, link: &Link) {
         for c in [&mut self.source, &mut self.cache] {
@@ -521,6 +534,17 @@ mod tests {
             completed: done_at.is_some(),
             completed_at: done_at.map(Into::into),
         }
+    }
+
+    #[test]
+    fn a_replaced_task_id_is_found_again() {
+        let mut d = Shared::new(700.0);
+        let task = |id: &str, title: &str| TaskItem { project_id: "p1".into(), title: title.into(), ..task(id, None, None, None) };
+        d.cache.tasks = vec![task("real-1", "Denah"), task("a", "Kembar"), task("b", "Kembar")];
+        assert_eq!(d.live_task_id("real-1", "p1", "lain").as_deref(), Some("real-1"));
+        assert_eq!(d.live_task_id("offline-1", "p1", "Denah").as_deref(), Some("real-1"));
+        assert_eq!(d.live_task_id("offline-1", "p2", "Denah"), None);
+        assert_eq!(d.live_task_id("offline-1", "p1", "Kembar"), None);
     }
 
     #[test]

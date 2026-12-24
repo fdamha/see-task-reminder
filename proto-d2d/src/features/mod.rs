@@ -111,9 +111,9 @@ pub enum Action {
     /// The user chose something in the card menu.
     Picked(Box<MenuRequest>, Pick),
     /// Link a task to a file or an app, or remove its links.
-    Link { task_id: String, link: Link },
+    Link { req: Box<MenuRequest>, link: Link },
     /// Choose a file for this task in the Windows dialog.
-    PickFile(String),
+    PickFile(Box<MenuRequest>),
     /// Show the settings page.
     OpenSettings,
     /// "system", "light" or "dark".
@@ -217,6 +217,8 @@ pub struct MenuRequest {
     pub file: Option<(String, String)>,
     /// The app that was last in front.
     pub app: Option<AppLink>,
+    /// Finds the task again if its temporary id is replaced meanwhile.
+    pub title: String,
     /// The task already has a file or app link.
     pub linked: bool,
 }

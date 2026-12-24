@@ -705,6 +705,7 @@ mod tests {
             size: Some((1, 1)),
             file: file.then(|| ("C:/kerja/Denah.skp".into(), "Denah.skp".into())),
             app: app.then(|| AppLink { key: "excel.exe".into(), name: "Excel".into() }),
+            title: "Denah".into(),
             linked,
         }
     }

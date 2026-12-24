@@ -892,8 +892,8 @@ impl App {
                         None
                     }
                     Pick::Delete => Some(Action::Delete { project_id: req.project_id, task_id: req.task_id }),
-                    Pick::Link(link) => Some(Action::Link { task_id: req.task_id, link }),
-                    Pick::PickFile => Some(Action::PickFile(req.task_id)),
+                    Pick::Link(link) => Some(Action::Link { req: Box::new(req), link }),
+                    Pick::PickFile => Some(Action::PickFile(Box::new(req))),
                     Pick::Size(size) => Some(Action::SetLayout {
                         tab: self.data.active.clone(),
                         task_id: req.task_id,
@@ -916,8 +916,8 @@ impl App {
     fn perform(&mut self, action: Option<Action>, at: (f32, f32), restore_fg: Option<HWND>) -> Result<()> {
         match action {
             None | Some(Action::Menu(_) | Action::Picked(..)) => {}
-            Some(Action::Link { task_id, link }) => self.set_link(task_id, link),
-            Some(Action::PickFile(id)) => self.pick_file(id)?,
+            Some(Action::Link { req, link }) => self.set_link(&req, link),
+            Some(Action::PickFile(req)) => self.pick_file(&req)?,
             Some(Action::SetStarred(ids)) => {
                 let old = self.data.cache.starred_task_ids.clone();
                 let text = if ids.iter().any(|id| !old.contains(id)) { "Disematkan ke Fokus" } else { "Dilepas dari Fokus" };
@@ -1204,7 +1204,14 @@ impl App {
         }
     }
 
-    fn set_link(&mut self, task_id: String, link: features::Link) {
+    fn set_link(&mut self, req: &features::MenuRequest, link: features::Link) {
+        // the worker may have replaced a temporary id while the menu or the dialog was open
+        self.update();
+        let Some(task_id) = self.data.live_task_id(&req.task_id, &req.project_id, &req.title) else {
+            notice(&mut self.data, self.hwnd, "Gagal menautkan");
+            self.dirty = true;
+            return;
+        };
         self.data.set_link(&task_id, &link);
         data_changed(&self.data, &mut self.list);
         let text = match &link {
@@ -1220,8 +1227,7 @@ impl App {
         self.dirty = true;
     }
 
-    fn pick_file(&mut self, task_id: String) -> Result<()> {
-        let of = self.data.cache.tasks.iter().find(|t| t.id == task_id).map(|t| (t.project_id.clone(), t.title.clone()));
+    fn pick_file(&mut self, req: &features::MenuRequest) -> Result<()> {
         // the menu has to leave the screen: nothing is drawn while the dialog is open
         self.hover = None;
         self.dirty = true;
@@ -1241,27 +1247,8 @@ impl App {
         while window::left_down() {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        let Some(path) = file else { return Ok(()) };
-        // the worker may have replaced a temporary id meanwhile
-        self.update();
-        let tasks = &self.data.cache.tasks;
-        let id = if tasks.iter().any(|t| t.id == task_id) {
-            Some(task_id)
-        } else {
-            of.and_then(|(project, title)| {
-                let mut same = tasks.iter().filter(|t| t.project_id == project && t.title == title);
-                match (same.next(), same.next()) {
-                    (Some(t), None) => Some(t.id.clone()),
-                    _ => None,
-                }
-            })
-        };
-        match id {
-            Some(id) => self.set_link(id, features::Link::File(path)),
-            None => {
-                notice(&mut self.data, self.hwnd, "Gagal menautkan file");
-                self.dirty = true;
-            }
+        if let Some(path) = file {
+            self.set_link(req, features::Link::File(path));
         }
         Ok(())
     }
