@@ -439,7 +439,15 @@ Semua fitur v0.8.0 tetap ada; ini hanya menambah. Tanpa AI/API.
 * **Folder SketchUp:** See boleh membaca (hanya baca) daftar file terakhir di `PrivatePreferences.json` SketchUp. Satu-satunya pengecualian dari "tanpa sambungan khusus per aplikasi".
 * Photoshop, Illustrator, CorelDRAW, gambar: dibangun dengan aturan umum, user mencoba sesudah jadi.
 
-**Urutan sesi:** 18.1 gangguan notch → 18.2 klik kanan (tautkan, pilih file, lepas, aplikasi) → 18.3 pengenalan semua file → 18.4 semua jendela + Recent → 18.5 "Sedang kerjakan ini" → 18.6 folder proyek. Prompt: `agent_analysis/fase18/`.
+**Urutan sesi (diubah user 2026-12-24: dua gelombang, sesi dibuka oleh sesi induk):**
+* Gelombang 1, barengan: 18.1 gangguan notch; 18.2 klik kanan (tautkan file, pilih file, tautkan aplikasi, lepas) + penyimpanan; 18.3 pengenalan semua file + folder (SketchUp, tanya sekali).
+* Gelombang 2, sesudah gelombang 1 di-merge: 18.4 semua jendela, Recent, **dan nyala notch untuk aplikasi tertaut**; 18.5 "Sedang kerjakan ini"; 18.6 folder proyek (📎 mati → file → proyek, "Pilih folder proyek…").
+* Prompt: `agent_analysis/fase18/`.
+
+**Kontrak penyimpanan tautan (keputusan agen, dipakai 18.2 dan 18.3):**
+* `cache.task_files` (tugas → file): alamat lengkap, atau `nama.ext` bila folder tak diketahui. Nilai lama tanpa akhiran (dari v0.8.0, hanya SketchUp/PDF) tetap sah. Akhiran yang dikenal: skp dwg dxf pdf xlsx xls docx doc pptx ppt psd ai cdr jpg jpeg png; titik lain adalah bagian nama.
+* `cache.task_apps` (tugas → `{key, name}`): `key` = AppUserModelID jendela bila ada, selain itu nama file exe huruf kecil. Baru, dibuat 18.2.
+* `cache.task_folders` (tugas → folder): dibuat 18.6, terpisah dari `task_files`.
 
 **Tautan aplikasi:**
 * "Tautkan ke aplikasi yang terbuka saat ini": diambil dari jendela terdepan (selain See sendiri).

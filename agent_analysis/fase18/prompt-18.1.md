@@ -3,9 +3,15 @@ Fase 18.1 — Gangguan notch
 Kamu sesi EKSEKUSI bagian 18.1 dari See v0.8.1. Kerjakan hanya bagian ini. Balas pemilik dalam bahasa Indonesia tanpa istilah teknis (pemilik tidak menulis kode).
 
 ## Persiapan
-1. `git fetch origin master`, `git status`. Ada perubahan lokal yang bukan buatanmu: berhenti dan tanya.
-2. Buat branch `claude/fase18-1-notch` dari `origin/master`. Catat hash titik awalnya; laporkan di akhir (sesi induk mereview terhadap titik itu).
-3. Baca `AGENTS.md`, `PROGRESS.md`, dan `DEVELOPMENT.md` bagian "Fase 17" dan "Fase 18".
+1. Kamu bekerja di worktree sendiri. `git fetch origin master`, buat branch `claude/fase18-1-notch` dari `origin/master`. Catat hash titik awalnya; laporkan di akhir (sesi induk mereview terhadap titik itu).
+2. Baca `AGENTS.md`, `PROGRESS.md`, dan `DEVELOPMENT.md` bagian "Fase 17" dan "Fase 18" (termasuk kontrak penyimpanan tautan dan tabel hasil uji judul).
+
+## Sesi lain berjalan bersamaan
+18.1 (notch), 18.2 (klik kanan) dan 18.3 (pengenalan file) dikerjakan serentak; urutan merge: 18.1, 18.2, 18.3.
+- `proto-d2d/src/app.rs` disentuh ketiganya: ubah sesedikit mungkin, hanya bagianmu, tanpa merapikan.
+- Kalau PR-mu bentrok sesudah yang lain di-merge, gabungkan `origin/master` ke branch-mu, tes ulang, push.
+- See hanya boleh berjalan satu (kunci satu instance). Sebelum menjalankan atau mengukur, cek proses `See`; kalau ada yang bukan kamu yang menjalankan, minta pemilik menutupnya atau tunggu. Jangan hentikan proses yang bukan milikmu.
+- `PROGRESS.md`: tambahkan barismu sendiri, jangan tulis ulang baris lain.
 
 ## Dua gangguan yang diperbaiki
 Posisi baris per 2026-12-24; cocokkan dulu dengan kode.
