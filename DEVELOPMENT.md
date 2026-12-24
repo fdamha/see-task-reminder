@@ -410,6 +410,29 @@ Konsep See sekarang dipertahankan; ini tambahan. **Tanpa AI dan tanpa API berbay
 
 **Gambaran (mockup, sebagian perilakunya sudah usang; teks di atas yang berlaku):** https://claude.ai/artifact/36EykMn6S8gvNA1aAxtBtp dan https://claude.ai/artifact/7sUQs6auEVJSeXnWdqVxDH
 
+### Fase 18: v0.8.1 — Tautan untuk semua file dan proyek — *(Diskusi 2026-12-24; belum dikerjakan, belum diuji)*
+
+Semua fitur v0.8.0 tetap ada; ini hanya menambah. Tanpa AI/API.
+
+**Diputuskan user:**
+* Klik kanan pada tugas/catatan yang sudah ada untuk menautkannya ke file.
+* Pengenalan berdasarkan **file** dan berdasarkan **folder**, untuk jenis file apa pun (bukan hanya SketchUp/PDF).
+* Tiga jalan memutar masuk v0.8.1:
+  1. Periksa semua jendela terbuka, bukan hanya yang di depan: panel "Masih terbuka", tanpa napas; ingatkan sekali bila ditutup dengan catatan belum beres.
+  2. Pantau daftar "Recent" Windows: file tertaut yang baru dibuka menyalakan notch, walau judul jendela tidak memuat namanya.
+  3. Tombol "Sedang kerjakan ini" (pilih file/proyek manual).
+
+**Usulan, belum dikonfirmasi:**
+* Cocokkan judul jendela dengan nama file tertaut atau isi folder tertaut (termasuk subfolder); aturan SketchUp/PDF-XChange lama dipertahankan.
+* Menu klik kanan: file yang sedang dibuka, "Pilih file…", "Pilih folder proyek…", "Lepas tautan". 📎: mati → file → proyek.
+* Nama disamakan lintas jenis hanya untuk SketchUp–PDF; jenis lain dibedakan. Nama pendek/umum hanya cocok bila ekstensinya tampil; kata utuh.
+* Catatan file di atas catatan proyek. Notch untuk catatan proyek menyala **sekali sehari per proyek** (belum dijawab). Daftar centang jenis file untuk catatan proyek.
+* Tautan proyek disimpan terpisah dari tautan file lama. Folder tebakan: catatan proyek diam.
+* Ikut dikerjakan: cahaya notch menyerap klik, ketukan touchpad terlewat.
+* Tidak masuk: tingkat "semua file sejenis", tautan ke aplikasi, tautan di Google, sambungan khusus per aplikasi.
+
+**Sebelum membangun:** pencatat judul jendela di laptop user (Excel, PowerPoint, AutoCAD, Photoshop, Illustrator, penampil gambar, SketchUp, PDF): ganti file, simpan dengan nama baru, dua nama kembar. Ukur RAM sebelum dan sesudah; batas 40 MB; batasi jumlah file per folder.
+
 ---
 
 ## 6. Aturan Main Full Vibecoding
