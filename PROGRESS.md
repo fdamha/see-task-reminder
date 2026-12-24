@@ -4,14 +4,15 @@ Keep this file short (status + next step). Move finished history to [`PROGRESS_A
 
 ## Current Status
 
-- **Rilis terbaru: v0.8.0** (2026-12-24, terbit; PR #4–#9): perbaikan kehilangan data, pengingat deadline di notch, Ingatan File. Tes: app 145 (1 diabaikan), core 109. Uji jalan dengan data palsu lolos. **Belum dicoba:** pasang/update dari v0.7.0, klik di kartu notch, SketchUp/PDF-XChange asli, kunci/tidur laptop, banyak monitor.
+- **Rilis terbaru: v0.8.1** (2026-12-24, terbit; PR #10–#16, #18): seluruh Fase 18. Tes: app 201 (1 diabaikan), core 115. **Terbit atas pilihan user tanpa uji layar dan tanpa ukur RAM** (batas 40 MB). **Belum dicoba:** semua 18.2–18.7 di layar, pasang/update dari v0.8.0.
+- Rilis v0.8.0 (2026-12-24, terbit; PR #4–#9): perbaikan kehilangan data, pengingat deadline di notch, Ingatan File. Tes: app 145 (1 diabaikan), core 109. Uji jalan dengan data palsu lolos. **Belum dicoba:** pasang/update dari v0.7.0, klik di kartu notch, SketchUp/PDF-XChange asli, kunci/tidur laptop, banyak monitor.
 - Rilis sebelumnya: v0.7.0 (native, 2026-12-22, PR #3): nama "See" + ikon baru, scope `calendar.readonly` dihapus, exe `See.exe`, installer `See_<versi>_x64-setup.exe`. `cargo test --release` lulus (core 88, native 85, 1 diabaikan).
 - **Fase aktif:** Phase 15 (native Direct2D), 15.1–15.7 dirilis; Fase 16 (nama + ikon) masuk v0.7.0. App Tauri berhenti di v0.5.0.
 - **Halaman beranda + privasi:** live di https://fdamha.github.io/see-task-reminder/ (branch `gh-pages`, desain ulang commit d9b8efc). Meta tag Search Console jangan dihapus. Sumber: `agent_analysis/2026-12-23_todoist-referensi/contoh.py` (`--publish`); `build.py` lama hanya untuk `privacy.html`. Sumber halaman belum di-commit.
 
 ## Next
 
-- [ ] v0.8.1: `DEVELOPMENT.md` Fase 18 **disahkan user 2026-12-24**. Sesi induk menulis prompt satu per satu di `agent_analysis/fase18/`. Gelombang 1 (PR #10, #11, #12) **di-merge 2026-12-24 (disetujui user), belum dirilis; 18.2 dan 18.3 belum dicoba di layar**. Gelombang 2 (PR #13–#16) **di-merge 2026-12-24** (#14 oleh user dari sesi cloud, lainnya disetujui user); digabung: app 201 tes (1 diabaikan), core 115. **Belum:** uji layar 18.2–18.7 dan ukur RAM. Sesudah semua: tanya soal rilis v0.8.1.
+- [x] v0.8.1 (Fase 18) dirilis 2026-12-24. **Berikutnya:** user mencoba di laptop, ukur RAM, perbaiki temuan.
 - [ ] Fase 18.2 (klik kanan untuk menautkan): di-merge (PR #12). Tes sebelum digabung 18.1/18.3: app 154 (1 diabaikan), core 114; RAM tanpa data sama dengan v0.8.0 (terbuka ~11 MB). **Belum:** uji jendela sungguhan dan RAM sesudah dialog file dibuka. Tautan aplikasi sudah tersimpan tetapi belum menyalakan notch (18.4).
 - [ ] User: perbarui ke v0.8.0 lalu coba: tugas berjam "jam 14" (arahkan ke notch merah: Selesai/Nanti/Sudah tahu); 📎 di SketchUp dan PDF-XChange, termasuk dua file bernama sama di folder berbeda; offline → buat, centang, Urungkan.
 - [ ] **Ingatkan user soal v0.8.1** (tautan berlapis: file mirip dan seluruh proyek).
